@@ -2,8 +2,12 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Protaxfiler | Tax preparation made clear",
-  description: "A secure tax filing and client management platform.",
+  title: "Protaxfiler | Local workflow preview",
+  description: "Explore fictional customer, staff, and administrator tax-preparation workflows in a local demo. Not for real taxpayer data.",
+  robots: {
+    index: false,
+    follow: false,
+  },
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {

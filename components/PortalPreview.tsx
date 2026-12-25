@@ -1,9 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ArrowLeft, ExternalLink, FileText, LayoutDashboard, LogIn, ShieldCheck } from "lucide-react";
 import DynamicYear from "@/components/DynamicYear";
+import SignOutButton from "@/components/SignOutButton";
+import type { UserRole } from "@/lib/auth";
 import {
   adminNavigation,
   customerNavigation,
@@ -15,11 +17,47 @@ import {
 type PortalPreviewProps = {
   slug: string;
   page: DemoPageContent;
+  actorRole?: UserRole;
+  messageFilings?: Array<{ id: string; tax_year: number; filing_type: string }>;
 };
 
-export default function PortalPreview({ slug, page }: PortalPreviewProps) {
+type SavedItem = { title: string; body: string; status?: string };
+
+async function fetchSavedItems(resource: string): Promise<SavedItem[]> {
+  const response = await fetch(`/api/workflows?resource=${resource}`, { cache: "no-store" });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error ?? "Could not load saved records.");
+  if (resource === "profile" && result.profile?.data_json) {
+    const profile = JSON.parse(result.profile.data_json) as Record<string, unknown>;
+    return Object.entries(profile).map(([key, value]) => ({
+      title: key.replace(/[A-Z]/g, (letter) => ` ${letter}`).replace(/^./, (letter) => letter.toUpperCase()),
+      body: String(value),
+    }));
+  }
+  if (resource === "filings") {
+    return (result.filings ?? []).map((item: { id: string; tax_year: number; filing_type: string; filing_scope: string; status: string }) => ({
+      title: `${item.tax_year} ${item.filing_type}`,
+      body: `${item.filing_scope} · Filing ID ${item.id}`,
+      status: item.status,
+    }));
+  }
+  if (resource === "messages") {
+    return (result.messages ?? []).map((item: { id: string; sender_name: string; body: string; created_at: string }) => ({
+      title: `${item.sender_name} · ${new Date(item.created_at).toLocaleString()}`,
+      body: item.body,
+      status: "Saved locally",
+    }));
+  }
+  return [];
+}
+
+export default function PortalPreview({ slug, page, actorRole, messageFilings = [] }: PortalPreviewProps) {
   const [confirmation, setConfirmation] = useState("");
   const [actionStatus, setActionStatus] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [savedItems, setSavedItems] = useState<SavedItem[] | null>(null);
+  const [loadError, setLoadError] = useState("");
+  const recordResource = slug === "profile" ? "profile" : slug === "filings" || slug === "new-filing" ? "filings" : slug === "messages" ? "messages" : null;
   const navigation = page.group === "customer"
     ? customerNavigation
     : page.group === "staff"
@@ -41,10 +79,72 @@ export default function PortalPreview({ slug, page }: PortalPreviewProps) {
       : page.group === "admin"
         ? slug === "admin" ? "Browse customers" : "Back to admin overview"
         : "Back to customer overview";
+  const portalHome = actorRole === "customer" ? "/dashboard"
+    : actorRole === "tax_preparer" || actorRole === "tax_reviewer" ? "/workspace"
+      : actorRole === "administrator" || actorRole === "super_administrator" ? "/admin" : "/login";
 
-  function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
+  const workflowAction: Record<string, string> = {
+    contact: "lead.create",
+    profile: "profile.update",
+    "new-filing": "filing.create",
+    questionnaire: "questionnaire.save",
+    messages: "message.create",
+    documents: "document.upload",
+  };
+
+  useEffect(() => {
+    if (!recordResource) return;
+    let cancelled = false;
+    fetchSavedItems(recordResource).then((items) => {
+      if (!cancelled) {
+        setSavedItems(items);
+        setLoadError("");
+      }
+    }).catch((error: unknown) => {
+      if (!cancelled) setLoadError(error instanceof Error ? error.message : "Could not load saved records.");
+    });
+    return () => { cancelled = true; };
+  }, [recordResource]);
+
+  async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setConfirmation("Preview only — nothing was uploaded, sent, or saved.");
+    const action = workflowAction[slug];
+    if (!action) {
+      setConfirmation("This screen is a visual preview; this action is not connected or saved.");
+      return;
+    }
+
+    setSubmitting(true);
+    setConfirmation("");
+    const form = new FormData(event.currentTarget);
+    const data: Record<string, unknown> = {};
+    if (action === "questionnaire.save") {
+      for (const [key, value] of form.entries()) data[key] = value;
+      data.answers = {
+        filingStatus: data.filingStatus,
+        incomeSources: data.incomeSources,
+        notes: data.notes,
+      };
+    } else {
+      for (const [key, value] of form.entries()) {
+        if (typeof value === "string") data[key] = value;
+      }
+    }
+
+    try {
+      const response = await fetch("/api/workflows", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action, data }),
+      });
+      const result = await response.json();
+      setConfirmation(result.message ?? result.error ?? "The request could not be completed.");
+      if (response.ok && recordResource) setSavedItems(await fetchSavedItems(recordResource));
+    } catch {
+      setConfirmation("Could not reach the local server. Please try again.");
+    } finally {
+      setSubmitting(false);
+    }
   }
 
   return (
@@ -57,9 +157,9 @@ export default function PortalPreview({ slug, page }: PortalPreviewProps) {
           </Link>
           <div className="flex items-center gap-2">
             <span className="hidden rounded-full bg-blue-50 px-3 py-1.5 text-xs font-bold text-blue-800 sm:inline-flex">DESIGN PREVIEW</span>
-            <Link href="/login" className="inline-flex items-center gap-2 rounded-lg bg-[#2563eb] px-3 py-2 text-sm font-semibold text-white hover:bg-[#1d4ed8]">
-              <LogIn size={16} /> Demo sign in
-            </Link>
+            {actorRole
+              ? <><Link href={portalHome} className="inline-flex items-center gap-2 rounded-lg bg-[#2563eb] px-3 py-2 text-sm font-semibold text-white hover:bg-[#1d4ed8]"><LayoutDashboard size={16} /> Portal</Link><SignOutButton /></>
+              : <Link href="/login" className="inline-flex items-center gap-2 rounded-lg bg-[#2563eb] px-3 py-2 text-sm font-semibold text-white hover:bg-[#1d4ed8]"><LogIn size={16} /> Demo sign in</Link>}
           </div>
         </div>
         <nav className="mx-auto hidden max-w-7xl flex-wrap gap-2 px-5 pb-4 lg:flex" aria-label={`${page.group} navigation`}>
@@ -104,45 +204,71 @@ export default function PortalPreview({ slug, page }: PortalPreviewProps) {
             </div>
           )}
 
+          {recordResource && (
+            <section className="mt-7 rounded-xl border border-slate-200 bg-white p-5 md:p-6" aria-live="polite">
+              <h2 className="font-bold text-[#102a43]">Saved local records</h2>
+              {loadError ? <p role="alert" className="mt-3 text-sm text-red-700">{loadError}</p>
+                : savedItems === null ? <p className="mt-3 text-sm text-slate-500">Loading saved records…</p>
+                  : savedItems.length === 0 ? <p className="mt-3 text-sm text-slate-500">No saved records yet.</p>
+                    : <ul className="mt-4 space-y-3">{savedItems.map((item, index) => <li key={`${item.title}-${index}`} className="rounded-lg border border-slate-100 p-3"><div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-semibold text-slate-800">{item.title}</h3>{item.status && <span className="text-xs font-semibold text-blue-800">{item.status}</span>}</div><p className="mt-1 break-words text-sm leading-6 text-slate-600">{item.body}</p></li>)}</ul>}
+            </section>
+          )}
+
           {page.fields && (
             <form onSubmit={handleSubmit} className="mt-7 rounded-xl border border-slate-200 bg-white p-5 md:p-6">
-              <h2 className="font-bold text-[#102a43]">{slug === "documents" ? "Add a sample document" : slug === "messages" ? "Write a message" : "Demo form"}</h2>
+              <h2 className="font-bold text-[#102a43]">{slug === "documents" ? "Document upload unavailable" : slug === "messages" ? "Write a secure message" : page.submitLabel ?? "Demo form"}</h2>
               <div className="mt-5 grid gap-4 sm:grid-cols-2">
+                {slug === "messages" && (
+                  <label className="block text-sm font-semibold text-slate-700 sm:col-span-2">
+                    Filing
+                    <select name="filingId" required disabled={messageFilings.length === 0} defaultValue={messageFilings[0]?.id ?? ""} className="mt-2 h-11 w-full rounded-lg border border-slate-300 bg-white px-3 font-normal disabled:bg-slate-100">
+                      <option value="" disabled>{messageFilings.length ? "Select a filing with an assigned professional" : "No filing has an assigned professional yet"}</option>
+                      {messageFilings.map((filing) => <option key={filing.id} value={filing.id}>{filing.tax_year} {filing.filing_type}</option>)}
+                    </select>
+                  </label>
+                )}
                 {page.fields.map((field) => (
                   <label key={field} className="block text-sm font-semibold text-slate-700">
                     {field}
                     {field.toLowerCase().includes("message") || field.toLowerCase().includes("notes") || field.toLowerCase().includes("help") || field.toLowerCase().includes("sources") ? (
-                      <textarea rows={3} className="mt-2 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-normal" placeholder="Preview only" />
+                      <textarea name={field.toLowerCase().includes("help") ? "message" : field.toLowerCase().includes("notes") ? "notes" : field.toLowerCase().includes("sources") ? "incomeSources" : "message"} rows={3} maxLength={4000} className="mt-2 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-normal" placeholder={workflowAction[slug] ? "Use fictional demo data only" : "Preview only"} />
                     ) : field.toLowerCase().includes("file") ? (
-                      <input type="file" accept=".pdf,.jpg,.jpeg,.png" className="mt-2 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal" />
+                      <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm font-normal text-amber-900">File transfer is disabled; private storage and malware scanning are not configured.</p>
                     ) : field.toLowerCase().includes("tax year") ? (
-                      <select defaultValue="2025" className="mt-2 h-11 w-full rounded-lg border border-slate-300 bg-white px-3 font-normal">
+                      <select name="taxYear" defaultValue="2025" className="mt-2 h-11 w-full rounded-lg border border-slate-300 bg-white px-3 font-normal">
                         <option>2025</option><option>2024</option><option>2023</option>
                       </select>
                     ) : field.toLowerCase().includes("filing type") ? (
-                      <select defaultValue="" className="mt-2 h-11 w-full rounded-lg border border-slate-300 bg-white px-3 font-normal">
+                      <select name="filingType" defaultValue="" className="mt-2 h-11 w-full rounded-lg border border-slate-300 bg-white px-3 font-normal">
                         <option value="" disabled>Select a filing type</option><option>Original return</option><option>Amended return</option><option>Prior-year return</option>
                       </select>
                     ) : field.toLowerCase().includes("federal or state") ? (
-                      <select defaultValue="" className="mt-2 h-11 w-full rounded-lg border border-slate-300 bg-white px-3 font-normal">
+                      <select name="filingScope" defaultValue="" className="mt-2 h-11 w-full rounded-lg border border-slate-300 bg-white px-3 font-normal">
                         <option value="" disabled>Select return scope</option><option>Federal</option><option>State</option><option>Federal and state</option>
                       </select>
                     ) : field.toLowerCase().includes("filing status") ? (
-                      <select defaultValue="" className="mt-2 h-11 w-full rounded-lg border border-slate-300 bg-white px-3 font-normal">
+                      <select name="filingStatus" defaultValue="" className="mt-2 h-11 w-full rounded-lg border border-slate-300 bg-white px-3 font-normal">
                         <option value="" disabled>Select status</option><option>Single</option><option>Married filing jointly</option><option>Married filing separately</option><option>Head of household</option><option>Qualifying surviving spouse</option>
                       </select>
                     ) : field.toLowerCase().includes("document category") ? (
-                      <select defaultValue="" className="mt-2 h-11 w-full rounded-lg border border-slate-300 bg-white px-3 font-normal">
+                      <select name="category" defaultValue="" className="mt-2 h-11 w-full rounded-lg border border-slate-300 bg-white px-3 font-normal">
                         <option value="" disabled>Select category</option><option>W-2</option><option>1099</option><option>1098</option><option>Prior-year return</option><option>Other supporting document</option>
                       </select>
                     ) : (
-                      <input type={field.toLowerCase().includes("email") ? "email" : field.toLowerCase().includes("phone") ? "tel" : "text"} className="mt-2 h-11 w-full rounded-lg border border-slate-300 bg-white px-3 font-normal" placeholder="Preview only" />
+                      <input
+                        name={field.toLowerCase().includes("first name") ? "firstName" : field.toLowerCase().includes("last name") ? "lastName" : field.toLowerCase().includes("email") ? "email" : field.toLowerCase().includes("phone") ? "phone" : field.toLowerCase().includes("occupation") ? "occupation" : field.toLowerCase().includes("your name") ? "name" : "value"}
+                        type={field.toLowerCase().includes("email") ? "email" : field.toLowerCase().includes("phone") ? "tel" : "text"}
+                        maxLength={field.toLowerCase().includes("email") ? 254 : 160}
+                        required={!field.toLowerCase().includes("phone") && !field.toLowerCase().includes("occupation")}
+                        className="mt-2 h-11 w-full rounded-lg border border-slate-300 bg-white px-3 font-normal"
+                        placeholder={workflowAction[slug] ? "Fictional demo data only" : "Preview only"}
+                      />
                     )}
                   </label>
                 ))}
               </div>
-              <button type="submit" className="mt-5 rounded-lg bg-[#2563eb] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#1d4ed8]">
-                {page.submitLabel ?? "Preview action"}
+              <button disabled={submitting || slug === "documents" || (slug === "messages" && messageFilings.length === 0)} type="submit" className="mt-5 rounded-lg bg-[#2563eb] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#1d4ed8] disabled:cursor-not-allowed disabled:opacity-60">
+                {submitting ? "Saving…" : page.submitLabel ?? "Preview action"}
               </button>
               {confirmation && <p role="status" className="mt-4 rounded-lg bg-slate-50 p-3 text-sm text-slate-700">{confirmation}</p>}
             </form>
@@ -200,9 +326,9 @@ export default function PortalPreview({ slug, page }: PortalPreviewProps) {
           </div>
           <p className="mt-4 text-sm leading-6 text-slate-600">Explore the public site, customer screens, tax-professional workspace, and administrator views.</p>
           <div className="mt-5 space-y-2">
-            <Link href="/dashboard" className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"><LayoutDashboard size={16} /> Customer portal</Link>
-            <Link href="/workspace" className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"><FileText size={16} /> Staff workspace</Link>
-            <Link href="/admin" className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"><ShieldCheck size={16} /> Admin preview</Link>
+            {actorRole === "customer" && <Link href="/dashboard" className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"><LayoutDashboard size={16} /> Customer portal</Link>}
+            {(actorRole === "tax_preparer" || actorRole === "tax_reviewer") && <Link href="/workspace" className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"><FileText size={16} /> Staff workspace</Link>}
+            {(actorRole === "administrator" || actorRole === "super_administrator") && <Link href="/admin" className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"><ShieldCheck size={16} /> Admin preview</Link>}
             <Link href="/security" className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"><ShieldCheck size={16} /> Demo security notes</Link>
           </div>
           <p className="mt-5 border-t border-slate-100 pt-4 text-xs leading-5 text-slate-500">Interface preview only. No real documents, payments, emails, or tax filings are processed.</p>

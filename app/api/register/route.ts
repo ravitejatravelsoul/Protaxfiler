@@ -1,0 +1,89 @@
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
+import { db } from "@/lib/db";
+import { hashPassword, recordAudit } from "@/lib/auth";
+
+const registerSchema = z.object({
+  firstName: z.string().trim().min(1).max(80),
+  lastName: z.string().trim().min(1).max(80),
+  email: z.string().trim().email().max(254),
+  password: z.string().min(12).max(128),
+  referralCode: z.string().trim().max(32).optional().default(""),
+});
+
+const activeCampaign = db.prepare(`
+  SELECT id FROM referral_campaigns
+  WHERE enabled=1 AND (starts_at IS NULL OR starts_at<=CURRENT_TIMESTAMP)
+    AND (ends_at IS NULL OR ends_at>=CURRENT_TIMESTAMP)
+  ORDER BY created_at DESC LIMIT 1
+`);
+
+export async function POST(request: NextRequest) {
+  let raw: unknown;
+  try {
+    raw = await request.json();
+  } catch {
+    return NextResponse.json({ error: "Request body must be valid JSON." }, { status: 400 });
+  }
+  const parsed = registerSchema.safeParse(raw);
+  if (!parsed.success) {
+    return NextResponse.json({ error: parsed.error.issues[0]?.message ?? "Check the registration details." }, { status: 400 });
+  }
+
+  if (process.env.NODE_ENV === "production" || process.env.ENABLE_LOCAL_WORKFLOWS === "false") {
+    return NextResponse.json({ error: "Account creation is disabled until approved verification email delivery is configured." }, { status: 503 });
+  }
+
+  const email = parsed.data.email.toLowerCase();
+  const referralCode = parsed.data.referralCode.trim().toUpperCase();
+  const existing = db.prepare("SELECT 1 AS found FROM users WHERE email=?").get(email);
+  if (existing) return NextResponse.json({ error: "An account with this email already exists." }, { status: 409 });
+
+  let referral: { id: string } | undefined;
+  if (referralCode) {
+    const campaign = activeCampaign.get() as { id: string } | undefined;
+    const referrer = db.prepare("SELECT id FROM users WHERE referral_code=? AND role='customer'").get(referralCode) as { id: string } | undefined;
+    if (!campaign || !referrer) return NextResponse.json({ error: "This referral code is invalid or the campaign is unavailable." }, { status: 400 });
+    referral = { id: campaign.id };
+  }
+
+  const id = randomUUID();
+  const ownReferralCode = randomBytes(7).toString("hex").toUpperCase();
+  const verifyToken = randomBytes(32).toString("base64url");
+  const tokenHash = createHash("sha256").update(verifyToken).digest("hex");
+  const fullName = `${parsed.data.firstName} ${parsed.data.lastName}`.trim();
+  const baseUrl = new URL(request.url).origin;
+  const verifyUrl = `${baseUrl}/api/verify-email?token=${encodeURIComponent(verifyToken)}`;
+  const createAccount = db.transaction(() => {
+    db.prepare("INSERT INTO users (id,email,password_hash,name,role,referral_code) VALUES (?,?,?,?,'customer',?)")
+      .run(id, email, hashPassword(parsed.data.password), fullName, ownReferralCode);
+    db.prepare("INSERT INTO profiles (user_id,data_json) VALUES (?,?)")
+      .run(id, JSON.stringify({ firstName: parsed.data.firstName, lastName: parsed.data.lastName }));
+    db.prepare("INSERT INTO email_verifications (user_id,token_hash,expires_at) VALUES (?,?,?)")
+      .run(id, tokenHash, Math.floor(Date.now() / 1000) + 60 * 60 * 24);
+    db.prepare("INSERT INTO email_capture (id,recipient,subject,body) VALUES (?,?,?,?)")
+      .run(randomUUID(), email, "Verify your Protaxfiler demo account", verifyUrl);
+    if (referral) {
+      db.prepare("INSERT INTO referrals (id,campaign_id,referrer_id,referred_user_id,referral_code) VALUES (?,?,?,?,?)")
+        .run(randomUUID(), referral.id, (db.prepare("SELECT id FROM users WHERE referral_code=?").get(referralCode) as { id: string }).id, id, referralCode);
+    }
+    recordAudit(id, "account.registered", id, { referralAttributed: Boolean(referral) });
+  });
+
+  try {
+    createAccount();
+  } catch (error) {
+    if (error instanceof Error && error.message.includes("UNIQUE")) {
+      return NextResponse.json({ error: "The email or referral attribution was already used." }, { status: 409 });
+    }
+    throw error;
+  }
+
+  return NextResponse.json({
+    ok: true,
+    message: "Account created. Verify the local email-capture link before signing in.",
+    verificationUrl: verifyUrl,
+    referralCode: ownReferralCode,
+  }, { status: 201 });
+}

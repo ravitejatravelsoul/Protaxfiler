@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex,nofollow">
+    <title>Protaxfiler local review package</title>
+    <style>
+      :root { color-scheme: light; font: 16px/1.55 system-ui, sans-serif; color: #183149; background: #f4f7f9; }
+      body { max-width: 860px; margin: 0 auto; padding: 2rem 1.25rem; }
+      main { background: white; border: 1px solid #dbe3ea; border-radius: 1rem; padding: 2rem; }
+      h1, h2 { color: #102a43; }
+      li { margin: .65rem 0; }
+      a { color: #1d4ed8; font-weight: 650; }
+      .warning { padding: 1rem; border: 1px solid #f2cf84; border-radius: .75rem; background: #fff8e8; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <p>LOCAL REVIEW PACKAGE</p>
+      <h1>Protaxfiler workflow prototype</h1>
+      <p class="warning"><strong>Fictional data only.</strong> This local prototype is not production tax software. Do not enter real taxpayer information, upload tax documents, or rely on it to prepare or file a return.</p>
+      <h2>Reviewer documents</h2>
+      <ul>
+        <li><a href="./guide.md">Review guide and local demo accounts</a></li>
+        <li><a href="./route-map.md">Routes and access boundaries</a></li>
+        <li><a href="./feature-status.md">Implemented, preview-only, and blocked features</a></li>
+        <li><a href="./qa.md">QA results and reproduction steps</a></li>
+        <li><a href="./security-status.md">Security posture and production blockers</a></li>
+      </ul>
+      <h2>Quick review</h2>
+      <p>Run <code>npm install</code>, then <code>npm run dev</code>. Local demo accounts and their passwords are listed in the guide. Registration verifies through a local-only link; no email is sent.</p>
+      <p>Current validation: ESLint and the production Next.js build pass. The manual browser journey is documented in the QA file.</p>
+    </main>
+  </body>
+</html>
