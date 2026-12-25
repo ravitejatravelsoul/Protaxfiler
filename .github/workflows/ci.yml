@@ -29,6 +29,18 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm test
+      - name: Start a local ClamAV daemon
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clamav clamav-daemon
+          sudo systemctl stop clamav-freshclam
+          sudo freshclam
+          sudo systemctl start clamav-daemon
+          timeout 180 sh -c 'until clamdscan --ping 1 >/dev/null 2>&1; do sleep 3; done'
+          # --fdpass lets the daemon read files that only the application user can open.
+          printf '#!/bin/sh\nexec clamdscan --fdpass "$@"\n' > "$RUNNER_TEMP/clamscan"
+          chmod +x "$RUNNER_TEMP/clamscan"
+          echo "PROTAXFILER_CLAMSCAN_PATH=$RUNNER_TEMP/clamscan" >> "$GITHUB_ENV"
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e
       - name: Upload browser evidence

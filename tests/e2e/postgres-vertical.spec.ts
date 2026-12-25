@@ -66,8 +66,11 @@ test("PostgreSQL customer registration, profile, tax-year application and questi
   await expect(page.getByLabel("Filing workspace").locator("option").filter({ hasText: /2025.*Original return/ })).toHaveCount(1);
   await page.screenshot({ path: "docs/review/screenshots/postgres-customer-questionnaire.png", fullPage: true });
 
+  // An open page would reload itself when the development server returns and abort the next navigation.
+  await page.goto("about:blank");
   await stopApplication(appServer!);
   appServer = await startApplication();
+  await page.goto("/security");
   await page.goto("/questionnaire");
   await expect(page.getByLabel("Filing status")).toHaveValue("Single");
   await expect(page.getByLabel("W-2 wages")).toBeChecked();
