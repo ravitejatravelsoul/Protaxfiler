@@ -314,7 +314,8 @@ test("PostgreSQL customer, preparer and reviewer complete a tax-year application
 
     await preparer.page.goto("/workspace");
     await expect(preparer.page.getByRole("combobox", { name: "Application", exact: true })).toContainText("1 unread");
-    await openFiling(preparer, filingId);
+    // Showing a conversation marks it read, so check the marker without loading the page a second time.
+    await preparer.page.getByRole("combobox", { name: "Application", exact: true }).selectOption(filingId);
     const staffView = conversation(preparer.page);
     await expect(staffView.getByRole("listitem").filter({ hasText: "Synthetic question about my W-2." })).toContainText("New");
     await staffView.getByRole("textbox", { name: "Message" }).fill("Synthetic reply: the new copy is readable.");
