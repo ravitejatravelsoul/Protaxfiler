@@ -16,7 +16,7 @@ test("ordered migrations build the local workflow schema and indexes", () => {
     const files = fs.readdirSync(migrationsDirectory)
       .filter((file) => /^\d{4}_[a-z0-9_]+\.sql$/i.test(file))
       .sort();
-    assert.deepEqual(files, ["0001_initial_schema.sql", "0002_initial_indexes.sql", "0003_secure_tax_workflows.sql"]);
+    assert.deepEqual(files, ["0001_initial_schema.sql", "0002_initial_indexes.sql", "0003_secure_tax_workflows.sql", "0004_business_platform.sql"]);
 
     for (const file of files) {
       const version = Number(file.slice(0, 4));
@@ -27,10 +27,10 @@ test("ordered migrations build the local workflow schema and indexes", () => {
     }
 
     const tables = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map((row) => row.name));
-    for (const table of ["users", "profiles", "applications", "documents", "messages", "audit_logs", "leads", "referrals", "referral_ledger", "invoices", "support_requests", "settings", "auth_sessions", "password_resets", "mfa_credentials", "application_household", "application_events", "document_requests", "preparation_tasks", "referral_redemptions"]) {
+    for (const table of ["users", "profiles", "applications", "documents", "messages", "audit_logs", "leads", "referrals", "referral_ledger", "invoices", "support_requests", "support_messages", "settings", "auth_sessions", "password_resets", "mfa_credentials", "mfa_recovery_codes", "application_household", "application_events", "document_requests", "preparation_tasks", "referral_redemptions", "user_notifications", "notification_preferences"]) {
       assert.ok(tables.has(table), `missing table ${table}`);
     }
-    assert.equal(db.prepare("SELECT COUNT(*) AS count FROM schema_migrations").get().count, 3);
+    assert.equal(db.prepare("SELECT COUNT(*) AS count FROM schema_migrations").get().count, 4);
     assert.deepEqual(db.pragma("foreign_key_check"), []);
   } finally {
     db.close();
@@ -72,6 +72,11 @@ test("secure workflow tables enforce tenant relationships and one-time referral 
     db.prepare("INSERT INTO referral_ledger (id,referral_id,user_id,entry_type,amount,idempotency_key,note,created_by) VALUES ('credit','referral','customer-a','credit',25,'referral:credit','Synthetic credit','preparer-a')").run();
     db.prepare("INSERT INTO referral_redemptions (id,user_id,ledger_entry_id,amount,idempotency_key,created_by) VALUES ('redemption','customer-a','credit',25,'credit:redemption','customer-a')").run();
     assert.throws(() => db.prepare("INSERT INTO referral_redemptions (id,user_id,ledger_entry_id,amount,idempotency_key,created_by) VALUES ('redemption-duplicate','customer-a','credit',25,'credit:redemption-duplicate','customer-a')").run(), /UNIQUE constraint failed/);
+    db.prepare("INSERT INTO audit_logs (actor_id,action,target_id) VALUES ('customer-a','test.event','target')").run();
+    assert.throws(() => db.prepare("UPDATE audit_logs SET action='tampered' WHERE action='test.event'").run(), /audit logs are append-only/);
+    assert.throws(() => db.prepare("DELETE FROM audit_logs WHERE action='test.event'").run(), /audit logs are append-only/);
+    db.prepare("INSERT INTO user_notifications (id,user_id,category,title,message,href,source_key) VALUES ('notice-a','customer-a','documents','Document reviewed','An update is available.','/documents','test:notice-a')").run();
+    assert.throws(() => db.prepare("INSERT INTO user_notifications (id,user_id,category,title,message,href,source_key) VALUES ('notice-b','customer-b','documents','Document reviewed','An update is available.','/documents','test:notice-a')").run(), /UNIQUE constraint failed/);
     assert.deepEqual(db.pragma("foreign_key_check"), []);
   } finally {
     db.close();

@@ -23,7 +23,9 @@ export default async function DemoPage({ params }: PageProps<"/[slug]">) {
   if (!page) notFound();
   if (page.group !== "public") {
     if (!actor) redirect(`/login?next=${encodeURIComponent(`/${slug}`)}`);
-    const allowed = page.group === "customer"
+    const allowed = slug === "notifications"
+      ? true
+      : page.group === "customer"
       ? actor.role === "customer"
       : page.group === "staff"
         ? ["tax_preparer", "tax_reviewer", "administrator", "super_administrator"].includes(actor.role)

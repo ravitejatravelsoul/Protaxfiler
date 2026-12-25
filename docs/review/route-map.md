@@ -13,7 +13,7 @@ The application uses `/[slug]` for the content, customer, staff, and administrat
 
 - `/dashboard`, `/profile`, `/filings`, `/new-filing`, `/questionnaire`, `/documents`, `/messages`, `/referrals`, `/filing-review`, `/authorization`, `/payments`, `/notifications`, `/account-settings`, `/help`.
 - Persistent local workflow routes: profile, annual filing creation, questionnaire/household save and resume, document upload/list/replacement, secure-message records, referral view/redemption, customer review receipt, invoices, support.
-- `/authorization` and example notification/content cards are informational only. Customer review does not constitute filing authorization.
+- `/notifications` persists private in-app notifications and category preferences. `/help` supports local customer/staff cases and replies. `/authorization` remains informational only; customer review does not constitute filing authorization.
 
 ## Tax preparer and reviewer
 
@@ -23,12 +23,13 @@ The application uses `/[slug]` for the content, customer, staff, and administrat
 
 ## Administration
 
-- `/admin`, `/customers`, `/staff`, `/leads`, `/referral-admin`, `/reports`, `/audit`, `/content`.
-- Local administration supports assignment, lead status/appointment updates, referral campaign and reward review, and permitted workflow actions. Reports, example audit cards, content settings, and staff invitation cards remain previews; they do not manage live business operations.
+- `/admin`, `/customers`, `/staff`, `/leads`, `/referral-admin`, `/reports`, `/audit`, `/content`, `/support`, `/support-queue`.
+- Local administration supports staff access/role updates, customer directory and aggregate reports, lead status and time-zone-aware appointment notes, referral campaign and reward review, support triage, audit-event viewing, and permitted workflow actions. These are local operations only; staff invitations, content management and live external business operations are not available.
 
 ## API routes
 
 - `/api/register`, `/api/verify-email`, `/api/auth`, `/api/password-reset`, `/api/security`.
 - `/api/workflows` — customer, staff, and admin workflow reads/writes, subject to action-specific role and tenant authorization.
 - `/api/documents` and `/api/documents/[id]` — local upload, authorized preview/download, and replacement.
+- `/api/health` — local database health; production readiness reports blocked until the required adapters and approval are present.
 - Local-only registration, recovery, workflow mutations, and document uploads are explicitly unavailable in production.

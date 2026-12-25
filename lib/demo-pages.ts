@@ -70,7 +70,7 @@ export const demoPages: Record<string, DemoPageContent> = {
     description: "Common questions about using the Protaxfiler sample portal.",
     cards: [
       { title: "Can I save and return later?", body: "Selected local demo workflows save fictional profile, filing, questionnaire, message, support, and lead data to SQLite outside the project folder." },
-      { title: "Are tax documents uploaded in this demo?", body: "No. Upload is disabled because private quarantine storage and malware scanning are not configured." },
+      { title: "Are tax documents uploaded in this demo?", body: "Synthetic PDF/JPEG/PNG files can be uploaded locally and must pass configured antivirus scanning before release. Production uploads remain disabled." },
       { title: "Does this calculate my refund?", body: "No. This prototype does not calculate refunds, tax liability, or filing eligibility." },
       { title: "Is this ready for real tax information?", body: "No. Use fictional data only. Production security and legal reviews are still required." },
     ],
@@ -105,13 +105,13 @@ export const demoPages: Record<string, DemoPageContent> = {
   },
   security: {
     group: "public", eyebrow: "Security", title: "Security information",
-    description: "This design preview must not be used to submit real financial or tax information.",
+    description: "This local prototype uses SQLite, private local storage, role-scoped workflows, and local scanning for synthetic testing only.",
     cards: [
-      { title: "Local demo only", body: "Sample screens and demo data are provided to review navigation and visual design." },
-      { title: "Not production security", body: "Production authentication, MFA, role authorization, private file storage, malware scanning, encryption key management, and monitoring are not complete." },
+      { title: "Local controls", body: "Local passwords, revocable sessions, role-scoped records, optional authenticator MFA, and private document quarantine are implemented for development review." },
+      { title: "Production readiness is blocked", body: "Managed PostgreSQL and object storage, production key management, external identity/email, operational monitoring, and independent security/privacy review are not complete." },
       { title: "Use fictional information", body: "Never enter real SSNs, tax documents, account passwords, or customer information." },
     ],
-    notice: "Do not enter real customer data in this preview.",
+    notice: "Uploads fail closed when the local antivirus scanner cannot confirm a clean result. Production uploads and local workflows remain disabled.",
   },
   profile: {
     group: "customer", eyebrow: "Customer portal", title: "My profile",
@@ -191,15 +191,6 @@ export const demoPages: Record<string, DemoPageContent> = {
     cards: [],
     notice: "Referral credits are local ledger entries only and are not cash, payments, or a promise of a business reward.",
   },
-  notifications: {
-    group: "customer", eyebrow: "Customer portal", title: "Notifications",
-    description: "Sample in-app notification history for the current filing.",
-    cards: [
-      { title: "Document requested", body: "Your preparer requested a 1098-T if applicable.", status: "Today", href: "/documents", action: "Review documents" },
-      { title: "Secure message received", body: "Jordan Lee sent you a message about your filing.", status: "Yesterday", href: "/messages", action: "Open message" },
-      { title: "W-2 accepted", body: "Your sample W-2 document was marked accepted.", status: "Dec 20" },
-    ],
-  },
   "account-settings": {
     group: "customer", eyebrow: "Customer portal", title: "Account settings",
     description: "Manage local authenticator MFA and review session-control limitations.",
@@ -215,6 +206,12 @@ export const demoPages: Record<string, DemoPageContent> = {
       { title: "I need help with a filing", body: "Review your filing status and questionnaire.", href: "/filings", action: "View filings" },
     ],
     notice: "Support requests are stored only in this local demo. No email or external support ticket is sent.",
+  },
+  notifications: {
+    group: "customer", eyebrow: "Customer portal", title: "Notifications",
+    description: "Review private in-app updates and manage notification preferences.",
+    cards: [],
+    notice: "In-app notifications only. Email, SMS, and marketing delivery are not enabled.",
   },
   workspace: {
     group: "staff", eyebrow: "Tax professional workspace", title: "Preparer workspace",
@@ -314,47 +311,38 @@ export const demoPages: Record<string, DemoPageContent> = {
   },
   customers: {
     group: "admin", eyebrow: "Administration", title: "Customer management",
-    description: "Fictional customer directory preview. Sensitive identifiers are not shown.",
-    cards: [
-      { title: "Maria Thompson", body: "Customer · 2025 original return · Assigned to Jordan Lee.", status: "Active", href: "/review", action: "Open record" },
-      { title: "Taylor Morgan", body: "Customer · 2025 federal return · Assigned to Casey Park.", status: "Information required", href: "/review", action: "Open record" },
-      { title: "Sam Rivera", body: "Customer · 2024 prior-year return · Assigned to Jordan Lee.", status: "Quality review", href: "/review", action: "Open record" },
-    ],
-    fields: ["Search by sample customer name", "Tax year", "Filing status"],
-    submitLabel: "Apply demo filters",
+    description: "Search customer account contact details and authorized filing summaries. Tax return contents and sensitive identifiers are not shown.",
+    cards: [],
   },
   staff: {
     group: "admin", eyebrow: "Administration", title: "Staff and assignments",
-    description: "Fictional staff roster and sample role assignments.",
-    cards: [
-      { title: "Jordan Lee", body: "Tax Preparer · 6 sample cases assigned.", status: "Active", action: "View workload" },
-      { title: "Casey Park", body: "Tax Reviewer · 2 sample reviews assigned.", status: "Active", action: "View workload" },
-      { title: "Alex Morgan", body: "Administrator · Staff invitation workflow is not connected.", status: "Admin", action: "Preview invitation" },
-    ],
-    fields: ["Staff email address", "Role"],
-    submitLabel: "Preview staff invitation",
-    notice: "Invitations and role changes are not sent or saved in this preview.",
+    description: "Review staff workload and manage active roles and access using least-privilege restrictions.",
+    cards: [],
+    notice: "Staff invitations remain unavailable until a verified delivery and identity workflow is approved.",
+  },
+  "support-queue": {
+    group: "staff", eyebrow: "Tax professional workspace", title: "Assigned support cases",
+    description: "Respond only to cases assigned to your staff account. Customer data remains scoped to the assigned case.",
+    cards: [],
+    notice: "Local support records only. No external ticketing system or customer email is connected.",
+  },
+  support: {
+    group: "admin", eyebrow: "Administration", title: "Customer support",
+    description: "Triage local customer cases, set priorities, assign staff, and record customer-visible responses or internal notes.",
+    cards: [],
+    notice: "Support case actions are stored locally; no email or external support provider is connected.",
   },
   reports: {
     group: "admin", eyebrow: "Administration", title: "Reports and analytics",
     description: "Sample operational reporting. Exports contain fictional totals only.",
-    cards: [
-      { title: "Filing progress", body: "Sample counts grouped by tax year and status.", href: "/queue", action: "Review cases" },
-      { title: "Staff workload", body: "Sample assigned cases by preparer and reviewer.", href: "/staff", action: "View staff" },
-      { title: "Payments", body: "Synthetic invoice totals and outstanding balances.", href: "/payments", action: "View invoices" },
-    ],
-    submitLabel: "Download sample CSV",
-    notice: "CSV export is not connected in the current UI preview.",
+    cards: [],
+    notice: "Metrics are derived from local operational records only. No sensitive tax return fields are included.",
   },
   audit: {
     group: "admin", eyebrow: "Administration", title: "Audit log",
-    description: "Example audit events for review. This preview does not retain an append-only audit history.",
-    cards: [
-      { title: "Document reviewed", body: "Jordan Lee · W-2 TEST DATA · Sample event.", status: "Dec 21" },
-      { title: "Status changed", body: "Application moved to In Preparation · Sample event.", status: "Dec 20" },
-      { title: "Assignment updated", body: "Sample assignment changed by Alex Morgan.", status: "Dec 18" },
-    ],
-    notice: "Do not rely on demo events as actual audit evidence.",
+    description: "Review recorded security and workflow event metadata.",
+    cards: [],
+    notice: "The local SQLite audit log is append-only at the application database layer, but is not a tamper-proof external compliance log.",
   },
   content: {
     group: "admin", eyebrow: "Administration", title: "Website content settings",
@@ -387,7 +375,6 @@ export const customerNavigation: DemoLink[] = [
   { label: "Messages", href: "/messages" },
   { label: "Payments", href: "/payments" },
   { label: "Referrals", href: "/referrals" },
-  { label: "Notifications", href: "/notifications" },
   { label: "Account settings", href: "/account-settings" },
   { label: "Help and support", href: "/help" },
 ];
@@ -397,6 +384,7 @@ export const staffNavigation: DemoLink[] = [
   { label: "Assigned queue", href: "/queue" },
   { label: "Review documents", href: "/review" },
   { label: "Tasks", href: "/tasks" },
+  { label: "Support", href: "/support-queue" },
 ];
 
 export const adminNavigation: DemoLink[] = [
@@ -404,8 +392,10 @@ export const adminNavigation: DemoLink[] = [
   { label: "Customers", href: "/customers" },
   { label: "Staff and assignments", href: "/staff" },
   { label: "Leads", href: "/leads" },
+  { label: "Support", href: "/support" },
   { label: "Referral campaigns", href: "/referral-admin" },
   { label: "Reports", href: "/reports" },
+  { label: "Notifications", href: "/notifications" },
   { label: "Audit log", href: "/audit" },
   { label: "Website content", href: "/content" },
 ];

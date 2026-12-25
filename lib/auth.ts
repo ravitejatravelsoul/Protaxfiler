@@ -76,7 +76,24 @@ export function revokeUserSessions(userId: string): void {
 }
 
 function mfaEncryptionKey(): Buffer {
-  return scryptSync(sessionSecret(), "protaxfiler-mfa-secret-v1", 32);
+  const configured = process.env.MFA_ENCRYPTION_KEY;
+  if (process.env.NODE_ENV === "production") {
+    if (!configured) throw new Error("MFA_ENCRYPTION_KEY must be configured separately from SESSION_SECRET.");
+    const key = Buffer.from(configured, "base64url");
+    if (key.length !== 32) throw new Error("MFA_ENCRYPTION_KEY must be a base64url-encoded 32-byte key.");
+    return key;
+  }
+  if (configured) {
+    const key = Buffer.from(configured, "base64url");
+    if (key.length !== 32) throw new Error("MFA_ENCRYPTION_KEY must be a base64url-encoded 32-byte key.");
+    return key;
+  }
+  const keyPath = path.join(dataDirectory, "mfa.encryption-key");
+  fs.mkdirSync(dataDirectory, { recursive: true });
+  if (!fs.existsSync(keyPath)) fs.writeFileSync(keyPath, randomBytes(32), { mode: 0o600, flag: "wx" });
+  const key = fs.readFileSync(keyPath);
+  if (key.length !== 32) throw new Error("Local MFA encryption key has an invalid length.");
+  return key;
 }
 
 export function encryptMfaSecret(secret: string): string {
@@ -160,7 +177,7 @@ export async function getActor(): Promise<Actor | null> {
     const activeSession = db.prepare("SELECT 1 FROM auth_sessions WHERE token_hash=? AND user_id=? AND expires_at>? AND revoked_at IS NULL")
       .get(createHash("sha256").update(token).digest("hex"), session.sub, Math.floor(Date.now() / 1000));
     if (!activeSession) return null;
-    const user = db.prepare("SELECT id,email,name,role FROM users WHERE id=?").get(session.sub) as Actor | undefined;
+    const user = db.prepare("SELECT id,email,name,role FROM users WHERE id=? AND is_active=1").get(session.sub) as Actor | undefined;
     return user ?? null;
   } catch {
     return null;

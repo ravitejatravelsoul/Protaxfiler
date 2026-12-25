@@ -53,6 +53,10 @@ function ResetForm() {
           <button disabled={loading || token.length < 32} className="h-12 w-full rounded-lg bg-[#2563eb] font-semibold text-white disabled:opacity-60">{loading ? "Updating…" : "Update password"}</button>
         </form>
         <Link href="/login" className="mt-5 inline-block text-sm font-semibold text-blue-700">Back to sign in</Link>
+        <footer className="mt-8 space-y-1 text-center text-xs text-slate-500">
+          <p>CEO: Boddu Naga Malleswara Rao</p>
+          <p>Developer: Raviteja Vemulapelli</p>
+        </footer>
       </section>
     </main>
   );

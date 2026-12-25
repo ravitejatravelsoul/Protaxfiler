@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { ArrowLeft, ExternalLink, FileText, LayoutDashboard, LogIn, ShieldCheck } from "lucide-react";
+import { ArrowLeft, Bell, ExternalLink, FileText, LayoutDashboard, LogIn, ShieldCheck } from "lucide-react";
 import DynamicYear from "@/components/DynamicYear";
 import SignOutButton from "@/components/SignOutButton";
 import SecuritySettings from "@/components/SecuritySettings";
@@ -11,6 +11,11 @@ import TaxQuestionnaire from "@/components/TaxQuestionnaire";
 import StaffWorkflowPanel from "@/components/StaffWorkflowPanel";
 import FilingReview from "@/components/FilingReview";
 import InvoiceCenter from "@/components/InvoiceCenter";
+import NotificationCenter from "@/components/NotificationCenter";
+import SupportCenter from "@/components/SupportCenter";
+import AdminOperationsPanel from "@/components/AdminOperationsPanel";
+import AdminCustomerPanel from "@/components/AdminCustomerPanel";
+import AdminStaffPanel from "@/components/AdminStaffPanel";
 import type { UserRole } from "@/lib/auth";
 import {
   adminNavigation,
@@ -115,7 +120,7 @@ export default function PortalPreview({ slug, page, actorRole, messageFilings = 
   const recordResource = slug === "profile" ? "profile"
     : slug === "filings" || slug === "new-filing" ? "filings"
       : slug === "messages" ? "messages"
-        : slug === "help" ? "support"
+        : slug === "help" ? null
           : slug === "leads" ? "leads"
             : slug === "referrals" ? "referrals"
               : slug === "referral-admin" ? "referral-admin" : null;
@@ -248,7 +253,7 @@ export default function PortalPreview({ slug, page, actorRole, messageFilings = 
           <div className="flex items-center gap-2">
             <span className="hidden rounded-full bg-blue-50 px-3 py-1.5 text-xs font-bold text-blue-800 sm:inline-flex">LOCAL DEMO</span>
             {actorRole
-              ? <><Link href={portalHome} className="inline-flex items-center gap-2 rounded-lg bg-[#2563eb] px-3 py-2 text-sm font-semibold text-white hover:bg-[#1d4ed8]"><LayoutDashboard size={16} /> Portal</Link><SignOutButton /></>
+              ? <><Link href="/notifications" aria-label="Notifications" className="grid h-10 w-10 place-items-center rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50"><Bell size={17} /></Link><Link href={portalHome} className="inline-flex items-center gap-2 rounded-lg bg-[#2563eb] px-3 py-2 text-sm font-semibold text-white hover:bg-[#1d4ed8]"><LayoutDashboard size={16} /> Portal</Link><SignOutButton /></>
               : <Link href="/login" className="inline-flex items-center gap-2 rounded-lg bg-[#2563eb] px-3 py-2 text-sm font-semibold text-white hover:bg-[#1d4ed8]"><LogIn size={16} /> Demo sign in</Link>}
           </div>
         </div>
@@ -299,7 +304,14 @@ export default function PortalPreview({ slug, page, actorRole, messageFilings = 
           {slug === "questionnaire" && actorRole === "customer" && <TaxQuestionnaire />}
           {slug === "filing-review" && actorRole === "customer" && <FilingReview />}
           {slug === "payments" && actorRole === "customer" && <InvoiceCenter />}
-          {(slug === "admin" || page.group === "staff") && actorRole && <StaffWorkflowPanel role={actorRole} />}
+          {slug === "notifications" && actorRole && <NotificationCenter />}
+          {(slug === "help" || slug === "support" || slug === "support-queue") && actorRole && <SupportCenter role={actorRole} />}
+          {slug === "admin" && actorRole && <AdminOperationsPanel view="dashboard" />}
+          {slug === "reports" && actorRole && <AdminOperationsPanel view="reports" />}
+          {slug === "audit" && actorRole && <AdminOperationsPanel view="audit" />}
+          {slug === "customers" && actorRole && <AdminCustomerPanel />}
+          {slug === "staff" && actorRole && <AdminStaffPanel actorRole={actorRole} />}
+          {(slug === "admin" || (page.group === "staff" && slug !== "support-queue")) && actorRole && <StaffWorkflowPanel role={actorRole} />}
 
           {recordResource && (
             <section className="mt-7 rounded-xl border border-slate-200 bg-white p-5 md:p-6" aria-live="polite">
@@ -311,7 +323,7 @@ export default function PortalPreview({ slug, page, actorRole, messageFilings = 
             </section>
           )}
 
-          {page.fields && slug !== "documents" && slug !== "questionnaire" && (
+          {page.fields && slug !== "documents" && slug !== "questionnaire" && slug !== "help" && (
             <form onSubmit={handleSubmit} className="mt-7 rounded-xl border border-slate-200 bg-white p-5 md:p-6">
               <h2 className="font-bold text-[#102a43]">{slug === "documents" ? "Document upload unavailable" : slug === "messages" ? "Write a secure message" : page.submitLabel ?? "Demo form"}</h2>
               <div className="mt-5 grid gap-4 sm:grid-cols-2">
@@ -398,7 +410,7 @@ export default function PortalPreview({ slug, page, actorRole, messageFilings = 
             </button>
           )}
 
-          {page.cards.length > 0 && (
+          {page.cards.length > 0 && !["admin", "reports", "audit", "support", "support-queue", "notifications", "customers", "staff"].includes(slug) && (
             <div className="mt-7 grid gap-4 md:grid-cols-2">
               {page.cards.map((card) => (
                 <article key={card.title} className="flex min-h-40 flex-col rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
@@ -452,7 +464,7 @@ export default function PortalPreview({ slug, page, actorRole, messageFilings = 
 
       <footer className="border-t border-slate-200 bg-white">
         <div className="mx-auto flex max-w-7xl flex-wrap justify-between gap-3 px-5 py-6 text-xs text-slate-500">
-          <span>© <DynamicYear /> Protaxfiler · Local demo</span>
+          <div><p>© <DynamicYear /> Protaxfiler · Local demo</p><p className="mt-1">CEO: Boddu Naga Malleswara Rao</p><p>Developer: Raviteja Vemulapelli</p></div>
           <div className="flex gap-4"><Link href="/privacy" className="hover:text-blue-700">Privacy draft</Link><Link href="/terms" className="hover:text-blue-700">Terms draft</Link><Link href="/security" className="hover:text-blue-700">Security</Link></div>
         </div>
       </footer>

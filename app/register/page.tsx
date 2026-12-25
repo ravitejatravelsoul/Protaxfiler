@@ -78,6 +78,10 @@ export default function RegisterPage() {
             </form>
           )}
         </div>
+        <footer className="mt-8 space-y-1 text-center text-xs text-slate-500">
+          <p>CEO: Boddu Naga Malleswara Rao</p>
+          <p>Developer: Raviteja Vemulapelli</p>
+        </footer>
       </div>
     </main>
   );

@@ -23,7 +23,7 @@ npm run build
 npm audit
 ```
 
-The local document flow requires Microsoft Defender on Windows or ClamAV configured with `PROTAXFILER_CLAMSCAN_PATH`. Uploads fail closed if the scanner is unavailable or cannot confirm a clean result. Test files must be synthetic PDF/JPEG/PNG files no larger than 10 MiB.
+The local document flow requires Microsoft Defender on Windows or ClamAV configured with `PROTAXFILER_CLAMSCAN_PATH`. Uploads fail closed if the scanner is unavailable or cannot confirm a clean result. Test files must be synthetic PDF/JPEG/PNG files no larger than 10 MiB. The local health endpoint is `/api/health`; production readiness remains blocked and is reported by `/api/health?readiness=1`.
 
 ## Local demo accounts
 
@@ -54,4 +54,4 @@ Never use the existing local database for synthetic tests or remove it as cleanu
 
 ## Production boundary
 
-This review package describes local implementation only. Document uploads, registration, password recovery, and workflow changes are disabled in production. Do not enable them or deploy without approved infrastructure and independent security, privacy/compliance, legal, and operational review. No staging URL is available for this phase.
+This review package describes local implementation only. Document uploads, registration, password recovery, and workflow changes are disabled in production. Managed PostgreSQL and object-storage adapters are not implemented. Do not enable them or deploy without approved infrastructure and independent security, privacy/compliance, legal, and operational review. No staging URL is available for this phase.

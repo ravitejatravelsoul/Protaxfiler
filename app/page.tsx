@@ -44,50 +44,44 @@ export default function Home() {
         <section className="relative overflow-hidden border-b border-slate-100 bg-[#f4f7f9]">
           <div className="mx-auto grid max-w-7xl items-center gap-12 px-6 py-16 md:grid-cols-[1.08fr_.92fr] md:py-24">
             <div>
-              <div className="mb-5 inline-flex items-center gap-2 rounded-full border border-blue-200 bg-white px-3 py-1.5 text-sm font-semibold text-blue-800">
-                <LockKeyhole size={15} /> Local interactive preview
-              </div>
+              <p className="mb-5 text-sm font-bold uppercase tracking-[.18em] text-[#2563eb]">Thoughtful tax-service workflows</p>
               <h1 className="max-w-3xl text-4xl font-bold leading-[1.08] tracking-tight text-[#102a43] md:text-6xl">
-                A clearer tax workflow. <span className="text-[#2563eb]">One step at a time.</span>
+                Tax preparation, <span className="text-[#2563eb]">with a clearer next step.</span>
               </h1>
               <p className="mt-6 max-w-xl text-lg leading-8 text-slate-600">
-                Explore customer, staff, and admin journeys with synthetic data. This local preview does not accept real tax information, upload files, process payments, or file returns.
+                Explore a connected customer-to-professional workflow using fictional information. This local prototype supports synthetic documents but is not approved for real tax information, payment, tax preparation, or filing.
               </p>
               <div className="mt-8 flex flex-col gap-3 sm:flex-row">
                 <Link href="/register" className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#2563eb] px-5 py-3.5 font-semibold text-white shadow-sm hover:bg-[#1d4ed8]">
-                  Create a demo account <ArrowRight size={18} />
+                  Start a demo filing <ArrowRight size={18} />
                 </Link>
-                <Link href="/login" className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-5 py-3.5 font-semibold text-[#102a43] hover:bg-slate-50">
-                  Demo sign in
+                <Link href="/contact" className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-5 py-3.5 font-semibold text-[#102a43] hover:bg-slate-50">
+                  Request a consultation
                 </Link>
               </div>
+              <p className="mt-4 text-xs leading-5 text-slate-500">Consultation requests are captured locally in this demo; they do not schedule an appointment or send a message.</p>
             </div>
 
-            <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-[0_24px_60px_-28px_rgba(15,42,67,.35)]">
-              <div className="rounded-xl bg-[#102a43] p-6 text-white">
-                <div className="flex items-center justify-between">
-                  <div><p className="text-sm text-slate-300">SYNTHETIC CUSTOMER EXAMPLE · 2025</p><p className="mt-1 font-semibold">Maria Thompson</p></div>
-                  <span className="rounded-full bg-blue-400/15 px-3 py-1 text-xs font-bold text-blue-200">IN PREPARATION</span>
-                </div>
-                <div className="mt-8">
-                  <div className="mb-2 flex justify-between text-sm"><span>Filing progress</span><span>68%</span></div>
-                  <div className="h-2 overflow-hidden rounded-full bg-white/15"><div className="h-full w-[68%] rounded-full bg-blue-300" /></div>
-                </div>
-              </div>
-              <div className="mt-5 grid gap-3 sm:grid-cols-2">
-                {[['Documents','3 of 5 received'],['Next action','Review W-2'],['Professional','Jordan Lee'],['Status','On track']].map(([a,b]) => (
-                  <div key={a} className="rounded-xl border border-slate-200 p-4"><p className="text-xs font-semibold uppercase tracking-wide text-slate-400">{a}</p><p className="mt-2 text-sm font-bold text-slate-800">{b}</p></div>
-                ))}
+            <div className="relative overflow-hidden rounded-2xl bg-[#102a43] p-7 text-white shadow-[0_28px_70px_-30px_rgba(15,42,67,.55)] md:p-9">
+              <div className="absolute -right-20 -top-24 h-72 w-72 rounded-full border border-white/10" aria-hidden="true" />
+              <div className="absolute -right-8 -top-12 h-48 w-48 rounded-full border border-white/10" aria-hidden="true" />
+              <div className="relative">
+                <p className="text-xs font-bold uppercase tracking-[.2em] text-blue-200">A considered process</p>
+                <h2 className="mt-3 max-w-sm text-2xl font-bold leading-tight md:text-3xl">From first details to professional review.</h2>
+                <ol className="mt-8 space-y-5">
+                  {[["01","Set up a tax-year workspace"],["02","Answer guided questions"],["03","Organize requested documents"],["04","Review with your tax professional"]].map(([number, title]) => <li key={number} className="flex items-center gap-4 border-t border-white/15 pt-4"><span className="font-mono text-sm text-blue-200">{number}</span><span className="font-semibold">{title}</span></li>)}
+                </ol>
+                <div className="mt-8 flex items-center gap-2 rounded-lg border border-white/15 bg-white/5 p-3 text-xs leading-5 text-slate-200"><LockKeyhole size={16} className="shrink-0 text-blue-200" /> Local demo only · synthetic data · private local file scanning</div>
               </div>
             </div>
           </div>
         </section>
 
         <section id="services" className="mx-auto max-w-7xl px-6 py-20">
-          <p className="text-sm font-bold uppercase tracking-[.18em] text-[#2563eb]">Workflow preview</p>
-          <h2 className="mt-3 max-w-2xl text-3xl font-bold tracking-tight text-[#102a43] md:text-4xl">Explore sample tax-preparation journeys.</h2>
+          <p className="text-sm font-bold uppercase tracking-[.18em] text-[#2563eb]">Built around your situation</p>
+          <h2 className="mt-3 max-w-2xl text-3xl font-bold tracking-tight text-[#102a43] md:text-4xl">Explore workflows for different filing needs.</h2>
           <div className="mt-10 grid gap-5 md:grid-cols-3">
-            {[['Individual & family','A sample customer filing workspace for individuals and families.'],['Self-employed','Preview a workflow for collecting contractor and business information.'],['Prior & amended','Explore separate sample workspaces for prior-year and amended returns.']].map(([title,body]) => (
+            {[['Individuals and families','Organize a household, tax-year questions, and requested supporting documents.'],['Independent work','Explore conditional questions and document lists for self-employment income.'],['Returning customers','Keep each tax year in its own workspace and return to prior-year records.']].map(([title,body]) => (
               <div key={title} className="rounded-xl border border-slate-200 p-6"><div className="mb-5 grid h-11 w-11 place-items-center rounded-lg bg-blue-50 text-[#2563eb]"><CheckCircle2 size={22}/></div><h3 className="text-lg font-bold text-[#102a43]">{title}</h3><p className="mt-2 leading-7 text-slate-600">{body}</p></div>
             ))}
           </div>
@@ -97,7 +91,7 @@ export default function Home() {
           <div className="mx-auto max-w-7xl px-6 py-20">
             <h2 className="text-3xl font-bold">A clear path to filing</h2>
             <div className="mt-10 grid gap-8 md:grid-cols-4">
-              {[['1','Create a demo account','Register a synthetic local-only customer account.'],['2','Save filing details','Add fictional profile and questionnaire information.'],['3','Review messages','Preview local customer and staff review screens.'],['4','Explore next steps','Uploads, payments, signatures, and filing are disabled.']].map(([n,title,body]) => (
+              {[['1','Create a local account','Register with fictional details and verify using a local development link.'],['2','Build your tax-year file','Save profile, household and conditional questionnaire details.'],['3','Share requested documents','Upload synthetic files to private local quarantine for scanning.'],['4','Review with staff','Follow requests, tasks, quality review and return-copy review.']].map(([n,title,body]) => (
                 <div key={n} className="border-t border-white/20 pt-5"><span className="text-sm font-bold text-blue-300">STEP {n}</span><h3 className="mt-3 font-bold">{title}</h3><p className="mt-2 text-sm leading-6 text-slate-300">{body}</p></div>
               ))}
             </div>
@@ -108,19 +102,20 @@ export default function Home() {
           <div className="grid gap-10 md:grid-cols-[.7fr_1.3fr]"><div><p className="text-sm font-bold uppercase tracking-[.18em] text-[#2563eb]">FAQ</p><h2 className="mt-3 text-3xl font-bold text-[#102a43]">Questions, answered.</h2></div>
           <div className="divide-y divide-slate-200 border-y border-slate-200">
             {[
-              ['How do I upload tax documents?', 'Uploads are disabled in this preview because private quarantine storage and malware scanning are not configured.'],
-              ['Can I save my filing and return later?', 'Selected fictional customer profile, filing, questionnaire, and message data is stored in the local development database.'],
-              ['Is this ready for real tax information?', 'No. Use synthetic data only. This preview is not approved for production or real taxpayer information.'],
+              ['Can I upload a document?', 'This local development environment accepts only synthetic PDF, JPEG, or PNG files up to 10 MiB, and publishes them only after the configured scanner explicitly reports clean. Uploads are disabled in production.'],
+              ['Can I save my filing and return later?', 'Yes. Local demo profiles, annual applications, questionnaires, household details, status history, and workflow records persist in SQLite.'],
+              ['Does this prepare or file my return?', 'No. Tax calculation, legal e-file authorization, payment processing, and transmission to a tax authority are not connected.'],
+              ['Can I enter real tax information?', 'No. Use synthetic data only. The local prototype is not approved for real taxpayer information or production use.'],
             ].map(([question, answer]) => <details key={question} className="group py-5"><summary className="flex cursor-pointer list-none items-center justify-between font-bold text-slate-800">{question}<span className="text-xl text-[#2563eb]">+</span></summary><p className="mt-3 max-w-2xl leading-7 text-slate-600">{answer}</p></details>)}
           </div></div>
         </section>
 
         <section id="contact" className="border-t border-slate-200 bg-[#f4f7f9]">
-          <div className="mx-auto flex max-w-7xl flex-col items-start justify-between gap-6 px-6 py-12 md:flex-row md:items-center"><div><h2 className="text-2xl font-bold text-[#102a43]">Ready to explore?</h2><p className="mt-2 text-slate-600">Create a synthetic local demo account. Do not enter real personal or tax data.</p></div><Link href="/register" className="rounded-lg bg-[#2563eb] px-5 py-3 font-semibold text-white hover:bg-[#1d4ed8]">Try the demo</Link></div>
+          <div className="mx-auto flex max-w-7xl flex-col items-start justify-between gap-6 px-6 py-12 md:flex-row md:items-center"><div><h2 className="text-2xl font-bold text-[#102a43]">See the workflow for yourself.</h2><p className="mt-2 text-slate-600">Explore with synthetic local data. Consultation requests are recorded locally and not scheduled.</p></div><div className="flex flex-wrap gap-3"><Link href="/register" className="rounded-lg bg-[#2563eb] px-5 py-3 font-semibold text-white hover:bg-[#1d4ed8]">Start a demo filing</Link><Link href="/contact" className="rounded-lg border border-slate-300 bg-white px-5 py-3 font-semibold text-[#102a43] hover:bg-slate-50">Request a consultation</Link></div></div>
         </section>
       </main>
 
-      <footer className="border-t border-slate-200 bg-white"><div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-6 py-8 text-sm text-slate-500"><div><p>© <DynamicYear /> Protaxfiler. All rights reserved.</p><p className="mt-1">CEO: Boddu Naga Malleswara Rao · Developer: Raviteja Vemulapelli</p></div><nav className="flex flex-wrap gap-4" aria-label="Footer navigation"><Link href="/privacy" className="hover:text-[#2563eb]">Privacy</Link><Link href="/terms" className="hover:text-[#2563eb]">Terms</Link><Link href="/security" className="hover:text-[#2563eb]">Security</Link><Link href="/faq" className="hover:text-[#2563eb]">FAQ</Link></nav></div></footer>
+      <footer className="border-t border-slate-200 bg-white"><div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-6 py-8 text-sm text-slate-500"><div><p>© <DynamicYear /> Protaxfiler. All rights reserved.</p><p className="mt-1">CEO: Boddu Naga Malleswara Rao</p><p>Developer: Raviteja Vemulapelli</p></div><nav className="flex flex-wrap gap-4" aria-label="Footer navigation"><Link href="/privacy" className="hover:text-[#2563eb]">Privacy</Link><Link href="/terms" className="hover:text-[#2563eb]">Terms</Link><Link href="/security" className="hover:text-[#2563eb]">Security</Link><Link href="/faq" className="hover:text-[#2563eb]">FAQ</Link></nav></div></footer>
     </div>
   );
 }

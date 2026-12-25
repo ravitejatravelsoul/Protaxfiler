@@ -8,6 +8,7 @@ export default function SecuritySettings() {
   const [state, setState] = useState<SecurityState | null>(null);
   const [secret, setSecret] = useState("");
   const [message, setMessage] = useState("");
+  const [recoveryCodes, setRecoveryCodes] = useState<string[]>([]);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
@@ -50,8 +51,10 @@ export default function SecuritySettings() {
       if (!response.ok) throw new Error(result.error ?? "Security update failed.");
       setMessage(result.message ?? "");
       if (action === "begin-mfa") setSecret(result.secret);
+      if (action === "confirm-mfa") setRecoveryCodes(result.recoveryCodes ?? []);
       if (action === "confirm-mfa" || action === "disable-mfa") {
         setSecret("");
+        if (action === "disable-mfa") setRecoveryCodes([]);
         await refresh();
       }
     } catch (reason) {
@@ -73,7 +76,7 @@ export default function SecuritySettings() {
         </form>
       ) : (
         <div className="mt-4">
-          <p className="text-sm leading-6 text-slate-600">Set up a TOTP authenticator using a local authenticator app. Recovery codes and managed MFA delivery are not configured.</p>
+          <p className="text-sm leading-6 text-slate-600">Set up TOTP with an authenticator app. One-time recovery codes are shown once after confirmation; store them securely outside this device.</p>
           {!secret ? (
             <form onSubmit={(event) => void submit(event, "begin-mfa")} className="mt-4">
               <button disabled={loading} className="rounded-lg bg-[#2563eb] px-4 py-2.5 text-sm font-semibold text-white">{loading ? "Starting…" : "Set up authenticator MFA"}</button>
@@ -85,6 +88,7 @@ export default function SecuritySettings() {
               <button disabled={loading} className="self-end rounded-lg bg-[#2563eb] px-4 py-2.5 text-sm font-semibold text-white">{loading ? "Confirming…" : "Confirm MFA setup"}</button>
             </form>
           )}
+          {recoveryCodes.length > 0 && <section className="mt-5 rounded-lg border border-amber-300 bg-amber-50 p-4" aria-live="polite"><h3 className="font-bold text-amber-950">Save your one-time recovery codes</h3><p className="mt-1 text-sm text-amber-900">Each code can be used once if your authenticator is unavailable. They are not recoverable from this screen.</p><ul className="mt-3 grid grid-cols-2 gap-2 font-mono text-sm">{recoveryCodes.map((code) => <li key={code} className="rounded bg-white px-3 py-2">{code}</li>)}</ul></section>}
         </div>
       )}
       {error && <p role="alert" className="mt-4 rounded-lg bg-red-50 p-3 text-sm text-red-800">{error}</p>}

@@ -23,12 +23,13 @@
     <main>
       <p>LOCAL REVIEW PACKAGE</p>
       <h1>Protaxfiler workflow prototype</h1>
-      <p class="warning"><strong>Fictional data only.</strong> This local prototype is not production tax software. Do not enter real taxpayer information, upload tax documents, or rely on it to prepare or file a return.</p>
+      <p class="warning"><strong>Fictional data only.</strong> This local prototype is not production tax software. Upload synthetic documents only; do not enter real taxpayer information or rely on it to prepare or file a return.</p>
       <h2>Reviewer documents</h2>
       <ul>
         <li><a href="./guide.md">Safe local startup, synthetic demo accounts, and workflow steps</a></li>
         <li><a href="./route-map.md">Route map and access boundaries</a></li>
         <li><a href="./feature-status.md">Phase 2 audit, Phase 3 feature status, and preview-only features</a></li>
+        <li><a href="./phase-4-status.md">Phase 4 implementation status, external blockers, and release decision</a></li>
         <li><a href="./qa.md">Automated tests, browser evidence, and external blockers</a></li>
         <li><a href="./security-status.md">Security controls and production readiness gaps</a></li>
       </ul>
@@ -62,11 +63,27 @@
           <a href="./screenshots/administrator-workspace.png"><img src="./screenshots/administrator-workspace.png" alt="Administrator workspace with synthetic workflow"></a>
           <figcaption>Administrator workspace</figcaption>
         </figure>
+        <figure>
+          <a href="./screenshots/customer-notifications.png"><img src="./screenshots/customer-notifications.png" alt="Customer notification inbox and preferences"></a>
+          <figcaption>Customer notifications</figcaption>
+        </figure>
+        <figure>
+          <a href="./screenshots/admin-support.png"><img src="./screenshots/admin-support.png" alt="Administrator support case queue"></a>
+          <figcaption>Support triage</figcaption>
+        </figure>
+        <figure>
+          <a href="./screenshots/staff-management.png"><img src="./screenshots/staff-management.png" alt="Administrator staff access management"></a>
+          <figcaption>Staff access management</figcaption>
+        </figure>
+        <figure>
+          <a href="./screenshots/customer-management.png"><img src="./screenshots/customer-management.png" alt="Administrator customer directory"></a>
+          <figcaption>Customer directory</figcaption>
+        </figure>
       </div>
       <h2>Quick review</h2>
       <p>Run <code>npm ci</code>, then <code>npm run dev</code>. Local demo accounts and their shared synthetic password are listed in the guide. Registration and password recovery use local-only links; no email is sent.</p>
       <p>Playwright runs against an isolated temporary database and local server. The documented verification includes unit/schema tests, browser workflows, ESLint, TypeScript, production build, and dependency audits. No authorized staging URL is available.</p>
-      <p class="warning"><strong>Production is blocked.</strong> Local document uploads fail closed without an approved scanner. Production storage, email/MFA delivery, payments, e-signature, tax calculation and IRS/state filing integrations, and independent security/compliance reviews remain prerequisites.</p>
+      <p class="warning"><strong>Production and staging are blocked.</strong> Managed PostgreSQL, private managed object storage, email/MFA delivery, payments, e-signature, tax calculation and IRS/state filing integrations, and independent security/compliance reviews remain prerequisites. Local synthetic uploads fail closed unless antivirus confirms a clean result.</p>
     </main>
   </body>
 </html>

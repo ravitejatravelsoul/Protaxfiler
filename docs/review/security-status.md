@@ -5,10 +5,13 @@
 - Passwords use scrypt hashes. Login throttling does not trust caller-supplied `X-Forwarded-For` values.
 - Signed HTTP-only, `SameSite=Strict` cookies are backed by hashed session records in SQLite. Sessions expire after eight hours, are checked against the database for each request, and can be revoked on logout or password reset. Random session IDs prevent same-second token collisions.
 - Customer, preparer, reviewer, administrator, and super-administrator authorization is checked server-side. Customer records are scoped to the authenticated customer; staff applications are scoped to assignment; cross-customer/year and unassigned-staff requests are denied.
-- Registration verification and password-reset tokens are hashed at rest and expire. Password recovery links are only captured in the local development response. Local TOTP MFA secrets are encrypted with AES-256-GCM using a key derived from the local session secret.
+- Registration verification and password-reset tokens are hashed at rest and expire. Password recovery links are only captured in the local development response. Local TOTP MFA secrets are encrypted with AES-256-GCM using a separate local encryption key; production requires a separately managed `MFA_ENCRYPTION_KEY`. MFA recovery codes are single-use and stored hashed.
 - Mutation routes check same-host Origin where required. Production mode disables demo accounts, local registration, local recovery, workflow mutations, and document uploads.
 - Documents are limited to 10 MiB and PDF/JPEG/PNG signatures; private local storage is required to be outside the project tree. New files remain in quarantine until the local scanner explicitly confirms clean. Unavailable scanner, timeout, ambiguous output, and detected threats prevent publication. Stored-document authorization checks enforce customer/application isolation and the current document version.
 - SQLite migrations add tenant-integrity constraints/triggers for application, customer, tax year, document, household, invoice, and referral relationships.
+- Notification reads/preferences and support cases/replies enforce user ownership and staff assignment checks. Audit rows are append-only in SQLite; this is not an independently protected compliance log.
+- Staff suspension revokes active sessions. Only super-administrators can grant administrator-level roles, and the last active super-administrator cannot be removed by this workflow.
+- Production readiness stays explicitly blocked in `/api/health?readiness=1` until hosted database and storage adapters and independent release approval are available.
 
 ## Verification performed
 
@@ -20,7 +23,7 @@
 ## Limitations and production blockers
 
 - Local SQLite, local filesystem storage, local session signing, and the machine's antivirus command are not a managed production architecture. No independent penetration test, compliance assessment, or production threat-model review has been completed.
-- Local authenticator TOTP is not a managed MFA service; recovery codes, operational account recovery, and verified external notification are not integrated. Email is not sent.
+- Local authenticator TOTP and single-use recovery codes are not a managed MFA service. Operational account recovery and verified external notification are not integrated. Email is not sent.
 - The PDF acceptance check is structural and intentionally lightweight. It does not provide parser hardening, content disarm/reconstruction, or a malware-scanning SLA.
 - No production object-storage policy, key management, encrypted backup/restore, retention/deletion workflow, incident response, security monitoring, or privacy/compliance controls are established.
 - Payment processing, e-signature/legal authorization, tax calculation/return generation, and IRS/state filing are absent. No external submission is simulated.

@@ -2,6 +2,8 @@
 
 This status describes the local development implementation. It is not a production-readiness certification and applies only to synthetic data in an isolated local environment.
 
+Phase 4 changes and the current deployment decision are recorded in [phase-4-status.md](./phase-4-status.md). The Phase 3 items below remain the baseline; Phase 4 additionally implements local notification preferences/inbox, support case triage/replies, admin customer/staff/report/audit views, one-time MFA recovery codes, timezone-aware lead appointment conflict checks, and a fail-closed health/readiness endpoint.
+
 ## Implemented and verified locally
 
 - Registration, one-time email-verification link capture, login/logout, password-reset link capture, eight-hour signed sessions backed by revocable database session records, role checks, login throttling, and optional authenticator-app TOTP MFA.
@@ -16,14 +18,14 @@ This status describes the local development implementation. It is not a producti
 ## Preview-only or incomplete
 
 - General cards and actions on content pages are examples, not persisted records. Staff workflow actions are available through the assigned-application panel; adjacent sample cards are not professional decisions.
-- Authorization guidance, filing-confirmation examples, some admin reports/content/audit pages, and notification examples are informational. No legal authorization, external filing confirmation, or append-only compliance audit service is created.
+- Authorization guidance, filing-confirmation examples, and content management remain informational. Phase 4 adds local aggregate reports, an audit-event view, notifications, support triage, and customer/staff directories; these do not create external filing confirmation or a compliance-grade audit service.
 - Invoice records are local tracking only; there is no payment processing. Referral credits are local ledger entries, not cash or a production reward obligation.
 - Tax calculations, professional return generation, electronic signatures, and IRS/state transmission are not implemented. Prepared-return PDFs in tests are synthetic files, not calculated tax returns.
 - Profile collection is limited to non-sensitive local fields. Do not enter SSNs, real taxpayer information, or real tax documents.
 
 ## Production blockers
 
-- Email delivery and identity/MFA services, managed secrets/session infrastructure, approved private object storage and malware-scanning operations, production database/backups, monitoring, incident response, and retention/deletion controls.
+- Managed PostgreSQL and private object storage, production secrets/session infrastructure, email delivery and managed identity/MFA, malware-scanning operations, production backups, monitoring, incident response, and retention/deletion controls.
 - Payment, e-signature/authorization, tax preparation/calculation, and IRS/state filing integrations, each subject to provider selection, legal review, and operational approval.
 - Independent security and privacy/compliance review, production hardening, accessibility and cross-browser review, and approved operational procedures.
 - No authorized staging environment or staging URL was found or used for this phase.

@@ -66,6 +66,9 @@ async function signInAsDemo(page: Page, email: string, password = demoPassword) 
 
 test("registration, tenant boundaries, tax workflow, documents, referrals, leads and support", async ({ page, browser }) => {
   fs.mkdirSync(screenshotDirectory, { recursive: true });
+  const health = await page.request.get(`${baseURL}/api/health`);
+  expect(health.status()).toBe(200);
+  expect((await health.json()).status).toBe("ok");
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto("/");
   await expect(page.locator("body")).toContainText("Protaxfiler");
@@ -333,12 +336,75 @@ test("registration, tenant boundaries, tax workflow, documents, referrals, leads
     action: "lead.update",
     data: { id: createdLead!.id, status: "Contacted", staffEmail: "preparer@protaxfiler.test", appointmentAt: "2026-10-15T10:30", timezone: "America/Los_Angeles" },
   })).status()).toBe(200);
+  const competingLeadResponse = await postJson(customerB, "/api/workflows", {
+    action: "lead.create",
+    data: { name: "Synthetic overlapping consultation", email: "overlap@synthetic.protaxfiler.test", message: "Appointment conflict test." },
+  });
+  expect(competingLeadResponse.status()).toBe(201);
+  const competingLeads = await admin.get(`${baseURL}/api/workflows?resource=leads`);
+  const competingLeadId = ((await competingLeads.json()) as { leads: Array<{ id: string; name: string }> }).leads.find((item) => item.name === "Synthetic overlapping consultation")?.id;
+  expect(competingLeadId).toBeTruthy();
+  expect((await postJson(admin, "/api/workflows", {
+    action: "lead.update",
+    data: { id: competingLeadId, status: "Qualified", staffEmail: "preparer@protaxfiler.test", appointmentAt: "2026-10-15T10:30", timezone: "America/Los_Angeles" },
+  })).status()).toBe(409);
   expect((await postJson(customerB, "/api/workflows", {
     action: "support.create",
-    data: { subject: "Synthetic support request", message: "Support-flow test only." },
+    data: { subject: "Synthetic support request", category: "documents", message: "Support-flow test only." },
   })).status()).toBe(201);
   const support = await customerB.get(`${baseURL}/api/workflows?resource=support`);
-  expect((await support.json()).supportRequests).toHaveLength(1);
+  const supportData = await support.json() as { supportRequests: Array<{ id: string; status: string }> };
+  expect(supportData.supportRequests).toHaveLength(1);
+  const supportId = supportData.supportRequests[0].id;
+  expect((await postJson(admin, "/api/workflows", {
+    action: "support.update",
+    data: { id: supportId, status: "in_progress", priority: "high", staffEmail: "preparer@protaxfiler.test" },
+  })).status()).toBe(200);
+  const staffSupport = await preparer.get(`${baseURL}/api/workflows?resource=support`);
+  expect((await staffSupport.json()).supportRequests).toHaveLength(1);
+  expect((await postJson(preparer, "/api/workflows", {
+    action: "support.reply",
+    data: { id: supportId, message: "Internal triage note.", internal: true },
+  })).status()).toBe(201);
+  expect(await (await customerB.get(`${baseURL}/api/workflows?resource=support`)).text()).not.toContain("Internal triage note.");
+  expect((await postJson(preparer, "/api/workflows", {
+    action: "support.reply",
+    data: { id: supportId, message: "Customer-visible support response." },
+  })).status()).toBe(201);
+  expect(await (await customerB.get(`${baseURL}/api/workflows?resource=support`)).text()).toContain("Customer-visible support response.");
+  expect((await postJson(preparer, "/api/workflows", {
+    action: "support.update",
+    data: { id: supportId, status: "resolved" },
+  })).status()).toBe(200);
+  expect((await postJson(customerB, "/api/workflows", {
+    action: "support.reply",
+    data: { id: supportId, message: "Reopen this synthetic case." },
+  })).status()).toBe(201);
+  expect(((await (await customerB.get(`${baseURL}/api/workflows?resource=support`)).json()).supportRequests[0] as { status: string }).status).toBe("open");
+  expect([403, 404]).toContain((await postJson(reviewer, "/api/workflows", {
+    action: "support.reply",
+    data: { id: supportId, message: "Unassigned staff cannot access this case." },
+  })).status());
+
+  const notifications = await customerA.get(`${baseURL}/api/workflows?resource=notifications`);
+  const notificationData = await notifications.json() as { notifications: Array<{ id: string; category: string }>; unreadCount: number };
+  expect(notificationData.notifications.some((item) => item.category === "documents")).toBe(true);
+  expect(notificationData.unreadCount).toBeGreaterThan(0);
+  const customerNotice = notificationData.notifications[0];
+  expect([403, 404]).toContain((await postJson(customerB, "/api/workflows", { action: "notification.read", data: { id: customerNotice.id } })).status());
+  expect((await postJson(customerA, "/api/workflows", { action: "notification.read", data: { id: customerNotice.id } })).status()).toBe(200);
+  expect((await postJson(customerA, "/api/workflows", { action: "notification.preferences", data: { category: "documents", enabled: false } })).status()).toBe(200);
+
+  const reportResponse = await admin.get(`${baseURL}/api/workflows?resource=reports`);
+  expect(reportResponse.status()).toBe(200);
+  const report = await reportResponse.json() as { metrics: { customers: number; activeApplications: number; openSupport: number } };
+  expect(report.metrics.customers).toBeGreaterThanOrEqual(2);
+  expect(report.metrics.activeApplications).toBeGreaterThan(0);
+  expect(report.metrics.openSupport).toBeGreaterThan(0);
+  expect((await admin.get(`${baseURL}/api/workflows?resource=audit`)).status()).toBe(200);
+  expect((await customerA.get(`${baseURL}/api/workflows?resource=reports`)).status()).toBe(403);
+  expect((await admin.get(`${baseURL}/api/workflows?resource=customers`)).status()).toBe(200);
+  expect((await admin.get(`${baseURL}/api/workflows?resource=staff`)).status()).toBe(200);
 
   await page.goto("/dashboard");
   await expect(page.getByText("Welcome back, Customer A Example")).toBeVisible();
@@ -361,6 +427,20 @@ test("registration, tenant boundaries, tax workflow, documents, referrals, leads
   await adminPage.goto("/admin");
   await expect(adminPage.getByText("Assigned tax applications")).toBeVisible();
   await adminPage.screenshot({ path: path.join(screenshotDirectory, "administrator-workspace.png"), fullPage: true });
+  await adminPage.goto("/reports");
+  await expect(adminPage.getByText("Applications by tax year and status")).toBeVisible();
+  await page.goto("/notifications");
+  await expect(page.getByText("Notification inbox")).toBeVisible();
+  await page.screenshot({ path: path.join(screenshotDirectory, "customer-notifications.png"), fullPage: true });
+  await adminPage.goto("/support");
+  await expect(adminPage.getByText("Support queue")).toBeVisible();
+  await adminPage.screenshot({ path: path.join(screenshotDirectory, "admin-support.png"), fullPage: true });
+  await adminPage.goto("/staff");
+  await expect(adminPage.getByText("Staff accounts and access")).toBeVisible();
+  await adminPage.screenshot({ path: path.join(screenshotDirectory, "staff-management.png"), fullPage: true });
+  await adminPage.goto("/customers");
+  await expect(adminPage.getByText("Customer directory")).toBeVisible();
+  await adminPage.screenshot({ path: path.join(screenshotDirectory, "customer-management.png"), fullPage: true });
   await reviewerPage.goto("/workspace");
   await expect(reviewerPage.getByText("Assigned tax applications")).toBeVisible();
   await reviewerPage.screenshot({ path: path.join(screenshotDirectory, "reviewer-workspace.png"), fullPage: true });
@@ -376,6 +456,25 @@ test("registration, tenant boundaries, tax workflow, documents, referrals, leads
   await preparerPage.goto("/workspace");
   await expect(preparerPage.getByText("Assigned tax applications")).toBeVisible();
   await preparerPage.screenshot({ path: path.join(screenshotDirectory, "staff-workspace.png"), fullPage: true });
+
+  expect((await postJson(admin, "/api/workflows", {
+    action: "staff.update",
+    data: { id: "preparer-demo", role: "tax_preparer", isActive: false },
+  })).status()).toBe(200);
+  expect((await preparer.get(`${baseURL}/api/workflows?resource=queue`)).status()).toBe(401);
+  expect((await postJson(admin, "/api/workflows", {
+    action: "staff.update",
+    data: { id: "preparer-demo", role: "tax_preparer", isActive: true },
+  })).status()).toBe(200);
+  expect((await preparer.get(`${baseURL}/api/workflows?resource=queue`)).status()).toBe(401);
+  expect((await postJson(admin, "/api/workflows", {
+    action: "staff.update",
+    data: { id: "preparer-demo", role: "administrator", isActive: true },
+  })).status()).toBe(403);
+  expect((await postJson(admin, "/api/workflows", {
+    action: "staff.update",
+    data: { id: "admin-demo", role: "administrator", isActive: false },
+  })).status()).toBe(409);
 
   await customerBContext.close();
   await preparerContext.close();
@@ -406,6 +505,8 @@ test("login rate limiting, MFA, password recovery, session revocation and local 
   const { secret } = await setup.json() as { secret: string };
   const confirm = await postJson(api, "/api/security", { action: "confirm-mfa", code: totpCode(secret) });
   expect(confirm.status()).toBe(200);
+  const { recoveryCodes } = await confirm.json() as { recoveryCodes: string[] };
+  expect(recoveryCodes).toHaveLength(10);
   await page.reload();
   await expect(page.getByText("Authenticator MFA is enabled.")).toBeVisible();
 
@@ -413,6 +514,18 @@ test("login rate limiting, MFA, password recovery, session revocation and local 
   const missingCode = await postJson(api, "/api/auth", { email: "customer-security@synthetic.protaxfiler.test", password: "Synthetic-Password-2025!" });
   expect(missingCode.status()).toBe(401);
   expect((await missingCode.json()).mfaRequired).toBe(true);
+  const recoveryLogin = await postJson(api, "/api/auth", {
+    email: "customer-security@synthetic.protaxfiler.test",
+    password: "Synthetic-Password-2025!",
+    recoveryCode: recoveryCodes[0],
+  });
+  expect(recoveryLogin.status()).toBe(200);
+  await api.delete(`${baseURL}/api/auth`);
+  expect((await postJson(api, "/api/auth", {
+    email: "customer-security@synthetic.protaxfiler.test",
+    password: "Synthetic-Password-2025!",
+    recoveryCode: recoveryCodes[0],
+  })).status()).toBe(401);
   expect((await postJson(api, "/api/auth", {
     email: "customer-security@synthetic.protaxfiler.test",
     password: "Synthetic-Password-2025!",

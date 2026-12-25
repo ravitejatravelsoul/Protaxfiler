@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { AuthorizationError, getActor, recordAudit, requireRole } from "@/lib/auth";
+import { AuthorizationError, getActor, recordAudit, requireRole, revokeUserSessions } from "@/lib/auth";
 import { db } from "@/lib/db";
+import { createNotification } from "@/lib/notifications";
 
 const requestSchema = z.object({
-  action: z.enum(["lead.create", "lead.update", "profile.update", "filing.create", "filing.submit", "filing.assign", "filing.status", "filing.customer-review", "questionnaire.save", "message.create", "support.create", "document.upload", "document.review", "document.request", "task.create", "task.update", "invoice.create", "referral.campaign.create", "referral.update", "referral.approve", "referral.redeem"]),
+  action: z.enum(["lead.create", "lead.update", "profile.update", "filing.create", "filing.submit", "filing.assign", "filing.status", "filing.customer-review", "questionnaire.save", "message.create", "support.create", "support.update", "support.reply", "notification.read", "notification.read-all", "notification.preferences", "staff.update", "document.upload", "document.review", "document.request", "task.create", "task.update", "invoice.create", "referral.campaign.create", "referral.update", "referral.approve", "referral.redeem"]),
   data: z.record(z.string(), z.unknown()),
 });
 
@@ -19,6 +20,26 @@ export async function GET(request: NextRequest) {
   const resource = request.nextUrl.searchParams.get("resource");
   try {
     if (resource === "profile" || resource === "filings" || resource === "messages" || resource === "support" || resource === "referrals" || resource === "invoices") {
+      if (resource === "support" && actor.role !== "customer") {
+        requireRole(actor, [...staffRoles]);
+        const cases = adminRoles.includes(actor.role as typeof adminRoles[number])
+          ? db.prepare(`SELECT s.id,s.customer_id,u.name AS customer_name,s.subject,s.body,s.status,s.category,s.priority,
+              s.assigned_staff_id,s.due_at,s.created_at,s.resolved_at
+            FROM support_requests s JOIN users u ON u.id=s.customer_id ORDER BY
+              CASE s.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,
+              s.created_at`).all()
+          : db.prepare(`SELECT s.id,s.customer_id,u.name AS customer_name,s.subject,s.body,s.status,s.category,s.priority,
+              s.assigned_staff_id,s.due_at,s.created_at,s.resolved_at
+            FROM support_requests s JOIN users u ON u.id=s.customer_id
+            WHERE s.assigned_staff_id=? ORDER BY s.created_at`).all(actor.id);
+        const caseIds = (cases as Array<{ id: string }>).map((item) => item.id);
+        const replies = caseIds.length
+          ? db.prepare(`SELECT m.id,m.request_id,m.author_id,u.name AS author_name,m.visibility,m.body,m.created_at
+              FROM support_messages m JOIN users u ON u.id=m.author_id
+              WHERE m.request_id IN (${caseIds.map(() => "?").join(",")}) ORDER BY m.created_at`).all(...caseIds)
+          : [];
+        return NextResponse.json({ supportRequests: cases, replies });
+      }
       requireRole(actor, [...customerRoles]);
       if (resource === "profile") {
         const profile = db.prepare("SELECT data_json,updated_at FROM profiles WHERE user_id=?").get(actor.id);
@@ -70,9 +91,66 @@ export async function GET(request: NextRequest) {
           FROM referral_ledger WHERE user_id=?`).get(actor.id) as { balance: number };
         return NextResponse.json({ referralCode: user?.referral_code ?? null, referrals, ledger, balance: balance.balance });
       }
-      const supportRequests = db.prepare("SELECT id,subject,body,status,created_at FROM support_requests WHERE customer_id=? ORDER BY created_at DESC LIMIT 100")
+      const supportRequests = db.prepare("SELECT id,subject,body,status,category,priority,assigned_staff_id,due_at,created_at,resolved_at FROM support_requests WHERE customer_id=? ORDER BY created_at DESC LIMIT 100")
         .all(actor.id);
-      return NextResponse.json({ supportRequests });
+      const replies = db.prepare(`SELECT m.id,m.request_id,m.author_id,u.name AS author_name,m.visibility,m.body,m.created_at
+        FROM support_messages m JOIN support_requests s ON s.id=m.request_id JOIN users u ON u.id=m.author_id
+        WHERE s.customer_id=? AND m.visibility='customer' ORDER BY m.created_at`).all(actor.id);
+      return NextResponse.json({ supportRequests, replies });
+    }
+    if (resource === "notifications") {
+      const notifications = db.prepare(`SELECT id,category,title,message,href,read_at,created_at
+        FROM user_notifications WHERE user_id=? ORDER BY created_at DESC LIMIT 100`).all(actor.id);
+      const unreadCount = db.prepare("SELECT COUNT(*) AS count FROM user_notifications WHERE user_id=? AND read_at IS NULL")
+        .get(actor.id) as { count: number };
+      const preferences = db.prepare("SELECT category,enabled FROM notification_preferences WHERE user_id=? ORDER BY category").all(actor.id);
+      return NextResponse.json({ notifications, unreadCount: unreadCount.count, preferences });
+    }
+    if (resource === "reports") {
+      requireRole(actor, [...adminRoles]);
+      const metrics = {
+        customers: (db.prepare("SELECT COUNT(*) AS count FROM users WHERE role='customer'").get() as { count: number }).count,
+        newCustomers30d: (db.prepare("SELECT COUNT(*) AS count FROM users WHERE role='customer' AND created_at>=datetime('now','-30 days')").get() as { count: number }).count,
+        activeApplications: (db.prepare("SELECT COUNT(*) AS count FROM applications WHERE status NOT IN ('Customer Acknowledged Review','Cancelled','Completed')").get() as { count: number }).count,
+        completedApplications: (db.prepare("SELECT COUNT(*) AS count FROM applications WHERE status IN ('Customer Acknowledged Review','Completed')").get() as { count: number }).count,
+        requiringAttention: (db.prepare("SELECT COUNT(*) AS count FROM applications WHERE status IN ('Awaiting Customer Documents','Needs Preparation Changes','On Hold')").get() as { count: number }).count,
+        openLeads: (db.prepare("SELECT COUNT(*) AS count FROM leads WHERE status NOT IN ('Closed','Converted')").get() as { count: number }).count,
+        openSupport: (db.prepare("SELECT COUNT(*) AS count FROM support_requests WHERE status NOT IN ('resolved','closed')").get() as { count: number }).count,
+        revenueCollectedCents: (db.prepare("SELECT COALESCE(SUM(amount_cents),0) AS total FROM invoices WHERE status='paid'").get() as { total: number }).total,
+        accountsReceivableCents: (db.prepare("SELECT COALESCE(SUM(amount_cents),0) AS total FROM invoices WHERE status='outstanding'").get() as { total: number }).total,
+        staffWorkload: db.prepare(`SELECT u.id,u.name,u.role,COUNT(a.id) AS assigned_applications
+          FROM users u LEFT JOIN applications a ON
+            (u.role='tax_preparer' AND a.assigned_preparer_id=u.id) OR
+            (u.role='tax_reviewer' AND a.assigned_reviewer_id=u.id)
+          WHERE u.role IN ('tax_preparer','tax_reviewer') GROUP BY u.id ORDER BY u.name`).all(),
+        filingStatuses: db.prepare("SELECT tax_year,status,COUNT(*) AS count FROM applications GROUP BY tax_year,status ORDER BY tax_year DESC,status").all(),
+      };
+      return NextResponse.json({ metrics });
+    }
+    if (resource === "customers") {
+      requireRole(actor, [...adminRoles]);
+      const customers = db.prepare(`SELECT u.id,u.name,u.email,u.is_active,
+          COUNT(a.id) AS filing_count,
+          (SELECT latest.tax_year FROM applications latest WHERE latest.customer_id=u.id ORDER BY latest.updated_at DESC LIMIT 1) AS latest_tax_year,
+          (SELECT latest.status FROM applications latest WHERE latest.customer_id=u.id ORDER BY latest.updated_at DESC LIMIT 1) AS latest_status
+        FROM users u LEFT JOIN applications a ON a.customer_id=u.id
+        WHERE u.role='customer' GROUP BY u.id ORDER BY u.created_at DESC LIMIT 500`).all();
+      return NextResponse.json({ customers });
+    }
+    if (resource === "staff") {
+      requireRole(actor, [...adminRoles]);
+      const staff = db.prepare(`SELECT u.id,u.name,u.email,u.role,u.is_active,
+          COUNT(DISTINCT CASE WHEN u.role='tax_preparer' THEN a.id WHEN u.role='tax_reviewer' THEN a.id END) AS assigned_applications
+        FROM users u LEFT JOIN applications a ON a.assigned_preparer_id=u.id OR a.assigned_reviewer_id=u.id
+        WHERE u.role IN ('tax_preparer','tax_reviewer','administrator','super_administrator')
+        GROUP BY u.id ORDER BY u.role,u.name`).all();
+      return NextResponse.json({ staff });
+    }
+    if (resource === "audit") {
+      requireRole(actor, [...adminRoles]);
+      const events = db.prepare(`SELECT l.id,l.actor_id,COALESCE(u.name,'System') AS actor_name,l.action,l.target_id,l.created_at
+        FROM audit_logs l LEFT JOIN users u ON u.id=l.actor_id ORDER BY l.created_at DESC,l.id DESC LIMIT 500`).all();
+      return NextResponse.json({ events });
     }
     if (resource === "leads") {
       requireRole(actor, [...adminRoles]);
@@ -151,6 +229,31 @@ function text(data: Record<string, unknown>, key: string, maxLength: number): st
   return typeof value === "string" && value.trim().length > 0 && value.trim().length <= maxLength
     ? value.trim()
     : null;
+}
+
+function zonedLocalToUtc(value: string, timezone: string): string | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(value);
+  if (!match) return null;
+  const [, year, month, day, hour, minute] = match;
+  const expected = Date.UTC(Number(year), Number(month) - 1, Number(day), Number(hour), Number(minute));
+  if (new Date(expected).toISOString().slice(0, 16) !== value) return null;
+  let candidate = expected;
+  try {
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const parts = new Intl.DateTimeFormat("en-CA", {
+        timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit",
+        hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+      }).formatToParts(new Date(candidate));
+      const fields = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+      const actual = Date.UTC(Number(fields.year), Number(fields.month) - 1, Number(fields.day), Number(fields.hour), Number(fields.minute));
+      const difference = expected - actual;
+      if (difference === 0) return new Date(candidate).toISOString();
+      candidate += difference;
+    }
+  } catch {
+    return null;
+  }
+  return null;
 }
 
 function rejectCrossOrigin(request: NextRequest): NextResponse | null {
@@ -356,9 +459,9 @@ export async function POST(request: NextRequest) {
         if (!filingId || !preparerEmail) return NextResponse.json({ error: "Select a filing and a preparer." }, { status: 400 });
         const filing = db.prepare("SELECT id,status FROM applications WHERE id=?").get(filingId) as { id: string; status: string } | undefined;
         if (!filing) return NextResponse.json({ error: "Filing not found." }, { status: 404 });
-        const preparer = db.prepare("SELECT id FROM users WHERE email=? AND role='tax_preparer'").get(preparerEmail) as { id: string } | undefined;
+        const preparer = db.prepare("SELECT id FROM users WHERE email=? AND role='tax_preparer' AND is_active=1").get(preparerEmail) as { id: string } | undefined;
         const reviewer = reviewerEmail
-          ? db.prepare("SELECT id FROM users WHERE email=? AND role='tax_reviewer'").get(reviewerEmail) as { id: string } | undefined
+          ? db.prepare("SELECT id FROM users WHERE email=? AND role='tax_reviewer' AND is_active=1").get(reviewerEmail) as { id: string } | undefined
           : undefined;
         if (!preparer || (reviewerEmail && !reviewer)) return NextResponse.json({ error: "Choose an active preparer and, if supplied, an active reviewer." }, { status: 400 });
         db.transaction(() => {
@@ -367,6 +470,8 @@ export async function POST(request: NextRequest) {
           db.prepare("INSERT INTO application_events (id,application_id,actor_id,event_type,from_status,to_status,details_json) VALUES (?,?,?,'filing.assigned',?,?,?)")
             .run(randomUUID(), filingId, actor.id, filing.status, filing.status, JSON.stringify({ preparerId: preparer.id, reviewerId: reviewer?.id ?? null }));
           recordAudit(actor.id, "filing.assigned", filingId, { preparerId: preparer.id, reviewerId: reviewer?.id ?? null });
+          createNotification({ userId: preparer.id, category: "application", title: "Tax application assigned", message: "A tax-year application was assigned to your work queue.", href: "/workspace", sourceKey: `assignment:${filingId}:${preparer.id}:${randomUUID()}` });
+          if (reviewer) createNotification({ userId: reviewer.id, category: "application", title: "Review assignment updated", message: "A tax-year application was assigned to your review queue.", href: "/workspace", sourceKey: `review-assignment:${filingId}:${reviewer.id}:${randomUUID()}` });
         })();
         return NextResponse.json({ ok: true, message: "Filing assigned." });
       }
@@ -427,6 +532,7 @@ export async function POST(request: NextRequest) {
           db.prepare("INSERT INTO application_events (id,application_id,actor_id,event_type,from_status,to_status) VALUES (?,?,?,'filing.status_changed',?,?)")
             .run(randomUUID(), filing.id, actor.id, current.status, status);
           recordAudit(actor.id, "filing.status_changed", filing.id, { from: current.status, to: status });
+          createNotification({ userId: filing.customer_id, category: "application", title: "Filing status updated", message: "There is an update to your tax application.", href: "/filings", sourceKey: `filing-status:${randomUUID()}` });
           return true;
         })();
         if (!result) return NextResponse.json({ error: "Filing changed before this update; reload the queue." }, { status: 409 });
@@ -449,6 +555,7 @@ export async function POST(request: NextRequest) {
           db.prepare("INSERT INTO application_events (id,application_id,actor_id,event_type,details_json) VALUES (?,?,?,'document.requested',?)")
             .run(randomUUID(), filing.id, actor.id, JSON.stringify({ requestId: id, category }));
           recordAudit(actor.id, "document.requested", id, { applicationId: filing.id, category });
+          createNotification({ userId: filing.customer_id, category: "documents", title: "Additional document requested", message: "Your tax professional requested another document for your application.", href: "/documents", sourceKey: `document-request:${id}` });
         })();
         return NextResponse.json({ ok: true, message: "Additional document request saved." }, { status: 201 });
       }
@@ -487,6 +594,7 @@ export async function POST(request: NextRequest) {
           db.prepare("INSERT INTO application_events (id,application_id,actor_id,event_type,details_json) VALUES (?,?,?,'document.reviewed',?)")
             .run(randomUUID(), document.application_id, actor.id, JSON.stringify({ documentId: document.id, decision }));
           recordAudit(actor.id, `document.${decision}`, document.id);
+          createNotification({ userId: filing.customer_id, category: "documents", title: decision === "approved" ? "Document reviewed" : "Document needs attention", message: decision === "approved" ? "A document in your application was reviewed." : "A document needs your attention. Visit the document center to review next steps.", href: "/documents", sourceKey: `document-review:${document.id}` });
           return true;
         })();
         if (!updated) return NextResponse.json({ error: "Document changed before review; reload the queue." }, { status: 409 });
@@ -542,6 +650,7 @@ export async function POST(request: NextRequest) {
           db.prepare("INSERT INTO invoices (id,customer_id,application_id,amount_cents,description,status,created_by) VALUES (?,?,?,?,?,'outstanding',?)")
             .run(id, customerId, filing?.id ?? null, amountCents, description, actor.id);
           recordAudit(actor.id, "invoice.created", id, { amountCents });
+          createNotification({ userId: customerId, category: "billing", title: "Invoice available", message: "A local invoice record is available in your account.", href: "/payments", sourceKey: `invoice-created:${id}` });
         })();
         return NextResponse.json({ ok: true, invoiceId: id, message: "Invoice saved locally; no payment was charged." }, { status: 201 });
       }
@@ -564,6 +673,7 @@ export async function POST(request: NextRequest) {
           db.prepare("INSERT INTO messages (id,application_id,sender_id,recipient_id,body) VALUES (?,?,?,?,?)")
             .run(id, filing.id, actor.id, recipientId, body);
           recordAudit(actor.id, "message.created", id, { applicationId: filing.id });
+          createNotification({ userId: recipientId, category: "messages", title: "New secure message", message: "You have a new message in your tax workspace.", href: actor.role === "customer" ? "/workspace" : "/messages", sourceKey: `message:${id}` });
         })();
         return NextResponse.json({ ok: true, message: "Secure message saved." }, { status: 201 });
       }
@@ -571,13 +681,137 @@ export async function POST(request: NextRequest) {
         requireRole(actor, [...customerRoles]);
         const subject = text(data, "subject", 160);
         const body = text(data, "message", 4000);
+        const category = text(data, "category", 32) ?? "general";
         if (!subject || !body) return NextResponse.json({ error: "Enter a subject and a message." }, { status: 400 });
+        if (!["general","account","documents","filing","billing"].includes(category)) return NextResponse.json({ error: "Choose a valid support category." }, { status: 400 });
         const id = randomUUID();
         db.transaction(() => {
-          db.prepare("INSERT INTO support_requests (id,customer_id,subject,body) VALUES (?,?,?,?)").run(id, actor.id, subject, body);
+          db.prepare("INSERT INTO support_requests (id,customer_id,subject,body,category,priority) VALUES (?,?,?,?,?,'normal')").run(id, actor.id, subject, body, category);
           recordAudit(actor.id, "support.created", id);
+          const administrators = db.prepare("SELECT id FROM users WHERE role IN ('administrator','super_administrator')").all() as Array<{ id: string }>;
+          for (const admin of administrators) createNotification({ userId: admin.id, category: "support", title: "New support request", message: "A customer created a local support case.", href: "/support", sourceKey: `support-created:${id}:${admin.id}` });
         })();
         return NextResponse.json({ ok: true, message: "Support request saved." }, { status: 201 });
+      }
+      case "support.update": {
+        requireRole(actor, [...staffRoles]);
+        const id = text(data, "id", 64);
+        const status = text(data, "status", 16);
+        const priority = text(data, "priority", 16);
+        const staffEmail = text(data, "staffEmail", 254)?.toLowerCase();
+        if (!id || (status && !["open","in_progress","resolved","closed"].includes(status)) ||
+            (priority && !["low","normal","high","urgent"].includes(priority))) {
+          return NextResponse.json({ error: "Choose a case and valid support status/priority." }, { status: 400 });
+        }
+        const supportCase = db.prepare("SELECT id,customer_id,assigned_staff_id FROM support_requests WHERE id=?").get(id) as
+          | { id: string; customer_id: string; assigned_staff_id: string | null } | undefined;
+        if (!supportCase || (!adminRoles.includes(actor.role as typeof adminRoles[number]) && supportCase.assigned_staff_id !== actor.id)) {
+          return NextResponse.json({ error: "Support case not found or not assigned to you." }, { status: 404 });
+        }
+        let assignedStaffId: string | null = null;
+        if (staffEmail) {
+          if (!adminRoles.includes(actor.role as typeof adminRoles[number])) return NextResponse.json({ error: "Only administrators can assign support cases." }, { status: 403 });
+          const staff = db.prepare("SELECT id FROM users WHERE email=? AND is_active=1 AND role IN ('tax_preparer','tax_reviewer','administrator','super_administrator')").get(staffEmail) as { id: string } | undefined;
+          if (!staff) return NextResponse.json({ error: "Choose an active staff account." }, { status: 400 });
+          assignedStaffId = staff.id;
+        }
+        db.transaction(() => {
+          db.prepare(`UPDATE support_requests SET status=COALESCE(?,status),priority=COALESCE(?,priority),
+            assigned_staff_id=COALESCE(?,assigned_staff_id),
+            resolved_at=CASE WHEN ?='resolved' THEN CURRENT_TIMESTAMP WHEN ? IN ('open','in_progress') THEN NULL ELSE resolved_at END
+            WHERE id=?`).run(status, priority, assignedStaffId, status, status, id);
+          recordAudit(actor.id, "support.updated", id, { status: status ?? null, priority: priority ?? null, assigned: Boolean(assignedStaffId) });
+          if (assignedStaffId) createNotification({ userId: assignedStaffId, category: "support", title: "Support case assigned", message: "A customer support case was assigned to you.", href: "/support", sourceKey: `support-assigned:${id}:${randomUUID()}` });
+        })();
+        return NextResponse.json({ ok: true, message: "Support case updated." });
+      }
+      case "support.reply": {
+        const id = text(data, "id", 64);
+        const body = text(data, "message", 4000);
+        const internal = data.internal === true;
+        if (!id || !body) return NextResponse.json({ error: "Choose a case and enter a message." }, { status: 400 });
+        const supportCase = db.prepare("SELECT id,customer_id,assigned_staff_id FROM support_requests WHERE id=?").get(id) as
+          | { id: string; customer_id: string; assigned_staff_id: string | null } | undefined;
+        if (!supportCase) return NextResponse.json({ error: "Support case not found." }, { status: 404 });
+        let visibility: "customer" | "internal" = "customer";
+        let recipientId = supportCase.customer_id;
+        if (actor.role === "customer") {
+          requireRole(actor, [...customerRoles]);
+          if (supportCase.customer_id !== actor.id || internal) return NextResponse.json({ error: "Support case not found." }, { status: 404 });
+        } else {
+          requireRole(actor, [...staffRoles]);
+          if (!adminRoles.includes(actor.role as typeof adminRoles[number]) && supportCase.assigned_staff_id !== actor.id) return NextResponse.json({ error: "Support case not found or not assigned to you." }, { status: 404 });
+          visibility = internal ? "internal" : "customer";
+          recipientId = supportCase.customer_id;
+        }
+        const replyId = randomUUID();
+        db.transaction(() => {
+          if (actor.role === "customer") {
+            db.prepare("UPDATE support_requests SET status=CASE WHEN status IN ('resolved','closed') THEN 'open' ELSE status END,resolved_at=NULL WHERE id=?").run(id);
+          }
+          db.prepare("INSERT INTO support_messages (id,request_id,author_id,visibility,body) VALUES (?,?,?,?,?)")
+            .run(replyId, id, actor.id, visibility, body);
+          recordAudit(actor.id, visibility === "internal" ? "support.internal_note" : "support.reply", id);
+          if (visibility === "customer" && actor.role !== "customer") createNotification({ userId: recipientId, category: "support", title: "Support replied", message: "Your support case has a new response.", href: "/help", sourceKey: `support-reply:${replyId}` });
+          if (visibility === "customer" && actor.role === "customer") {
+            if (supportCase.assigned_staff_id) createNotification({ userId: supportCase.assigned_staff_id, category: "support", title: "Customer replied to support", message: "An assigned support case has a new customer response.", href: "/support-queue", sourceKey: `support-customer-reply:${replyId}` });
+            else {
+              const admins = db.prepare("SELECT id FROM users WHERE role IN ('administrator','super_administrator')").all() as Array<{ id: string }>;
+              for (const admin of admins) createNotification({ userId: admin.id, category: "support", title: "Customer replied to support", message: "A support case has a new customer response.", href: "/support", sourceKey: `support-customer-reply:${replyId}:${admin.id}` });
+            }
+          }
+        })();
+        return NextResponse.json({ ok: true, message: "Support response saved locally." }, { status: 201 });
+      }
+      case "notification.read": {
+        const id = text(data, "id", 64);
+        if (!id) return NextResponse.json({ error: "Choose a notification." }, { status: 400 });
+        const updated = db.prepare("UPDATE user_notifications SET read_at=COALESCE(read_at,CURRENT_TIMESTAMP) WHERE id=? AND user_id=?").run(id, actor.id);
+        if (!updated.changes) return NextResponse.json({ error: "Notification not found." }, { status: 404 });
+        return NextResponse.json({ ok: true, message: "Notification marked as read." });
+      }
+      case "notification.read-all": {
+        db.prepare("UPDATE user_notifications SET read_at=CURRENT_TIMESTAMP WHERE user_id=? AND read_at IS NULL").run(actor.id);
+        return NextResponse.json({ ok: true, message: "Notifications marked as read." });
+      }
+      case "notification.preferences": {
+        const category = text(data, "category", 32);
+        if (!category || !["application","documents","messages","support","billing","referrals"].includes(category) || typeof data.enabled !== "boolean") {
+          return NextResponse.json({ error: "Choose a valid notification category and preference." }, { status: 400 });
+        }
+        db.prepare(`INSERT INTO notification_preferences (user_id,category,enabled) VALUES (?,?,?)
+          ON CONFLICT(user_id,category) DO UPDATE SET enabled=excluded.enabled,updated_at=CURRENT_TIMESTAMP`)
+          .run(actor.id, category, data.enabled ? 1 : 0);
+        recordAudit(actor.id, "notification.preference_updated", actor.id, { category, enabled: data.enabled });
+        return NextResponse.json({ ok: true, message: "Notification preference saved." });
+      }
+      case "staff.update": {
+        requireRole(actor, [...adminRoles]);
+        const id = text(data, "id", 64);
+        const role = text(data, "role", 32);
+        if (!id || !role || !["tax_preparer","tax_reviewer","administrator","super_administrator"].includes(role) || typeof data.isActive !== "boolean") {
+          return NextResponse.json({ error: "Choose a staff account, supported role, and active state." }, { status: 400 });
+        }
+        if (id === actor.id) return NextResponse.json({ error: "You cannot change your own role or access state." }, { status: 409 });
+        if (actor.role !== "super_administrator" && ["administrator","super_administrator"].includes(role)) {
+          return NextResponse.json({ error: "Only a super-administrator can grant administrator privileges." }, { status: 403 });
+        }
+        const target = db.prepare("SELECT role,is_active FROM users WHERE id=? AND role IN ('tax_preparer','tax_reviewer','administrator','super_administrator')").get(id) as
+          | { role: string; is_active: number } | undefined;
+        if (!target) return NextResponse.json({ error: "Staff account not found." }, { status: 404 });
+        if (actor.role !== "super_administrator" && ["administrator","super_administrator"].includes(target.role)) {
+          return NextResponse.json({ error: "You cannot change this account's access level." }, { status: 403 });
+        }
+        if (target.role === "super_administrator" && (role !== "super_administrator" || !data.isActive)) {
+          const activeSupers = db.prepare("SELECT COUNT(*) AS count FROM users WHERE role='super_administrator' AND is_active=1").get() as { count: number };
+          if (target.is_active && activeSupers.count <= 1) return NextResponse.json({ error: "The last active super-administrator cannot be suspended or demoted." }, { status: 409 });
+        }
+        db.transaction(() => {
+          db.prepare("UPDATE users SET role=?,is_active=? WHERE id=?").run(role, data.isActive ? 1 : 0, id);
+          if (!data.isActive) revokeUserSessions(id);
+          recordAudit(actor.id, "staff.access_updated", id, { fromRole: target.role, toRole: role, active: data.isActive });
+        }).immediate();
+        return NextResponse.json({ ok: true, message: `Staff account ${data.isActive ? "updated" : "suspended"}; active sessions were revoked if access was suspended.` });
       }
       case "lead.update": {
         requireRole(actor, [...adminRoles]);
@@ -590,39 +824,32 @@ export async function POST(request: NextRequest) {
         if (!id || !["New", "Contacted", "Qualified", "Closed"].includes(status ?? "")) {
           return NextResponse.json({ error: "Choose a lead and a valid status." }, { status: 400 });
         }
-        const lead = db.prepare("SELECT id FROM leads WHERE id=?").get(id);
+        const lead = db.prepare("SELECT id,assigned_staff_id FROM leads WHERE id=?").get(id) as { id: string; assigned_staff_id: string | null } | undefined;
         if (!lead) return NextResponse.json({ error: "Lead not found." }, { status: 404 });
         let staffId: string | null = null;
         if (staffEmail) {
-          const staff = db.prepare("SELECT id FROM users WHERE email=? AND role IN ('tax_preparer','tax_reviewer','administrator','super_administrator')")
+          const staff = db.prepare("SELECT id FROM users WHERE email=? AND is_active=1 AND role IN ('tax_preparer','tax_reviewer','administrator','super_administrator')")
             .get(staffEmail.toLowerCase()) as { id: string } | undefined;
           if (!staff) return NextResponse.json({ error: "Assigned staff email was not found." }, { status: 400 });
           staffId = staff.id;
         }
         let appointmentAt: string | null = null;
         if (appointment) {
-          const localDateTimePattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/;
-          const parsedDate = new Date(`${appointment}:00Z`);
-          let validTimezone = false;
-          if (timezone) {
-            try {
-              new Intl.DateTimeFormat("en-US", { timeZone: timezone });
-              validTimezone = true;
-            } catch {
-              validTimezone = false;
-            }
-          }
-          if (!localDateTimePattern.test(appointment) || Number.isNaN(parsedDate.valueOf()) ||
-              parsedDate.toISOString().slice(0, 16) !== appointment || !validTimezone) {
-            return NextResponse.json({ error: "Provide a valid appointment date and IANA time zone." }, { status: 400 });
-          }
-          appointmentAt = appointment;
+          appointmentAt = timezone ? zonedLocalToUtc(appointment, timezone) : null;
+          if (!appointmentAt) return NextResponse.json({ error: "Provide a valid local appointment time and IANA time zone; nonexistent daylight-saving times are not accepted." }, { status: 400 });
         }
-        db.transaction(() => {
+        const updated = db.transaction(() => {
+          const assignedStaffId = staffId ?? lead.assigned_staff_id;
+          if (appointmentAt && assignedStaffId) {
+            const conflict = db.prepare("SELECT 1 FROM leads WHERE id<>? AND assigned_staff_id=? AND appointment_at=? AND status NOT IN ('Closed','Converted')").get(id, assignedStaffId, appointmentAt);
+            if (conflict) return false;
+          }
           db.prepare("UPDATE leads SET status=?,internal_note=COALESCE(NULLIF(?,''),internal_note),assigned_staff_id=COALESCE(?,assigned_staff_id),appointment_at=COALESCE(?,appointment_at),appointment_timezone=COALESCE(?,appointment_timezone) WHERE id=?")
             .run(status, internalNote, staffId, appointmentAt, appointmentAt ? timezone : null, id);
           recordAudit(actor.id, "lead.updated", id, { status, assigned: Boolean(staffId), appointmentSet: Boolean(appointmentAt) });
-        })();
+          return true;
+        }).immediate();
+        if (!updated) return NextResponse.json({ error: "That staff member already has an appointment at the selected time." }, { status: 409 });
         return NextResponse.json({ ok: true, message: "Lead updated." });
       }
       case "referral.campaign.create": {
@@ -696,6 +923,7 @@ export async function POST(request: NextRequest) {
           db.prepare("INSERT INTO referral_ledger (id,referral_id,user_id,entry_type,amount,idempotency_key,note,created_by) VALUES (?,?,?,'credit',?,?,?,?)")
             .run(randomUUID(), id, referral.referrer_id, amount, `${id}:approved-credit-v1`, "Local demo credit; not a cash payout.", actor.id);
           recordAudit(actor.id, "referral.approved", id, { amount });
+          createNotification({ userId: referral.referrer_id, category: "referrals", title: "Referral credit approved", message: "A local referral credit was added to your account ledger.", href: "/referrals", sourceKey: `referral-approved:${id}` });
           return { kind: "approved", amount };
         }).immediate();
         if (outcome.kind !== "approved") {

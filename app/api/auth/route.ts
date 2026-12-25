@@ -9,6 +9,7 @@ const loginSchema = z.object({
   email: z.string().email().max(254),
   password: z.string().min(1).max(256),
   totpCode: z.string().max(6).nullable().optional(),
+  recoveryCode: z.string().max(32).nullable().optional(),
 });
 
 function setSessionCookie(response: NextResponse, userId: string): void {
@@ -42,7 +43,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Too many login attempts. Wait 15 minutes and try again." }, { status: 429 });
   }
 
-  const user = db.prepare("SELECT id,email,password_hash,name,role,email_verified_at FROM users WHERE email=?").get(email) as
+  const user = db.prepare("SELECT id,email,password_hash,name,role,email_verified_at FROM users WHERE email=? AND is_active=1").get(email) as
     | { id: string; email: string; password_hash: string; name: string; role: string; email_verified_at: string | null }
     | undefined;
   if (!user || !verifyPassword(parsed.data.password, user.password_hash)) {
@@ -64,11 +65,21 @@ export async function POST(request: NextRequest) {
   const mfa = db.prepare("SELECT secret_ciphertext,enabled_at FROM mfa_credentials WHERE user_id=?").get(user.id) as
     | { secret_ciphertext: string; enabled_at: string | null }
     | undefined;
+  if (process.env.NODE_ENV === "production" && ["tax_preparer", "tax_reviewer", "administrator", "super_administrator"].includes(user.role) && !mfa?.enabled_at) {
+    return NextResponse.json({ error: "Staff sign-in is unavailable until an administrator provisions required authenticator MFA." }, { status: 403 });
+  }
   if (mfa?.enabled_at) {
-    if (!parsed.data.totpCode) {
-      return NextResponse.json({ error: "Enter the current authenticator code.", mfaRequired: true }, { status: 401 });
+    if (!parsed.data.totpCode && !parsed.data.recoveryCode) {
+      return NextResponse.json({ error: "Enter your authenticator code or a one-time recovery code.", mfaRequired: true }, { status: 401 });
     }
-    if (!verifyTotp(decryptMfaSecret(mfa.secret_ciphertext), parsed.data.totpCode)) {
+    let mfaValid = Boolean(parsed.data.totpCode && verifyTotp(decryptMfaSecret(mfa.secret_ciphertext), parsed.data.totpCode));
+    if (!mfaValid && parsed.data.recoveryCode) {
+      const codeHash = createHash("sha256").update(parsed.data.recoveryCode.trim().toUpperCase()).digest("hex");
+      const consumed = db.transaction(() => db.prepare("UPDATE mfa_recovery_codes SET used_at=CURRENT_TIMESTAMP WHERE user_id=? AND code_hash=? AND used_at IS NULL")
+        .run(user.id, codeHash).changes === 1).immediate();
+      mfaValid = consumed;
+    }
+    if (!mfaValid) {
       const nextFailures = rate && now - rate.window_started < 900 ? rate.failures + 1 : 1;
       const start = rate && now - rate.window_started < 900 ? rate.window_started : now;
       db.prepare("INSERT INTO auth_rate_limits (key_hash,failures,window_started) VALUES (?,?,?) ON CONFLICT(key_hash) DO UPDATE SET failures=excluded.failures,window_started=excluded.window_started")
