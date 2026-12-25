@@ -28,7 +28,7 @@ Phase 4 adds useful, persistent local workflow surfaces on top of the Phase 3 SQ
 
 ## External workflow failure investigation
 
-GitHub Actions run `51835579843` was reported as failed. The available workflow-run API exposed zero jobs, and the log endpoint returned 404, so the runner-level failure could not be attributed to a particular job or command. CI configuration has since been expanded locally; a successful hosted run must still be observed before relying on it as release evidence.
+GitHub Actions runs `51835579843` and post-push run `51838719903` were reported as failed. The latest workflow-run API response exposed zero jobs, and the log endpoint returned 404, so neither failure could be attributed to a particular job or command. CI configuration has been expanded; a successful hosted run with job-level evidence must still be observed before relying on CI as release evidence.
 
 ## Release decision
 
