@@ -1,23 +1,31 @@
 # Security status
 
-## Local protections
+## Local protections implemented
 
-- Scrypt password hashes for newly registered users and legacy password upgrade on successful login.
-- HMAC-signed, HTTP-only, SameSite Strict session cookies; current user roles are fetched from SQLite for each page/API authorization check.
-- Login failure throttling keyed by a hash of the client-address/email pair.
-- Zod validation for login and registration inputs; registration verification tokens are stored as SHA-256 hashes and expire after 24 hours.
-- Workflow writes require a same-host Origin and authenticated role where applicable; customer data queries are scoped by the authenticated customer ID.
-- Registration and public contact submissions return unavailable in production.
+- Passwords use scrypt hashes. Login throttling does not trust caller-supplied `X-Forwarded-For` values.
+- Signed HTTP-only, `SameSite=Strict` cookies are backed by hashed session records in SQLite. Sessions expire after eight hours, are checked against the database for each request, and can be revoked on logout or password reset. Random session IDs prevent same-second token collisions.
+- Customer, preparer, reviewer, administrator, and super-administrator authorization is checked server-side. Customer records are scoped to the authenticated customer; staff applications are scoped to assignment; cross-customer/year and unassigned-staff requests are denied.
+- Registration verification and password-reset tokens are hashed at rest and expire. Password recovery links are only captured in the local development response. Local TOTP MFA secrets are encrypted with AES-256-GCM using a key derived from the local session secret.
+- Mutation routes check same-host Origin where required. Production mode disables demo accounts, local registration, local recovery, workflow mutations, and document uploads.
+- Documents are limited to 10 MiB and PDF/JPEG/PNG signatures; private local storage is required to be outside the project tree. New files remain in quarantine until the local scanner explicitly confirms clean. Unavailable scanner, timeout, ambiguous output, and detected threats prevent publication. Stored-document authorization checks enforce customer/application isolation and the current document version.
+- SQLite migrations add tenant-integrity constraints/triggers for application, customer, tax year, document, household, invoice, and referral relationships.
 
-## Important limitations
+## Verification performed
 
-- This is not a security certification or an authorization to handle tax data.
-- No MFA, managed identity, central session revocation, production secret rotation, managed database, encrypted backups, mature audit monitoring, incident response, or retention/deletion controls.
-- SQLite and a local session secret are development-only. Never expose the local server/database or commit secrets.
-- Document uploads are disabled because secure private storage and malware scanning are absent.
-- Tax preparation, payment, e-signature, filing, and external email providers are not integrated.
-- Business/legal disclosures and operational procedures require independent review.
+- Browser tests exercise two independent synthetic customers plus preparer, reviewer, administrator, and referrer roles; tenant and role denial; secure registration/recovery/session controls; upload type/size rejection; approved document review/replacement; referral credit attribution/redemption/duplicate prevention; leads, support, and invoice views.
+- Unit tests validate explicit clean/infected/unknown antivirus verdict handling, including Microsoft Defender's detected-threat output, plus migration, foreign-key, tenant-integrity, and redemption constraints.
+- Scanner absence and ambiguous scanner output fail closed by implementation. Test malware-shaped bytes are rejected before storage unless they pass document validation; no claim is made that the lightweight PDF checks replace a production document parser or antivirus certification.
+- See `qa.md` for command-level results and `screenshots/` for browser evidence.
+
+## Limitations and production blockers
+
+- Local SQLite, local filesystem storage, local session signing, and the machine's antivirus command are not a managed production architecture. No independent penetration test, compliance assessment, or production threat-model review has been completed.
+- Local authenticator TOTP is not a managed MFA service; recovery codes, operational account recovery, and verified external notification are not integrated. Email is not sent.
+- The PDF acceptance check is structural and intentionally lightweight. It does not provide parser hardening, content disarm/reconstruction, or a malware-scanning SLA.
+- No production object-storage policy, key management, encrypted backup/restore, retention/deletion workflow, incident response, security monitoring, or privacy/compliance controls are established.
+- Payment processing, e-signature/legal authorization, tax calculation/return generation, and IRS/state filing are absent. No external submission is simulated.
+- Independent security, privacy/compliance, legal, and operations reviews and approved infrastructure are required before any production use.
 
 ## Credential hygiene
 
-Never paste a GitHub token or other credential into chat or source. If a token was exposed, revoke it in the provider dashboard and use a credential manager or approved secret store instead.
+Never paste a GitHub token or other credential into chat or source. Any credential already exposed must be revoked with its provider. Use a credential manager or approved secret store; do not put credentials in Git remotes or review documents.

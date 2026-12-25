@@ -1,4 +1,5 @@
 import Database from "better-sqlite3";
+import { randomBytes, scryptSync } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -72,10 +73,12 @@ db.exec("CREATE INDEX IF NOT EXISTS applications_assigned_idx ON applications(as
 const hasLegacySeed = db.prepare("SELECT COUNT(*) AS total FROM users").get() as { total: number };
 if (hasLegacySeed.total === 0 && process.env.NODE_ENV !== "production" && process.env.ENABLE_DEMO_SEED !== "false") {
   const insertUser = db.prepare("INSERT INTO users (id,email,password_hash,name,role,email_verified_at,referral_code) VALUES (?,?,?,?,?,CURRENT_TIMESTAMP,?)");
-  insertUser.run("customer-demo", "demo@protaxfiler.test", "demo", "Maria Thompson", "customer", "DEMO-MARIA");
-  insertUser.run("preparer-demo", "preparer@protaxfiler.test", "demo", "Jordan Lee", "tax_preparer", null);
-  insertUser.run("reviewer-demo", "reviewer@protaxfiler.test", "demo", "Casey Park", "tax_reviewer", null);
-  insertUser.run("admin-demo", "admin@protaxfiler.test", "demo", "Alex Morgan", "administrator", null);
+  const demoSalt = randomBytes(16);
+  const demoHash = `scrypt$${demoSalt.toString("hex")}$${scryptSync("demo", demoSalt, 64).toString("hex")}`;
+  insertUser.run("customer-demo", "demo@protaxfiler.test", demoHash, "Maria Thompson", "customer", "DEMO-MARIA");
+  insertUser.run("preparer-demo", "preparer@protaxfiler.test", demoHash, "Jordan Lee", "tax_preparer", null);
+  insertUser.run("reviewer-demo", "reviewer@protaxfiler.test", demoHash, "Casey Park", "tax_reviewer", null);
+  insertUser.run("admin-demo", "admin@protaxfiler.test", demoHash, "Alex Morgan", "administrator", null);
   db.prepare("INSERT INTO profiles (user_id, data_json) VALUES (?, ?)").run("customer-demo", JSON.stringify({ firstName: "Maria", lastName: "Thompson", occupation: "Designer" }));
   db.prepare("INSERT INTO applications (id,customer_id,tax_year,status,progress,assigned_preparer_id) VALUES (?,?,?,?,?,?)")
     .run("app-2025", "customer-demo", 2025, "In Preparation", 68, "preparer-demo");

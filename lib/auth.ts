@@ -1,4 +1,4 @@
-import { createHmac, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { cookies } from "next/headers";
@@ -51,12 +51,91 @@ export function verifyPassword(password: string, stored: string): boolean {
 }
 
 export function issueSession(userId: string): { token: string; maxAge: number } {
+  const maxAge = sessionLifetimeSeconds;
   const payload = Buffer.from(JSON.stringify({
     sub: userId,
-    exp: Math.floor(Date.now() / 1000) + sessionLifetimeSeconds,
+    exp: Math.floor(Date.now() / 1000) + maxAge,
+    jti: randomBytes(16).toString("base64url"),
   })).toString("base64url");
   const signature = createHmac("sha256", sessionSecret()).update(payload).digest("base64url");
-  return { token: `${payload}.${signature}`, maxAge: sessionLifetimeSeconds };
+  const token = `${payload}.${signature}`;
+  db.prepare("INSERT INTO auth_sessions (token_hash,user_id,expires_at) VALUES (?,?,?)")
+    .run(createHash("sha256").update(token).digest("hex"), userId, Math.floor(Date.now() / 1000) + maxAge);
+  db.prepare("DELETE FROM auth_sessions WHERE expires_at<=? OR revoked_at IS NOT NULL").run(Math.floor(Date.now() / 1000));
+  return { token, maxAge };
+}
+
+export function revokeSession(token: string | undefined): void {
+  if (!token) return;
+  db.prepare("UPDATE auth_sessions SET revoked_at=CURRENT_TIMESTAMP WHERE token_hash=?")
+    .run(createHash("sha256").update(token).digest("hex"));
+}
+
+export function revokeUserSessions(userId: string): void {
+  db.prepare("UPDATE auth_sessions SET revoked_at=CURRENT_TIMESTAMP WHERE user_id=? AND revoked_at IS NULL").run(userId);
+}
+
+function mfaEncryptionKey(): Buffer {
+  return scryptSync(sessionSecret(), "protaxfiler-mfa-secret-v1", 32);
+}
+
+export function encryptMfaSecret(secret: string): string {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", mfaEncryptionKey(), iv);
+  const ciphertext = Buffer.concat([cipher.update(secret, "utf8"), cipher.final()]);
+  return `v1:${iv.toString("base64url")}:${cipher.getAuthTag().toString("base64url")}:${ciphertext.toString("base64url")}`;
+}
+
+export function decryptMfaSecret(value: string): string {
+  const [version, iv, tag, ciphertext, extra] = value.split(":");
+  if (version !== "v1" || !iv || !tag || !ciphertext || extra) throw new Error("Stored MFA secret is invalid.");
+  const decipher = createDecipheriv("aes-256-gcm", mfaEncryptionKey(), Buffer.from(iv, "base64url"));
+  decipher.setAuthTag(Buffer.from(tag, "base64url"));
+  return Buffer.concat([decipher.update(Buffer.from(ciphertext, "base64url")), decipher.final()]).toString("utf8");
+}
+
+export function createTotpSecret(): string {
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+  const bytes = randomBytes(20);
+  let bits = "";
+  for (const byte of bytes) bits += byte.toString(2).padStart(8, "0");
+  let result = "";
+  for (let index = 0; index < bits.length; index += 5) {
+    result += alphabet[Number.parseInt(bits.slice(index, index + 5).padEnd(5, "0"), 2)];
+  }
+  return result;
+}
+
+function decodeBase32(value: string): Buffer {
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+  const normalized = value.toUpperCase().replace(/=+$/, "");
+  let bits = "";
+  for (const character of normalized) {
+    const position = alphabet.indexOf(character);
+    if (position < 0) throw new Error("Invalid TOTP secret.");
+    bits += position.toString(2).padStart(5, "0");
+  }
+  const bytes: number[] = [];
+  for (let index = 0; index + 8 <= bits.length; index += 8) {
+    bytes.push(Number.parseInt(bits.slice(index, index + 8), 2));
+  }
+  return Buffer.from(bytes);
+}
+
+export function verifyTotp(secret: string, code: string, now = Date.now()): boolean {
+  if (!/^\d{6}$/.test(code)) return false;
+  const key = decodeBase32(secret);
+  const counter = Math.floor(now / 30_000);
+  for (let offset = -1; offset <= 1; offset += 1) {
+    const message = Buffer.alloc(8);
+    message.writeBigUInt64BE(BigInt(counter + offset));
+    const digest = createHmac("sha1", key).update(message).digest();
+    const index = digest[digest.length - 1] & 0x0f;
+    const binary = digest.readUInt32BE(index) & 0x7fffffff;
+    const expected = String(binary % 1_000_000).padStart(6, "0");
+    if (timingSafeEqual(Buffer.from(expected), Buffer.from(code))) return true;
+  }
+  return false;
 }
 
 export async function getActor(): Promise<Actor | null> {
@@ -78,6 +157,9 @@ export async function getActor(): Promise<Actor | null> {
   try {
     const session = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as { sub: string; exp: number };
     if (!session.sub || session.exp <= Math.floor(Date.now() / 1000)) return null;
+    const activeSession = db.prepare("SELECT 1 FROM auth_sessions WHERE token_hash=? AND user_id=? AND expires_at>? AND revoked_at IS NULL")
+      .get(createHash("sha256").update(token).digest("hex"), session.sub, Math.floor(Date.now() / 1000));
+    if (!activeSession) return null;
     const user = db.prepare("SELECT id,email,name,role FROM users WHERE id=?").get(session.sub) as Actor | undefined;
     return user ?? null;
   } catch {

@@ -5,6 +5,12 @@ import { useEffect, useState } from "react";
 import { ArrowLeft, ExternalLink, FileText, LayoutDashboard, LogIn, ShieldCheck } from "lucide-react";
 import DynamicYear from "@/components/DynamicYear";
 import SignOutButton from "@/components/SignOutButton";
+import SecuritySettings from "@/components/SecuritySettings";
+import DocumentCenter from "@/components/DocumentCenter";
+import TaxQuestionnaire from "@/components/TaxQuestionnaire";
+import StaffWorkflowPanel from "@/components/StaffWorkflowPanel";
+import FilingReview from "@/components/FilingReview";
+import InvoiceCenter from "@/components/InvoiceCenter";
 import type { UserRole } from "@/lib/auth";
 import {
   adminNavigation,
@@ -70,10 +76,14 @@ async function fetchSavedItems(resource: string): Promise<SavedItem[]> {
       body: `Referral ID ${item.id} · ${new Date(item.created_at).toLocaleDateString()}`,
       status: item.status,
     })));
-    items.push(...(result.ledger ?? []).map((item: { entry_type: string; amount: number; note: string; created_at: string }) => ({
+    items.push({ title: "Available local referral balance", body: "Ledger value only. It is not cash, a payment method, or a tax credit.", status: `$${Number(result.balance ?? 0).toFixed(2)}` });
+    items.push(...(result.ledger ?? []).map((item: { id: string; entry_type: string; amount: number; note: string; created_at: string; redeemed: number }) => ({
       title: `Ledger ${item.entry_type}`,
       body: `${item.note} · ${new Date(item.created_at).toLocaleDateString()}`,
-      status: `$${Number(item.amount).toFixed(2)} local credit`,
+      status: `${item.entry_type === "redemption" || item.entry_type === "reversal" ? "−" : ""}$${Number(item.amount).toFixed(2)} local ledger`,
+      actions: item.entry_type === "credit" && !item.redeemed
+        ? [{ action: "referral.redeem", label: "Redeem local credit", data: { creditId: item.id } }]
+        : [],
     })));
     return items;
   }
@@ -133,6 +143,16 @@ export default function PortalPreview({ slug, page, actorRole, messageFilings = 
   const portalHome = actorRole === "customer" ? "/dashboard"
     : actorRole === "tax_preparer" || actorRole === "tax_reviewer" ? "/workspace"
       : actorRole === "administrator" || actorRole === "super_administrator" ? "/admin" : "/login";
+  const workspaceTitle = page.group === "customer" ? "Customer workspace"
+    : page.group === "staff" ? "Tax professional workspace"
+      : page.group === "admin" ? "Administrator workspace" : "Public information";
+  const workspaceDescription = page.group === "customer"
+    ? "Your local tax-year applications, documents, and support records."
+    : page.group === "staff"
+      ? "Assigned application work and review tasks for this role."
+      : page.group === "admin"
+        ? "Local staff assignment, CRM, and referral administration."
+        : "Explore the Protaxfiler local workflow preview.";
 
   const workflowAction: Record<string, string> = {
     contact: "lead.create",
@@ -226,7 +246,7 @@ export default function PortalPreview({ slug, page, actorRole, messageFilings = 
             <span>Protaxfiler</span>
           </Link>
           <div className="flex items-center gap-2">
-            <span className="hidden rounded-full bg-blue-50 px-3 py-1.5 text-xs font-bold text-blue-800 sm:inline-flex">DESIGN PREVIEW</span>
+            <span className="hidden rounded-full bg-blue-50 px-3 py-1.5 text-xs font-bold text-blue-800 sm:inline-flex">LOCAL DEMO</span>
             {actorRole
               ? <><Link href={portalHome} className="inline-flex items-center gap-2 rounded-lg bg-[#2563eb] px-3 py-2 text-sm font-semibold text-white hover:bg-[#1d4ed8]"><LayoutDashboard size={16} /> Portal</Link><SignOutButton /></>
               : <Link href="/login" className="inline-flex items-center gap-2 rounded-lg bg-[#2563eb] px-3 py-2 text-sm font-semibold text-white hover:bg-[#1d4ed8]"><LogIn size={16} /> Demo sign in</Link>}
@@ -274,6 +294,13 @@ export default function PortalPreview({ slug, page, actorRole, messageFilings = 
             </div>
           )}
 
+          {slug === "account-settings" && actorRole && <SecuritySettings />}
+          {slug === "documents" && actorRole === "customer" && <DocumentCenter />}
+          {slug === "questionnaire" && actorRole === "customer" && <TaxQuestionnaire />}
+          {slug === "filing-review" && actorRole === "customer" && <FilingReview />}
+          {slug === "payments" && actorRole === "customer" && <InvoiceCenter />}
+          {(slug === "admin" || page.group === "staff") && actorRole && <StaffWorkflowPanel role={actorRole} />}
+
           {recordResource && (
             <section className="mt-7 rounded-xl border border-slate-200 bg-white p-5 md:p-6" aria-live="polite">
               <h2 className="font-bold text-[#102a43]">Saved local records</h2>
@@ -284,7 +311,7 @@ export default function PortalPreview({ slug, page, actorRole, messageFilings = 
             </section>
           )}
 
-          {page.fields && (
+          {page.fields && slug !== "documents" && slug !== "questionnaire" && (
             <form onSubmit={handleSubmit} className="mt-7 rounded-xl border border-slate-200 bg-white p-5 md:p-6">
               <h2 className="font-bold text-[#102a43]">{slug === "documents" ? "Document upload unavailable" : slug === "messages" ? "Write a secure message" : page.submitLabel ?? "Demo form"}</h2>
               <div className="mt-5 grid gap-4 sm:grid-cols-2">
@@ -311,8 +338,8 @@ export default function PortalPreview({ slug, page, actorRole, messageFilings = 
                     ) : field.toLowerCase().includes("file") ? (
                       <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm font-normal text-amber-900">File transfer is disabled; private storage and malware scanning are not configured.</p>
                     ) : field.toLowerCase().includes("tax year") ? (
-                      <select name="taxYear" defaultValue="2025" className="mt-2 h-11 w-full rounded-lg border border-slate-300 bg-white px-3 font-normal">
-                        <option>2025</option><option>2024</option><option>2023</option>
+                      <select name="taxYear" defaultValue="2026" className="mt-2 h-11 w-full rounded-lg border border-slate-300 bg-white px-3 font-normal">
+                        <option>2026</option><option>2025</option><option>2024</option><option>2023</option><option>2022</option>
                       </select>
                     ) : field.toLowerCase().includes("filing type") ? (
                       <select name="filingType" defaultValue="" className="mt-2 h-11 w-full rounded-lg border border-slate-300 bg-white px-3 font-normal">
@@ -344,10 +371,10 @@ export default function PortalPreview({ slug, page, actorRole, messageFilings = 
                       </select>
                     ) : (
                       <input
-                        name={field.toLowerCase().includes("first name") ? "firstName" : field.toLowerCase().includes("last name") ? "lastName" : field.toLowerCase().includes("email") ? (slug === "leads" ? "staffEmail" : "email") : field.toLowerCase().includes("phone") ? "phone" : field.toLowerCase().includes("occupation") ? "occupation" : field.toLowerCase().includes("your name") ? "name" : field.toLowerCase().includes("lead id") || field.toLowerCase().includes("referral id") ? "id" : field.toLowerCase().includes("time zone") ? "timezone" : field.toLowerCase().includes("subject") ? "subject" : field.toLowerCase().includes("campaign name") ? "name" : "value"}
+                        name={field.toLowerCase().includes("first name") ? "firstName" : field.toLowerCase().includes("last name") ? "lastName" : field.toLowerCase().includes("email") ? (slug === "leads" ? "staffEmail" : "email") : field.toLowerCase().includes("phone") ? "phone" : field.toLowerCase().includes("occupation") ? "occupation" : field.toLowerCase().includes("street address") ? "address" : field.toLowerCase().includes("postal code") ? "postalCode" : field.toLowerCase() === "city" ? "city" : field.toLowerCase() === "state" ? "state" : field.toLowerCase().includes("your name") ? "name" : field.toLowerCase().includes("lead id") || field.toLowerCase().includes("referral id") ? "id" : field.toLowerCase().includes("time zone") ? "timezone" : field.toLowerCase().includes("subject") ? "subject" : field.toLowerCase().includes("campaign name") ? "name" : "value"}
                         type={field.toLowerCase().includes("email") ? "email" : field.toLowerCase().includes("phone") ? "tel" : "text"}
                         maxLength={field.toLowerCase().includes("email") ? 254 : 160}
-                        required={!field.toLowerCase().includes("phone") && !field.toLowerCase().includes("occupation") && !field.toLowerCase().includes("internal note") && !field.toLowerCase().includes("assign staff") && !field.toLowerCase().includes("time zone")}
+                        required={!field.toLowerCase().includes("phone") && !field.toLowerCase().includes("occupation") && !field.toLowerCase().includes("address") && !["city", "state"].includes(field.toLowerCase()) && !field.toLowerCase().includes("postal code") && !field.toLowerCase().includes("internal note") && !field.toLowerCase().includes("assign staff") && !field.toLowerCase().includes("time zone")}
                         className="mt-2 h-11 w-full rounded-lg border border-slate-300 bg-white px-3 font-normal"
                         placeholder={workflowAction[slug] ? "Fictional demo data only" : "Preview only"}
                       />
@@ -410,22 +437,22 @@ export default function PortalPreview({ slug, page, actorRole, messageFilings = 
         <aside className="h-fit rounded-xl border border-slate-200 bg-white p-5 lg:sticky lg:top-6">
           <div className="flex items-center gap-3">
             <span className="grid h-10 w-10 place-items-center rounded-lg bg-blue-50 text-blue-800"><FileText size={19} /></span>
-            <div><h2 className="font-bold text-[#102a43]">Review workspace</h2><p className="text-xs text-slate-500">Sample navigation</p></div>
+            <div><h2 className="font-bold text-[#102a43]">{workspaceTitle}</h2><p className="text-xs text-slate-500">Quick navigation</p></div>
           </div>
-          <p className="mt-4 text-sm leading-6 text-slate-600">Explore the public site, customer screens, tax-professional workspace, and administrator views.</p>
+          <p className="mt-4 text-sm leading-6 text-slate-600">{workspaceDescription}</p>
           <div className="mt-5 space-y-2">
             {actorRole === "customer" && <Link href="/dashboard" className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"><LayoutDashboard size={16} /> Customer portal</Link>}
             {(actorRole === "tax_preparer" || actorRole === "tax_reviewer") && <Link href="/workspace" className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"><FileText size={16} /> Staff workspace</Link>}
-            {(actorRole === "administrator" || actorRole === "super_administrator") && <Link href="/admin" className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"><ShieldCheck size={16} /> Admin preview</Link>}
+            {(actorRole === "administrator" || actorRole === "super_administrator") && <Link href="/admin" className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"><ShieldCheck size={16} /> Admin overview</Link>}
             <Link href="/security" className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"><ShieldCheck size={16} /> Demo security notes</Link>
           </div>
-          <p className="mt-5 border-t border-slate-100 pt-4 text-xs leading-5 text-slate-500">Interface preview only. No real documents, payments, emails, or tax filings are processed.</p>
+          <p className="mt-5 border-t border-slate-100 pt-4 text-xs leading-5 text-slate-500">Local demo only. Never enter real tax data; uploads are synthetic, scanned, and not production-approved.</p>
         </aside>
       </div>
 
       <footer className="border-t border-slate-200 bg-white">
         <div className="mx-auto flex max-w-7xl flex-wrap justify-between gap-3 px-5 py-6 text-xs text-slate-500">
-          <span>© <DynamicYear /> Protaxfiler · Design preview</span>
+          <span>© <DynamicYear /> Protaxfiler · Local demo</span>
           <div className="flex gap-4"><Link href="/privacy" className="hover:text-blue-700">Privacy draft</Link><Link href="/terms" className="hover:text-blue-700">Terms draft</Link><Link href="/security" className="hover:text-blue-700">Security</Link></div>
         </div>
       </footer>

@@ -16,10 +16,11 @@ export default async function DashboardPage() {
   if (actor.role !== "customer") {
     redirect(actor.role === "tax_preparer" || actor.role === "tax_reviewer" ? "/workspace" : "/admin");
   }
-  const filing = db.prepare("SELECT id,tax_year,filing_type,status,progress,assigned_preparer_id FROM applications WHERE customer_id=? ORDER BY created_at DESC LIMIT 1")
-    .get(actor.id) as { id: string; tax_year: number; filing_type: string; status: string; progress: number; assigned_preparer_id: string | null } | undefined;
+  const filings = db.prepare("SELECT id,tax_year,filing_type,status,progress,assigned_preparer_id,updated_at FROM applications WHERE customer_id=? ORDER BY tax_year DESC,created_at DESC")
+    .all(actor.id) as Array<{ id: string; tax_year: number; filing_type: string; status: string; progress: number; assigned_preparer_id: string | null; updated_at: string }>;
+  const filing = filings[0];
   const documentCount = filing
-    ? (db.prepare("SELECT COUNT(*) AS count FROM documents WHERE application_id=?").get(filing.id) as { count: number }).count
+    ? (db.prepare("SELECT COUNT(*) AS count FROM documents WHERE application_id=? AND deleted_at IS NULL AND status<>'superseded'").get(filing.id) as { count: number }).count
     : 0;
   const messageCount = filing
     ? (db.prepare("SELECT COUNT(*) AS count FROM messages WHERE application_id=? AND recipient_id=?").get(filing.id, actor.id) as { count: number }).count
@@ -55,10 +56,15 @@ export default async function DashboardPage() {
           </div>
 
           <div className="mt-5 grid gap-5 md:grid-cols-2 xl:grid-cols-3">
-            <Link href="/documents" className="rounded-xl border border-slate-200 bg-white p-5 hover:border-blue-200"><div className="flex items-center justify-between"><h2 className="font-bold text-[#102a43]">Documents</h2><Upload size={18} className="text-slate-400"/></div><p className="mt-4 text-sm leading-6 text-slate-600">Document uploads are currently disabled until private quarantine storage and malware scanning are available.</p><span className="mt-3 inline-flex text-sm font-bold text-blue-700">View document status</span></Link>
+            <Link href="/documents" className="rounded-xl border border-slate-200 bg-white p-5 hover:border-blue-200"><div className="flex items-center justify-between"><h2 className="font-bold text-[#102a43]">Documents</h2><Upload size={18} className="text-slate-400"/></div><p className="mt-4 text-sm leading-6 text-slate-600">Upload synthetic documents for local antivirus scanning and professional review.</p><span className="mt-3 inline-flex text-sm font-bold text-blue-700">Open document center</span></Link>
             <section className="rounded-xl border border-slate-200 bg-white p-5"><div className="flex items-center justify-between"><h2 className="font-bold text-[#102a43]">Assigned professional</h2><UserRound size={18} className="text-slate-400"/></div>{preparer ? <><div className="mt-5 flex items-center gap-3"><div className="grid h-12 w-12 place-items-center rounded-full bg-[#102a43] font-bold text-white">{preparer.name.split(/\s+/).map((part) => part[0]).join("").slice(0, 2).toUpperCase()}</div><div><p className="font-bold text-slate-800">{preparer.name}</p><p className="text-sm text-slate-500">Tax professional</p></div></div><Link href="/messages" className="mt-5 block w-full rounded-lg border border-slate-300 py-2.5 text-center text-sm font-bold text-[#102a43]">Send a secure message</Link></> : <p className="mt-5 text-sm text-slate-500">No tax professional has been assigned yet.</p>}</section>
             <section className="rounded-xl border border-slate-200 bg-white p-5"><div className="flex items-center justify-between"><h2 className="font-bold text-[#102a43]">Invoice status</h2><CircleDollarSign size={18} className="text-slate-400"/></div><div className="mt-5"><p className="text-xs font-semibold text-slate-400">{invoice?.status.toUpperCase() ?? "NO INVOICE"}</p><p className="mt-1 text-2xl font-bold text-[#102a43]">{invoice ? `$${(invoice.amount_cents / 100).toFixed(2)}` : "—"}</p></div><Link href="/payments" className="mt-5 block w-full rounded-lg bg-[#2563eb] py-2.5 text-center text-sm font-bold text-white hover:bg-[#1d4ed8]">View invoices</Link></section>
           </div>
+
+          <section className="mt-5 rounded-xl border border-slate-200 bg-white p-5 md:p-6">
+            <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-bold text-[#102a43]">Your tax applications</h2><p className="mt-1 text-sm text-slate-600">Each year and return type has a separate saved workspace.</p></div><Link href="/new-filing" className="rounded-lg border border-blue-200 px-3 py-2 text-sm font-semibold text-blue-800">Start another filing</Link></div>
+            {filings.length === 0 ? <p className="mt-4 text-sm text-slate-600">No applications yet.</p> : <ul className="mt-4 divide-y divide-slate-100">{filings.map((item) => <li key={item.id} className="flex flex-wrap items-center justify-between gap-3 py-3"><div><p className="font-semibold text-slate-800">{item.tax_year} · {item.filing_type}</p><p className="text-sm text-slate-600">{item.status} · Updated {new Date(item.updated_at).toLocaleDateString()}</p></div><Link href={item.status === "Ready for Customer Review" ? "/filing-review" : item.status === "Awaiting Customer Documents" ? "/documents" : "/questionnaire"} className="text-sm font-semibold text-blue-800 underline">{item.status === "Ready for Customer Review" ? "Review return" : item.status === "Awaiting Customer Documents" ? "Provide requested documents" : "Open application"}</Link></li>)}</ul>}
+          </section>
         </div>
       </section>
     </main>

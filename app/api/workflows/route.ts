@@ -5,7 +5,7 @@ import { AuthorizationError, getActor, recordAudit, requireRole } from "@/lib/au
 import { db } from "@/lib/db";
 
 const requestSchema = z.object({
-  action: z.enum(["lead.create", "lead.update", "profile.update", "filing.create", "questionnaire.save", "message.create", "support.create", "document.upload", "referral.campaign.create", "referral.update", "referral.approve"]),
+  action: z.enum(["lead.create", "lead.update", "profile.update", "filing.create", "filing.submit", "filing.assign", "filing.status", "filing.customer-review", "questionnaire.save", "message.create", "support.create", "document.upload", "document.review", "document.request", "task.create", "task.update", "invoice.create", "referral.campaign.create", "referral.update", "referral.approve", "referral.redeem"]),
   data: z.record(z.string(), z.unknown()),
 });
 
@@ -18,16 +18,29 @@ export async function GET(request: NextRequest) {
   if (!actor) return NextResponse.json({ error: "Sign in to continue." }, { status: 401 });
   const resource = request.nextUrl.searchParams.get("resource");
   try {
-    if (resource === "profile" || resource === "filings" || resource === "messages" || resource === "support" || resource === "referrals") {
+    if (resource === "profile" || resource === "filings" || resource === "messages" || resource === "support" || resource === "referrals" || resource === "invoices") {
       requireRole(actor, [...customerRoles]);
       if (resource === "profile") {
         const profile = db.prepare("SELECT data_json,updated_at FROM profiles WHERE user_id=?").get(actor.id);
         return NextResponse.json({ profile: profile ?? null });
       }
-      if (resource === "filings") {
-        const filings = db.prepare("SELECT id,tax_year,filing_type,filing_scope,status,progress,created_at,updated_at FROM applications WHERE customer_id=? ORDER BY created_at DESC")
+      if (resource === "invoices") {
+        const invoices = db.prepare("SELECT id,application_id,amount_cents,description,status,created_at FROM invoices WHERE customer_id=? ORDER BY created_at DESC LIMIT 100")
           .all(actor.id);
-        return NextResponse.json({ filings });
+        return NextResponse.json({ invoices });
+      }
+      if (resource === "filings") {
+        const filings = db.prepare("SELECT id,tax_year,filing_type,filing_scope,status,progress,questionnaire_json,taxpayer_json,submitted_at,created_at,updated_at FROM applications WHERE customer_id=? ORDER BY tax_year DESC,created_at DESC")
+          .all(actor.id);
+        const household = db.prepare(`SELECT h.id,h.application_id,h.member_type,h.first_name,h.last_name,h.relationship,h.tax_year,h.details_json
+          FROM application_household h JOIN applications a ON a.id=h.application_id
+          WHERE a.customer_id=? ORDER BY h.application_id,h.member_type,h.created_at`).all(actor.id);
+        const events = db.prepare(`SELECT e.id,e.application_id,e.event_type,e.from_status,e.to_status,e.created_at
+          FROM application_events e JOIN applications a ON a.id=e.application_id
+          WHERE a.customer_id=? ORDER BY e.created_at DESC LIMIT 300`).all(actor.id);
+        const invoices = db.prepare("SELECT id,application_id,amount_cents,description,status,created_at FROM invoices WHERE customer_id=? ORDER BY created_at DESC LIMIT 100")
+          .all(actor.id);
+        return NextResponse.json({ filings, household, events, invoices });
       }
       if (resource === "messages") {
         const messages = db.prepare(`
@@ -49,9 +62,13 @@ export async function GET(request: NextRequest) {
           FROM referrals r LEFT JOIN users u ON u.id=r.referred_user_id
           WHERE r.referrer_id=? ORDER BY r.created_at DESC LIMIT 100
         `).all(actor.id);
-        const ledger = db.prepare("SELECT entry_type,amount,note,created_at FROM referral_ledger WHERE user_id=? ORDER BY created_at DESC LIMIT 100")
+        const ledger = db.prepare(`SELECT l.id,l.entry_type,l.amount,l.note,l.created_at,
+            EXISTS(SELECT 1 FROM referral_redemptions r WHERE r.ledger_entry_id=l.id) AS redeemed
+          FROM referral_ledger l WHERE l.user_id=? ORDER BY l.created_at DESC LIMIT 100`)
           .all(actor.id);
-        return NextResponse.json({ referralCode: user?.referral_code ?? null, referrals, ledger });
+        const balance = db.prepare(`SELECT COALESCE(SUM(CASE WHEN entry_type='credit' THEN amount WHEN entry_type IN ('redemption','reversal') THEN -amount ELSE amount END),0) AS balance
+          FROM referral_ledger WHERE user_id=?`).get(actor.id) as { balance: number };
+        return NextResponse.json({ referralCode: user?.referral_code ?? null, referrals, ledger, balance: balance.balance });
       }
       const supportRequests = db.prepare("SELECT id,subject,body,status,created_at FROM support_requests WHERE customer_id=? ORDER BY created_at DESC LIMIT 100")
         .all(actor.id);
@@ -61,6 +78,53 @@ export async function GET(request: NextRequest) {
       requireRole(actor, [...adminRoles]);
       const leads = db.prepare("SELECT id,name,email,phone,service,note,status,assigned_staff_id,appointment_at,appointment_timezone,created_at FROM leads ORDER BY created_at DESC LIMIT 200").all();
       return NextResponse.json({ leads });
+    }
+    if (resource === "documents") {
+      requireRole(actor, [...customerRoles, ...staffRoles]);
+      const applicationId = request.nextUrl.searchParams.get("applicationId");
+      const filing = accessibleFiling(actor, applicationId ?? undefined);
+      if (!filing) return NextResponse.json({ error: "Filing not found." }, { status: 404 });
+      const documents = db.prepare(`SELECT id,category,tax_year,safe_name,mime_type,byte_size,sha256,status,review_note,version_number,replaces_document_id,created_at,reviewed_at
+        FROM documents WHERE application_id=? AND customer_id=? AND deleted_at IS NULL
+        ORDER BY category,created_at DESC`).all(filing.id, filing.customer_id);
+      const requests = db.prepare(`SELECT id,category,instructions,status,created_at FROM document_requests
+        WHERE application_id=? ${actor.role === "customer" ? "AND status='open'" : ""} ORDER BY created_at`)
+        .all(filing.id);
+      return NextResponse.json({ documents, requests });
+    }
+    if (resource === "application") {
+      requireRole(actor, [...customerRoles, ...staffRoles]);
+      const filingId = request.nextUrl.searchParams.get("applicationId");
+      const filing = accessibleFiling(actor, filingId ?? undefined);
+      if (!filing) return NextResponse.json({ error: "Filing not found or not assigned to you." }, { status: 404 });
+      const application = db.prepare(`SELECT a.id,a.customer_id,a.tax_year,a.filing_type,a.filing_scope,a.status,a.progress,a.questionnaire_json,a.taxpayer_json,a.submitted_at,a.assigned_reviewer_id,
+          u.name AS customer_name,u.email AS customer_email
+        FROM applications a JOIN users u ON u.id=a.customer_id WHERE a.id=?`).get(filing.id);
+      const household = db.prepare("SELECT member_type,first_name,last_name,relationship,details_json FROM application_household WHERE application_id=? ORDER BY member_type,created_at")
+        .all(filing.id);
+      const events = db.prepare("SELECT event_type,from_status,to_status,details_json,created_at FROM application_events WHERE application_id=? ORDER BY created_at DESC LIMIT 100")
+        .all(filing.id);
+      return NextResponse.json({ application, household, events });
+    }
+    if (resource === "queue" || resource === "tasks") {
+      requireRole(actor, [...staffRoles]);
+      const tasks = resource === "tasks"
+        ? db.prepare(`SELECT t.id,t.application_id,t.title,t.details,t.status,t.assigned_to,t.created_at,a.tax_year
+            FROM preparation_tasks t JOIN applications a ON a.id=t.application_id
+            WHERE (? IN ('administrator','super_administrator') OR t.assigned_to=?)
+            ORDER BY t.updated_at DESC LIMIT 300`).all(actor.role, actor.id)
+        : [];
+      const applications = resource === "queue"
+        ? adminRoles.includes(actor.role as typeof adminRoles[number])
+          ? db.prepare(`SELECT a.id,a.customer_id,u.name AS customer_name,a.tax_year,a.filing_type,a.status,a.assigned_preparer_id,a.assigned_reviewer_id,a.submitted_at
+              FROM applications a JOIN users u ON u.id=a.customer_id ORDER BY a.updated_at DESC LIMIT 300`).all()
+          : actor.role === "tax_preparer"
+            ? db.prepare(`SELECT a.id,a.customer_id,u.name AS customer_name,a.tax_year,a.filing_type,a.status,a.assigned_preparer_id,a.assigned_reviewer_id,a.submitted_at
+                FROM applications a JOIN users u ON u.id=a.customer_id WHERE a.assigned_preparer_id=? ORDER BY a.updated_at DESC LIMIT 300`).all(actor.id)
+            : db.prepare(`SELECT a.id,a.customer_id,u.name AS customer_name,a.tax_year,a.filing_type,a.status,a.assigned_preparer_id,a.assigned_reviewer_id,a.submitted_at
+                FROM applications a JOIN users u ON u.id=a.customer_id WHERE a.assigned_reviewer_id=? ORDER BY a.updated_at DESC LIMIT 300`).all(actor.id)
+        : [];
+      return NextResponse.json({ applications, tasks });
     }
     if (resource === "referral-admin") {
       requireRole(actor, [...adminRoles]);
@@ -91,24 +155,29 @@ function text(data: Record<string, unknown>, key: string, maxLength: number): st
 
 function rejectCrossOrigin(request: NextRequest): NextResponse | null {
   const origin = request.headers.get("origin");
-  if (!origin || new URL(origin).host !== request.nextUrl.host) {
+  let allowed = false;
+  try {
+    allowed = Boolean(origin && new URL(origin).host === request.nextUrl.host);
+  } catch {
+    allowed = false;
+  }
+  if (!allowed) {
     return NextResponse.json({ error: "Request origin could not be verified." }, { status: 403 });
   }
   return null;
 }
 
-type FilingRecord = { id: string; customer_id: string; assigned_preparer_id: string | null };
+type FilingRecord = { id: string; customer_id: string; assigned_preparer_id: string | null; assigned_reviewer_id: string | null; tax_year?: number; status: string };
 
 function accessibleFiling(actor: NonNullable<Awaited<ReturnType<typeof getActor>>>, applicationId?: string): FilingRecord | undefined {
   const record = applicationId
-    ? db.prepare("SELECT id,customer_id,assigned_preparer_id FROM applications WHERE id=?").get(applicationId)
-    : db.prepare("SELECT id,customer_id,assigned_preparer_id FROM applications WHERE customer_id=? ORDER BY created_at DESC LIMIT 1").get(actor.id);
+    ? db.prepare("SELECT id,customer_id,assigned_preparer_id,assigned_reviewer_id,tax_year,status FROM applications WHERE id=?").get(applicationId)
+    : db.prepare("SELECT id,customer_id,assigned_preparer_id,assigned_reviewer_id,tax_year,status FROM applications WHERE customer_id=? ORDER BY created_at DESC LIMIT 1").get(actor.id);
   const filing = record as FilingRecord | undefined;
   if (!filing) return undefined;
   if (actor.role === "customer" && filing.customer_id !== actor.id) throw new AuthorizationError();
-  if (staffRoles.includes(actor.role as typeof staffRoles[number]) &&
-      !adminRoles.includes(actor.role as typeof adminRoles[number]) &&
-      filing.assigned_preparer_id !== actor.id) throw new AuthorizationError();
+  if (actor.role === "tax_preparer" && filing.assigned_preparer_id !== actor.id) throw new AuthorizationError();
+  if (actor.role === "tax_reviewer" && filing.assigned_reviewer_id !== actor.id) throw new AuthorizationError();
   return filing;
 }
 
@@ -161,6 +230,10 @@ export async function POST(request: NextRequest) {
         const email = text(data, "email", 254);
         const phone = text(data, "phone", 40);
         const occupation = text(data, "occupation", 120);
+        const address = text(data, "address", 180) ?? "";
+        const city = text(data, "city", 100) ?? "";
+        const state = text(data, "state", 80) ?? "";
+        const postalCode = text(data, "postalCode", 20) ?? "";
         if (!firstName || !lastName || !email || !z.string().email().safeParse(email).success) {
           return NextResponse.json({ error: "First name, last name, and a valid email are required." }, { status: 400 });
         }
@@ -169,7 +242,7 @@ export async function POST(request: NextRequest) {
         }
         const current = db.prepare("SELECT data_json FROM profiles WHERE user_id=?").get(actor.id) as { data_json: string } | undefined;
         const profile = current ? JSON.parse(current.data_json) as Record<string, unknown> : {};
-        const updated = { ...profile, firstName, lastName, phone: phone ?? "", occupation: occupation ?? "" };
+        const updated = { ...profile, firstName, lastName, phone: phone ?? "", occupation: occupation ?? "", address, city, state, postalCode };
         const save = db.transaction(() => {
           db.prepare("UPDATE users SET name=? WHERE id=?").run(`${firstName} ${lastName}`, actor.id);
           db.prepare("INSERT INTO profiles (user_id,data_json) VALUES (?,?) ON CONFLICT(user_id) DO UPDATE SET data_json=excluded.data_json,updated_at=CURRENT_TIMESTAMP")
@@ -189,10 +262,15 @@ export async function POST(request: NextRequest) {
             !["Federal", "State", "Federal and state"].includes(filingScope ?? "")) {
           return NextResponse.json({ error: "Choose a valid tax year, filing type, and filing scope." }, { status: 400 });
         }
+        const duplicate = db.prepare("SELECT 1 FROM applications WHERE customer_id=? AND tax_year=? AND filing_type=?").get(actor.id, taxYear, filingType);
+        if (duplicate) return NextResponse.json({ error: "A filing of this type already exists for that tax year." }, { status: 409 });
+        const profile = db.prepare("SELECT data_json FROM profiles WHERE user_id=?").get(actor.id) as { data_json: string } | undefined;
         const id = randomUUID();
         db.transaction(() => {
-          db.prepare("INSERT INTO applications (id,customer_id,tax_year,filing_type,filing_scope,status,progress,questionnaire_json) VALUES (?,?,?,?,?,'Draft',0,'{}')")
-            .run(id, actor.id, taxYear, filingType, filingScope);
+          db.prepare("INSERT INTO applications (id,customer_id,tax_year,filing_type,filing_scope,status,progress,questionnaire_json,taxpayer_json) VALUES (?,?,?,?,?,'Draft',0,'{}',?)")
+            .run(id, actor.id, taxYear, filingType, filingScope, profile?.data_json ?? "{}");
+          db.prepare("INSERT INTO application_events (id,application_id,actor_id,event_type,to_status,details_json) VALUES (?,?,?,'filing.created','Draft',?)")
+            .run(randomUUID(), id, actor.id, JSON.stringify({ taxYear }));
           recordAudit(actor.id, "filing.created", id, { taxYear });
         })();
         return NextResponse.json({ ok: true, filingId: id, message: "Filing workspace created." }, { status: 201 });
@@ -205,12 +283,267 @@ export async function POST(request: NextRequest) {
         if (!answers || typeof answers !== "object" || Array.isArray(answers) || JSON.stringify(answers).length > 20_000) {
           return NextResponse.json({ error: "Questionnaire answers must be a valid object under 20 KB." }, { status: 400 });
         }
-        db.transaction(() => {
-          db.prepare("UPDATE applications SET questionnaire_json=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND customer_id=?")
-            .run(JSON.stringify(answers), filing.id, actor.id);
+        const householdSchema = z.object({
+          spouse: z.object({ firstName: z.string().trim().max(80), lastName: z.string().trim().max(80), relationship: z.literal("spouse") }).nullable(),
+          dependents: z.array(z.object({
+            firstName: z.string().trim().min(1).max(80),
+            lastName: z.string().trim().min(1).max(80),
+            relationship: z.enum(["child", "parent", "other"]),
+            details: z.string().max(300).optional().default(""),
+          })).max(20),
+        });
+        const parsedHousehold = householdSchema.safeParse(data.household ?? { spouse: null, dependents: [] });
+        if (!parsedHousehold.success) return NextResponse.json({ error: "Check spouse and dependent names and relationships." }, { status: 400 });
+        const spouse = parsedHousehold.data.spouse;
+        if (spouse && Boolean(spouse.firstName) !== Boolean(spouse.lastName)) {
+          return NextResponse.json({ error: "Enter both spouse names or leave both blank." }, { status: 400 });
+        }
+        const saved = db.transaction(() => {
+          const current = db.prepare("SELECT status,progress FROM applications WHERE id=? AND customer_id=?").get(filing.id, actor.id) as
+            | { status: string; progress: number }
+            | undefined;
+          if (!current || !["Draft", "In Progress", "Awaiting Customer Documents"].includes(current.status)) return false;
+          const nextStatus = current.status === "Draft" ? "In Progress" : current.status;
+          db.prepare("UPDATE applications SET questionnaire_json=?,status=?,progress=MAX(progress,40),updated_at=CURRENT_TIMESTAMP WHERE id=? AND customer_id=?")
+            .run(JSON.stringify(answers), nextStatus, filing.id, actor.id);
+          db.prepare("DELETE FROM application_household WHERE application_id=?").run(filing.id);
+          const insertMember = db.prepare("INSERT INTO application_household (id,application_id,member_type,first_name,last_name,relationship,tax_year,details_json) VALUES (?,?,?,?,?,?,?,?)");
+          if (spouse && (spouse.firstName || spouse.lastName)) {
+            insertMember.run(randomUUID(), filing.id, "spouse", spouse.firstName, spouse.lastName, "spouse", filing.tax_year, "{}");
+          }
+          for (const dependent of parsedHousehold.data.dependents) {
+            insertMember.run(randomUUID(), filing.id, "dependent", dependent.firstName, dependent.lastName, dependent.relationship, filing.tax_year, JSON.stringify({ notes: dependent.details ?? "" }));
+          }
+          db.prepare("INSERT INTO application_events (id,application_id,actor_id,event_type,from_status,to_status) VALUES (?,?,?,'questionnaire.saved',?,?)")
+            .run(randomUUID(), filing.id, actor.id, current.status, nextStatus);
+          if (current.status !== nextStatus) {
+            db.prepare("INSERT INTO application_events (id,application_id,actor_id,event_type,from_status,to_status) VALUES (?,?,?,'filing.status_changed',?,?)")
+              .run(randomUUID(), filing.id, actor.id, current.status, nextStatus);
+          }
           recordAudit(actor.id, "questionnaire.saved", filing.id);
-        })();
+          return true;
+        }).immediate();
+        if (!saved) return NextResponse.json({ error: "Questionnaire cannot be changed for this filing status." }, { status: 409 });
         return NextResponse.json({ ok: true, message: "Questionnaire answers saved." });
+      }
+      case "filing.submit": {
+        requireRole(actor, [...customerRoles]);
+        const filing = accessibleFiling(actor, text(data, "filingId", 64) ?? undefined);
+        if (!filing) return NextResponse.json({ error: "Filing not found." }, { status: 404 });
+        const result = db.transaction(() => {
+          const current = db.prepare("SELECT status,questionnaire_json FROM applications WHERE id=? AND customer_id=?").get(filing.id, actor.id) as
+            | { status: string; questionnaire_json: string }
+            | undefined;
+          if (!current || !["In Progress", "Awaiting Customer Documents"].includes(current.status)) return null;
+          const answers = JSON.parse(current.questionnaire_json) as { filingStatus?: unknown; incomeSources?: unknown };
+          if (typeof answers.filingStatus !== "string" || !Array.isArray(answers.incomeSources) || answers.incomeSources.length === 0) return null;
+          const changed = db.prepare("UPDATE applications SET status='Submitted',submitted_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=? AND customer_id=?")
+            .run(filing.id, actor.id);
+          if (changed.changes !== 1) return null;
+          db.prepare("INSERT INTO application_events (id,application_id,actor_id,event_type,from_status,to_status) VALUES (?,?,?,'filing.submitted',?,'Submitted')")
+            .run(randomUUID(), filing.id, actor.id, current.status);
+          recordAudit(actor.id, "filing.submitted", filing.id);
+          return true;
+        }).immediate();
+        if (!result) return NextResponse.json({ error: "Save the questionnaire and ensure the filing is in a customer-submittable status before submitting." }, { status: 409 });
+        return NextResponse.json({ ok: true, message: "Filing submitted for staff review. This does not file a return with a tax authority." });
+      }
+      case "filing.assign": {
+        requireRole(actor, [...adminRoles]);
+        const filingId = text(data, "filingId", 64);
+        const preparerEmail = text(data, "preparerEmail", 254)?.toLowerCase();
+        const reviewerEmail = text(data, "reviewerEmail", 254)?.toLowerCase() ?? null;
+        if (!filingId || !preparerEmail) return NextResponse.json({ error: "Select a filing and a preparer." }, { status: 400 });
+        const filing = db.prepare("SELECT id,status FROM applications WHERE id=?").get(filingId) as { id: string; status: string } | undefined;
+        if (!filing) return NextResponse.json({ error: "Filing not found." }, { status: 404 });
+        const preparer = db.prepare("SELECT id FROM users WHERE email=? AND role='tax_preparer'").get(preparerEmail) as { id: string } | undefined;
+        const reviewer = reviewerEmail
+          ? db.prepare("SELECT id FROM users WHERE email=? AND role='tax_reviewer'").get(reviewerEmail) as { id: string } | undefined
+          : undefined;
+        if (!preparer || (reviewerEmail && !reviewer)) return NextResponse.json({ error: "Choose an active preparer and, if supplied, an active reviewer." }, { status: 400 });
+        db.transaction(() => {
+          db.prepare("UPDATE applications SET assigned_preparer_id=?,assigned_reviewer_id=?,updated_at=CURRENT_TIMESTAMP WHERE id=?")
+            .run(preparer.id, reviewer?.id ?? null, filingId);
+          db.prepare("INSERT INTO application_events (id,application_id,actor_id,event_type,from_status,to_status,details_json) VALUES (?,?,?,'filing.assigned',?,?,?)")
+            .run(randomUUID(), filingId, actor.id, filing.status, filing.status, JSON.stringify({ preparerId: preparer.id, reviewerId: reviewer?.id ?? null }));
+          recordAudit(actor.id, "filing.assigned", filingId, { preparerId: preparer.id, reviewerId: reviewer?.id ?? null });
+        })();
+        return NextResponse.json({ ok: true, message: "Filing assigned." });
+      }
+      case "filing.customer-review": {
+        requireRole(actor, [...customerRoles]);
+        const filing = accessibleFiling(actor, text(data, "filingId", 64) ?? undefined);
+        if (!filing) return NextResponse.json({ error: "Filing not found." }, { status: 404 });
+        const approvedReturn = db.prepare("SELECT 1 FROM documents WHERE application_id=? AND category='Prepared return' AND status='approved' AND deleted_at IS NULL")
+          .get(filing.id);
+        if (!approvedReturn) return NextResponse.json({ error: "A staff-approved return copy is required before acknowledging review." }, { status: 409 });
+        const changed = db.transaction(() => {
+          const result = db.prepare("UPDATE applications SET status='Customer Acknowledged Review',updated_at=CURRENT_TIMESTAMP WHERE id=? AND customer_id=? AND status='Ready for Customer Review'")
+            .run(filing.id, actor.id);
+          if (result.changes !== 1) return false;
+          db.prepare("INSERT INTO application_events (id,application_id,actor_id,event_type,from_status,to_status) VALUES (?,?,?,'customer.review_acknowledged','Ready for Customer Review','Customer Acknowledged Review')")
+            .run(randomUUID(), filing.id, actor.id);
+          recordAudit(actor.id, "filing.customer_review_acknowledged", filing.id, { legalAuthorization: false });
+          return true;
+        })();
+        if (!changed) return NextResponse.json({ error: "Only a return marked ready for review can be acknowledged." }, { status: 409 });
+        return NextResponse.json({ ok: true, message: "Review receipt acknowledged locally. This is not a signature or filing authorization." });
+      }
+      case "filing.status": {
+        const filingId = text(data, "filingId", 64);
+        const status = text(data, "status", 40);
+        if (!filingId || !status) return NextResponse.json({ error: "Choose a filing and a valid workflow status." }, { status: 400 });
+        const filing = accessibleFiling(actor, filingId);
+        if (!filing) return NextResponse.json({ error: "Filing not found or not assigned to you." }, { status: 404 });
+        const transitions: Record<string, string[]> = {
+          "Submitted": ["In Preparation"],
+          "In Preparation": ["Awaiting Customer Documents", "Ready for Quality Review"],
+          "Awaiting Customer Documents": ["In Preparation"],
+          "Ready for Quality Review": ["In Quality Review"],
+          "In Quality Review": ["Needs Preparation Changes", "Ready for Customer Review"],
+          "Needs Preparation Changes": ["In Preparation"],
+          "Ready for Customer Review": ["In Preparation"],
+        };
+        const canPrepare = actor.role === "tax_preparer" && filing.assigned_preparer_id === actor.id;
+        const canReview = actor.role === "tax_reviewer" && filing.assigned_reviewer_id === actor.id;
+        const canAdmin = adminRoles.includes(actor.role as typeof adminRoles[number]);
+        if (status === "Ready for Customer Review") {
+          const approvedReturn = db.prepare("SELECT 1 FROM documents WHERE application_id=? AND category='Prepared return' AND status='approved' AND deleted_at IS NULL")
+            .get(filing.id);
+          if (!approvedReturn) return NextResponse.json({ error: "An approved prepared-return copy is required before customer review." }, { status: 409 });
+        }
+        const allowed = canAdmin
+          ? Object.values(transitions).some((targets) => targets.includes(status))
+          : canPrepare
+            ? ["In Preparation", "Awaiting Customer Documents", "Ready for Quality Review"].includes(status)
+            : canReview
+              ? ["In Quality Review", "Needs Preparation Changes", "Ready for Customer Review"].includes(status)
+              : false;
+        if (!allowed) return NextResponse.json({ error: "Your role cannot set that filing status." }, { status: 403 });
+        const result = db.transaction(() => {
+          const current = db.prepare("SELECT status FROM applications WHERE id=?").get(filing.id) as { status: string } | undefined;
+          if (!current || !(transitions[current.status] ?? []).includes(status)) return false;
+          db.prepare("UPDATE applications SET status=?,updated_at=CURRENT_TIMESTAMP WHERE id=?").run(status, filing.id);
+          db.prepare("INSERT INTO application_events (id,application_id,actor_id,event_type,from_status,to_status) VALUES (?,?,?,'filing.status_changed',?,?)")
+            .run(randomUUID(), filing.id, actor.id, current.status, status);
+          recordAudit(actor.id, "filing.status_changed", filing.id, { from: current.status, to: status });
+          return true;
+        })();
+        if (!result) return NextResponse.json({ error: "Filing changed before this update; reload the queue." }, { status: 409 });
+        return NextResponse.json({ ok: true, message: "Filing status updated." });
+      }
+      case "document.request": {
+        requireRole(actor, [...staffRoles]);
+        const filingId = text(data, "filingId", 64);
+        const category = text(data, "category", 40);
+        const instructions = text(data, "instructions", 1000);
+        if (!filingId || !category || !["W-2", "1099", "1098", "Mortgage interest", "Charitable contributions", "Prepared return", "Other supporting document"].includes(category) || !instructions) {
+          return NextResponse.json({ error: "Choose a supported document category and enter a request." }, { status: 400 });
+        }
+        const filing = accessibleFiling(actor, filingId);
+        if (!filing) return NextResponse.json({ error: "Filing not found or not assigned to you." }, { status: 404 });
+        const id = randomUUID();
+        db.transaction(() => {
+          db.prepare("INSERT INTO document_requests (id,application_id,requested_by,category,instructions) VALUES (?,?,?,?,?)")
+            .run(id, filing.id, actor.id, category, instructions);
+          db.prepare("INSERT INTO application_events (id,application_id,actor_id,event_type,details_json) VALUES (?,?,?,'document.requested',?)")
+            .run(randomUUID(), filing.id, actor.id, JSON.stringify({ requestId: id, category }));
+          recordAudit(actor.id, "document.requested", id, { applicationId: filing.id, category });
+        })();
+        return NextResponse.json({ ok: true, message: "Additional document request saved." }, { status: 201 });
+      }
+      case "document.review": {
+        requireRole(actor, [...staffRoles]);
+        const documentId = text(data, "documentId", 64);
+        const decision = text(data, "decision", 16);
+        const note = text(data, "note", 1000) ?? "";
+        if (!documentId || !["approved", "rejected"].includes(decision ?? "")) {
+          return NextResponse.json({ error: "Choose a document and a review decision." }, { status: 400 });
+        }
+        const document = db.prepare("SELECT id,application_id,status,category,uploaded_by,scan_engine,scanned_at,replaces_document_id,request_id FROM documents WHERE id=? AND deleted_at IS NULL")
+          .get(documentId) as { id: string; application_id: string; status: string; category: string; uploaded_by: string | null; scan_engine: string | null; scanned_at: string | null; replaces_document_id: string | null; request_id: string | null } | undefined;
+        const filing = document ? accessibleFiling(actor, document.application_id) : undefined;
+        if (!document || !filing) return NextResponse.json({ error: "Document not found or not assigned to you." }, { status: 404 });
+        if (document.status !== "pending_review" || !document.scan_engine || !document.scanned_at) {
+          return NextResponse.json({ error: "Only a successfully scanned document awaiting review can be reviewed." }, { status: 409 });
+        }
+        if (document.category === "Prepared return" &&
+            (actor.role !== "tax_reviewer" || filing.assigned_reviewer_id !== actor.id || document.uploaded_by === actor.id ||
+              (decision === "approved" && (filing.status !== "In Quality Review" || document.replaces_document_id &&
+                !db.prepare("SELECT 1 FROM documents WHERE id=? AND status='approved'").get(document.replaces_document_id))))) {
+          return NextResponse.json({ error: "Prepared returns require review by the separately assigned reviewer during quality review; replacements retain the prior approved copy until approved." }, { status: 403 });
+        }
+        const updated = db.transaction(() => {
+          const result = db.prepare("UPDATE documents SET status=?,review_note=?,reviewed_by=?,reviewed_at=CURRENT_TIMESTAMP WHERE id=? AND status='pending_review'")
+            .run(decision, note, actor.id, document.id);
+          if (result.changes !== 1) return false;
+          if (decision === "approved" && document.replaces_document_id) {
+            db.prepare("UPDATE documents SET status='superseded' WHERE id=? AND status='approved'").run(document.replaces_document_id);
+          }
+          if (decision === "approved" && document.request_id) {
+            db.prepare("UPDATE document_requests SET status='fulfilled',fulfilled_by_document_id=?,fulfilled_at=CURRENT_TIMESTAMP WHERE id=? AND status='open'")
+              .run(document.id, document.request_id);
+          }
+          db.prepare("INSERT INTO application_events (id,application_id,actor_id,event_type,details_json) VALUES (?,?,?,'document.reviewed',?)")
+            .run(randomUUID(), document.application_id, actor.id, JSON.stringify({ documentId: document.id, decision }));
+          recordAudit(actor.id, `document.${decision}`, document.id);
+          return true;
+        })();
+        if (!updated) return NextResponse.json({ error: "Document changed before review; reload the queue." }, { status: 409 });
+        return NextResponse.json({ ok: true, message: `Document ${decision}.` });
+      }
+      case "task.create": {
+        requireRole(actor, [...staffRoles]);
+        const filingId = text(data, "filingId", 64);
+        const title = text(data, "title", 160);
+        const details = text(data, "details", 1000) ?? "";
+        if (!filingId || !title) return NextResponse.json({ error: "Choose a filing and enter a task title." }, { status: 400 });
+        const filing = accessibleFiling(actor, filingId);
+        if (!filing) return NextResponse.json({ error: "Filing not found or not assigned to you." }, { status: 404 });
+        const id = randomUUID();
+        db.transaction(() => {
+          db.prepare("INSERT INTO preparation_tasks (id,application_id,assigned_to,title,details,created_by) VALUES (?,?,?,?,?,?)")
+            .run(id, filing.id, actor.id, title, details, actor.id);
+          recordAudit(actor.id, "task.created", id, { applicationId: filing.id });
+        })();
+        return NextResponse.json({ ok: true, message: "Preparation task saved." }, { status: 201 });
+      }
+      case "task.update": {
+        requireRole(actor, [...staffRoles]);
+        const id = text(data, "taskId", 64);
+        const status = text(data, "status", 16);
+        if (!id || !["open", "in_progress", "completed", "blocked"].includes(status ?? "")) {
+          return NextResponse.json({ error: "Choose a task and valid task status." }, { status: 400 });
+        }
+        const task = db.prepare("SELECT application_id,assigned_to FROM preparation_tasks WHERE id=?").get(id) as
+          | { application_id: string; assigned_to: string | null }
+          | undefined;
+        if (!task || !accessibleFiling(actor, task.application_id) || (!adminRoles.includes(actor.role as typeof adminRoles[number]) && task.assigned_to !== actor.id)) {
+          return NextResponse.json({ error: "Task not found or not assigned to you." }, { status: 404 });
+        }
+        db.prepare("UPDATE preparation_tasks SET status=?,updated_at=CURRENT_TIMESTAMP WHERE id=?").run(status, id);
+        recordAudit(actor.id, "task.updated", id, { status });
+        return NextResponse.json({ ok: true, message: "Task status updated." });
+      }
+      case "invoice.create": {
+        requireRole(actor, [...adminRoles]);
+        const customerId = text(data, "customerId", 64);
+        const filingId = text(data, "filingId", 64);
+        const description = text(data, "description", 240);
+        const amountCents = Number(data.amountCents);
+        if (!customerId || !description || !Number.isInteger(amountCents) || amountCents < 0 || amountCents > 100_000_000) {
+          return NextResponse.json({ error: "Enter a customer, description, and valid invoice amount." }, { status: 400 });
+        }
+        const customer = db.prepare("SELECT 1 FROM users WHERE id=? AND role='customer'").get(customerId);
+        const filing = filingId ? db.prepare("SELECT id,customer_id FROM applications WHERE id=?").get(filingId) as { id: string; customer_id: string } | undefined : undefined;
+        if (!customer || (filingId && (!filing || filing.customer_id !== customerId))) return NextResponse.json({ error: "Customer or filing was not found." }, { status: 404 });
+        const id = randomUUID();
+        db.transaction(() => {
+          db.prepare("INSERT INTO invoices (id,customer_id,application_id,amount_cents,description,status,created_by) VALUES (?,?,?,?,?,'outstanding',?)")
+            .run(id, customerId, filing?.id ?? null, amountCents, description, actor.id);
+          recordAudit(actor.id, "invoice.created", id, { amountCents });
+        })();
+        return NextResponse.json({ ok: true, invoiceId: id, message: "Invoice saved locally; no payment was charged." }, { status: 201 });
       }
       case "message.create": {
         const filing = accessibleFiling(actor, text(data, "filingId", 64) ?? undefined);
@@ -336,37 +669,77 @@ export async function POST(request: NextRequest) {
         requireRole(actor, [...adminRoles]);
         const id = text(data, "id", 64);
         if (!id) return NextResponse.json({ error: "Referral ID is required." }, { status: 400 });
-        const referral = db.prepare(`
-          SELECT r.id,r.referrer_id,r.referred_user_id,r.campaign_id,c.enabled,c.reward_type,c.reward_value,c.max_rewards,c.qualifying_event
-          FROM referrals r JOIN referral_campaigns c ON c.id=r.campaign_id
-          WHERE r.id=? AND r.status='qualified'
-        `).get(id) as {
-          id: string; referrer_id: string; referred_user_id: string | null; campaign_id: string;
-          enabled: number; reward_type: string; reward_value: number; max_rewards: number | null; qualifying_event: string;
-        } | undefined;
-        if (!referral || !referral.referred_user_id) return NextResponse.json({ error: "Only a qualified referral can be approved." }, { status: 409 });
-        if (!referral.enabled) return NextResponse.json({ error: "The referral campaign is disabled." }, { status: 409 });
-        if (referral.max_rewards !== null) {
-          const approved = db.prepare("SELECT COUNT(*) AS count FROM referrals WHERE campaign_id=? AND status='approved'").get(referral.campaign_id) as { count: number };
-          if (approved.count >= referral.max_rewards) return NextResponse.json({ error: "The campaign reward limit has been reached." }, { status: 409 });
-        }
-        let amount = referral.reward_value;
-        if (referral.reward_type === "percentage") {
-          const paid = db.prepare("SELECT COALESCE(SUM(amount_cents),0) AS cents FROM invoices WHERE customer_id=? AND status='paid'").get(referral.referred_user_id) as { cents: number };
-          if (paid.cents <= 0) return NextResponse.json({ error: "A paid invoice is required to calculate a percentage reward." }, { status: 409 });
-          amount = Math.round(paid.cents * referral.reward_value) / 10000;
-        }
-        if (!Number.isFinite(amount) || amount <= 0) return NextResponse.json({ error: "The calculated reward is invalid." }, { status: 409 });
-        const approve = db.transaction(() => {
+        const outcome = db.transaction((): { kind: "approved"; amount: number } | { kind: string } => {
+          const referral = db.prepare(`
+            SELECT r.id,r.referrer_id,r.referred_user_id,r.campaign_id,c.enabled,c.reward_type,c.reward_value,c.max_rewards
+            FROM referrals r JOIN referral_campaigns c ON c.id=r.campaign_id
+            WHERE r.id=? AND r.status='qualified'
+          `).get(id) as {
+            id: string; referrer_id: string; referred_user_id: string | null; campaign_id: string;
+            enabled: number; reward_type: string; reward_value: number; max_rewards: number | null;
+          } | undefined;
+          if (!referral || !referral.referred_user_id) return { kind: "not-qualified" };
+          if (!referral.enabled) return { kind: "campaign-disabled" };
+          if (referral.max_rewards !== null) {
+            const approved = db.prepare("SELECT COUNT(*) AS count FROM referrals WHERE campaign_id=? AND status='approved'").get(referral.campaign_id) as { count: number };
+            if (approved.count >= referral.max_rewards) return { kind: "reward-limit" };
+          }
+          let amount = referral.reward_value;
+          if (referral.reward_type === "percentage") {
+            const paid = db.prepare("SELECT COALESCE(SUM(amount_cents),0) AS cents FROM invoices WHERE customer_id=? AND status='paid'").get(referral.referred_user_id) as { cents: number };
+            if (paid.cents <= 0) return { kind: "paid-invoice-required" };
+            amount = Math.round(paid.cents * referral.reward_value) / 10000;
+          }
+          if (!Number.isFinite(amount) || amount <= 0) return { kind: "invalid-reward" };
           const updated = db.prepare("UPDATE referrals SET status='approved' WHERE id=? AND status='qualified'").run(id);
-          if (updated.changes !== 1) return false;
+          if (updated.changes !== 1) return { kind: "conflict" };
           db.prepare("INSERT INTO referral_ledger (id,referral_id,user_id,entry_type,amount,idempotency_key,note,created_by) VALUES (?,?,?,'credit',?,?,?,?)")
             .run(randomUUID(), id, referral.referrer_id, amount, `${id}:approved-credit-v1`, "Local demo credit; not a cash payout.", actor.id);
           recordAudit(actor.id, "referral.approved", id, { amount });
-          return true;
-        })();
-        if (!approve) return NextResponse.json({ error: "Referral changed before approval; reload the referral list." }, { status: 409 });
+          return { kind: "approved", amount };
+        }).immediate();
+        if (outcome.kind !== "approved") {
+          const messages: Record<string, string> = {
+            "not-qualified": "Only a qualified referral can be approved.",
+            "campaign-disabled": "The referral campaign is disabled.",
+            "reward-limit": "The campaign reward limit has been reached.",
+            "paid-invoice-required": "A paid invoice is required to calculate a percentage reward.",
+            "invalid-reward": "The calculated reward is invalid.",
+            conflict: "Referral changed before approval; reload the referral list.",
+          };
+          return NextResponse.json({ error: messages[outcome.kind] ?? "Referral approval could not be completed." }, { status: 409 });
+        }
         return NextResponse.json({ ok: true, message: "Referral credit approved in the local demo ledger." });
+      }
+      case "referral.redeem": {
+        requireRole(actor, [...customerRoles]);
+        const creditId = text(data, "creditId", 64);
+        if (!creditId) return NextResponse.json({ error: "Select a local credit to redeem." }, { status: 400 });
+        const outcome = db.transaction(() => {
+          const credit = db.prepare("SELECT id,referral_id,amount FROM referral_ledger WHERE id=? AND user_id=? AND entry_type='credit'")
+            .get(creditId, actor.id) as { id: string; referral_id: string; amount: number } | undefined;
+          if (!credit) return "credit-not-found";
+          const existing = db.prepare("SELECT 1 FROM referral_redemptions WHERE ledger_entry_id=?").get(credit.id);
+          if (existing) return "already-redeemed";
+          if (!Number.isFinite(credit.amount) || credit.amount <= 0) return "invalid-credit";
+          const redemptionId = randomUUID();
+          const ledgerId = randomUUID();
+          db.prepare("INSERT INTO referral_redemptions (id,user_id,ledger_entry_id,amount,idempotency_key,created_by) VALUES (?,?,?,?,?,?)")
+            .run(redemptionId, actor.id, credit.id, credit.amount, `${credit.id}:local-redemption-v1`, actor.id);
+          db.prepare("INSERT INTO referral_ledger (id,referral_id,user_id,entry_type,amount,idempotency_key,note,created_by) VALUES (?,?,?,'redemption',?,?,?,?)")
+            .run(ledgerId, credit.referral_id, actor.id, credit.amount, `${credit.id}:local-redemption-v1`, "Local credit marked redeemed; not a payment or cash payout.", actor.id);
+          recordAudit(actor.id, "referral.credit_redeemed", credit.id, { amount: credit.amount });
+          return "redeemed";
+        }).immediate();
+        if (outcome !== "redeemed") {
+          const messages: Record<string, string> = {
+            "credit-not-found": "Local credit was not found.",
+            "already-redeemed": "This local credit was already redeemed.",
+            "invalid-credit": "This local credit cannot be redeemed.",
+          };
+          return NextResponse.json({ error: messages[outcome] ?? "Redemption could not be completed." }, { status: 409 });
+        }
+        return NextResponse.json({ ok: true, message: "Credit marked redeemed in the local ledger only. No payment was made." });
       }
       default:
         return NextResponse.json({ error: "Unsupported workflow action." }, { status: 400 });

@@ -13,6 +13,10 @@
       li { margin: .65rem 0; }
       a { color: #1d4ed8; font-weight: 650; }
       .warning { padding: 1rem; border: 1px solid #f2cf84; border-radius: .75rem; background: #fff8e8; }
+      .screenshots { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 1rem; }
+      figure { margin: 0; }
+      figure img { display: block; width: 100%; height: auto; border: 1px solid #dbe3ea; border-radius: .75rem; }
+      figcaption { margin-top: .4rem; color: #52677a; font-size: .9rem; }
     </style>
   </head>
   <body>
@@ -22,15 +26,47 @@
       <p class="warning"><strong>Fictional data only.</strong> This local prototype is not production tax software. Do not enter real taxpayer information, upload tax documents, or rely on it to prepare or file a return.</p>
       <h2>Reviewer documents</h2>
       <ul>
-        <li><a href="./guide.md">Review guide and local demo accounts</a></li>
-        <li><a href="./route-map.md">Routes and access boundaries</a></li>
-        <li><a href="./feature-status.md">Implemented, preview-only, and blocked features</a></li>
-        <li><a href="./qa.md">QA results and reproduction steps</a></li>
-        <li><a href="./security-status.md">Security posture and production blockers</a></li>
+        <li><a href="./guide.md">Safe local startup, synthetic demo accounts, and workflow steps</a></li>
+        <li><a href="./route-map.md">Route map and access boundaries</a></li>
+        <li><a href="./feature-status.md">Phase 2 audit, Phase 3 feature status, and preview-only features</a></li>
+        <li><a href="./qa.md">Automated tests, browser evidence, and external blockers</a></li>
+        <li><a href="./security-status.md">Security controls and production readiness gaps</a></li>
       </ul>
+      <h2>Desktop and mobile screenshots</h2>
+      <div class="screenshots">
+        <figure>
+          <a href="./screenshots/homepage-desktop.png"><img src="./screenshots/homepage-desktop.png" alt="Protaxfiler homepage at desktop width"></a>
+          <figcaption>Homepage — desktop</figcaption>
+        </figure>
+        <figure>
+          <a href="./screenshots/homepage-mobile.png"><img src="./screenshots/homepage-mobile.png" alt="Protaxfiler homepage at mobile width"></a>
+          <figcaption>Homepage — mobile</figcaption>
+        </figure>
+        <figure>
+          <a href="./screenshots/customer-dashboard-workflow.png"><img src="./screenshots/customer-dashboard-workflow.png" alt="Customer portal dashboard with synthetic tax workflow"></a>
+          <figcaption>Customer workflow</figcaption>
+        </figure>
+        <figure>
+          <a href="./screenshots/customer-return-review.png"><img src="./screenshots/customer-return-review.png" alt="Customer review of a synthetic prepared return"></a>
+          <figcaption>Customer return review</figcaption>
+        </figure>
+        <figure>
+          <a href="./screenshots/staff-workspace.png"><img src="./screenshots/staff-workspace.png" alt="Tax preparer workspace with synthetic assigned work"></a>
+          <figcaption>Tax preparer workspace</figcaption>
+        </figure>
+        <figure>
+          <a href="./screenshots/reviewer-workspace.png"><img src="./screenshots/reviewer-workspace.png" alt="Tax reviewer workspace"></a>
+          <figcaption>Tax reviewer workspace</figcaption>
+        </figure>
+        <figure>
+          <a href="./screenshots/administrator-workspace.png"><img src="./screenshots/administrator-workspace.png" alt="Administrator workspace with synthetic workflow"></a>
+          <figcaption>Administrator workspace</figcaption>
+        </figure>
+      </div>
       <h2>Quick review</h2>
-      <p>Run <code>npm install</code>, then <code>npm run dev</code>. Local demo accounts and their passwords are listed in the guide. Registration verifies through a local-only link; no email is sent.</p>
-      <p>Current validation: ESLint and the production Next.js build pass. The manual browser journey is documented in the QA file.</p>
+      <p>Run <code>npm ci</code>, then <code>npm run dev</code>. Local demo accounts and their shared synthetic password are listed in the guide. Registration and password recovery use local-only links; no email is sent.</p>
+      <p>Playwright runs against an isolated temporary database and local server. The documented verification includes unit/schema tests, browser workflows, ESLint, TypeScript, production build, and dependency audits. No authorized staging URL is available.</p>
+      <p class="warning"><strong>Production is blocked.</strong> Local document uploads fail closed without an approved scanner. Production storage, email/MFA delivery, payments, e-signature, tax calculation and IRS/state filing integrations, and independent security/compliance reviews remain prerequisites.</p>
     </main>
   </body>
 </html>

@@ -1,32 +1,57 @@
 # Local review guide
 
-## Start the app
+## Safe local startup
 
-From the project root, run `npm install` and `npm run dev`, then open `http://localhost:3000`. The application may choose another port if 3000 is already occupied.
+Use synthetic data only. Do not expose the local server to the public internet.
 
-## Demo logins
+```powershell
+npm ci
+npx playwright install chromium
+npm run dev
+```
 
-All seeded demo accounts use password `demo`:
+Open `http://localhost:3000`. If port 3000 is already occupied, Next.js may select another port; use the URL printed by the dev server. The Playwright suite starts its own server at `http://localhost:3100` with a temporary SQLite database and data directory, separate from your regular development database.
+
+To run the automated checks:
+
+```powershell
+npm test
+npm run test:e2e
+npm run lint
+npx tsc --noEmit
+npm run build
+npm audit
+```
+
+The local document flow requires Microsoft Defender on Windows or ClamAV configured with `PROTAXFILER_CLAMSCAN_PATH`. Uploads fail closed if the scanner is unavailable or cannot confirm a clean result. Test files must be synthetic PDF/JPEG/PNG files no larger than 10 MiB.
+
+## Local demo accounts
+
+Seeded demo accounts use password `demo` and contain fictional data:
 
 | Role | Email |
 |---|---|
 | Customer | `demo@protaxfiler.test` |
-| Preparer | `preparer@protaxfiler.test` |
-| Reviewer | `reviewer@protaxfiler.test` |
+| Tax preparer | `preparer@protaxfiler.test` |
+| Tax reviewer | `reviewer@protaxfiler.test` |
 | Administrator | `admin@protaxfiler.test` |
 
-Use a separate sign-in for each role. Server-side page and API checks enforce the demo role boundary. Demo identities and the sample content are synthetic.
+Use independent browser contexts to verify the role boundaries. Demo identities are rejected in production. For registration/recovery tests, use the local development link displayed by the application; no external email is sent.
 
-## Customer journey
+## Customer workflow
 
-Sign in as the customer, visit **My profile** and save fictional details, open **My tax filings** and create a filing, save questionnaire answers, and save a secure-message record. These selected writes persist to the local SQLite database. The message does not send an email or reach a professional outside the local demo.
+Sign in as the customer, create a filing under **My tax filings**, save the household and conditional tax questionnaire, review the personalized document checklist, and upload only synthetic documents. A preparer must be assigned before staff requests can be answered. The preparer can request documents and upload a synthetic prepared-return file; the separately assigned reviewer must approve it before it becomes available in the customer review center. Customer review records a view receipt only—it is not a signature, consent, or legal filing authorization.
 
-Public contact saves a synthetic lead locally. The form does not send an email or initiate a consultation.
+## Staff and administrator workflows
 
-## Intentionally unavailable
+The administrator assigns a preparer and a different reviewer to a filing. The preparer reviews uploaded documents, requests missing items, records preparation tasks, and advances the application to independent quality review. The reviewer approves or rejects documents and controls the next status transition. Admin workflow panels also support local leads, referral campaigns/reviews, support records, and invoice tracking. General sample cards on content pages are not persisted operational records.
 
-Document uploads are disabled. There is no private quarantine object store or malware scanner, so no document can be transferred or reviewed. Payment, e-signature, tax calculations, return generation, electronic filing, and external email are also not connected. Admin/staff dashboards and most cards remain visual examples, not operational workflows.
+## Data isolation and cleanup
 
-## Data location and clean review state
+By default, the SQLite database, session secret, and private document objects live outside the project under `~/.protaxfiler/`. Set `PROTAXFILER_DB_PATH` to choose the SQLite file, or `PROTAXFILER_DATA_DIR` to choose the local data root. Keep private data outside the project. The Playwright test config uses a process-specific temporary directory, `.next-e2e`, and local port 3100; test traces and JSON results are written under the ignored `test-results/` folder.
 
-By default, SQLite and the development session secret are kept in `~/.protaxfiler/`, outside the project tree. `PROTAXFILER_DB_PATH` and `PROTAXFILER_DATA_DIR` can point to a separate local test directory. Do not use production or real customer data.
+Never use the existing local database for synthetic tests or remove it as cleanup. The browser suite owns only its isolated temporary test data.
+
+## Production boundary
+
+This review package describes local implementation only. Document uploads, registration, password recovery, and workflow changes are disabled in production. Do not enable them or deploy without approved infrastructure and independent security, privacy/compliance, legal, and operational review. No staging URL is available for this phase.

@@ -1,27 +1,34 @@
 # Route map
 
-`/` is the public homepage. `/login` and `/register` are the local authentication screens. `/verify-email?token=...` consumes a one-time development verification link and redirects to login.
+The application uses `/[slug]` for the content, customer, staff, and administrator routes below. Server-side role checks redirect users who do not have access to a portal. API authorization is enforced separately.
 
-## Public
+## Public and authentication
 
-`/about`, `/services`, `/how-it-works`, `/checklist`, `/faq`, `/contact`, `/privacy`, `/terms`, and `/security`.
+- `/` — redesigned public homepage.
+- `/about`, `/services`, `/how-it-works`, `/checklist`, `/faq`, `/contact`, `/privacy`, `/terms`, `/security`.
+- `/login`, `/register`, `/forgot-password`, `/reset-password`, `/verify-email?token=...`.
+- Local registration and recovery links are shown in the local development flow; no external email is delivered. Privacy and terms content are drafts, not approved production disclosures.
 
-`/contact` saves a local-only inquiry. Legal and security pages are drafts/information for review, not approved production disclosures.
+## Customer
 
-## Customer (customer role)
+- `/dashboard`, `/profile`, `/filings`, `/new-filing`, `/questionnaire`, `/documents`, `/messages`, `/referrals`, `/filing-review`, `/authorization`, `/payments`, `/notifications`, `/account-settings`, `/help`.
+- Persistent local workflow routes: profile, annual filing creation, questionnaire/household save and resume, document upload/list/replacement, secure-message records, referral view/redemption, customer review receipt, invoices, support.
+- `/authorization` and example notification/content cards are informational only. Customer review does not constitute filing authorization.
 
-`/dashboard`, `/profile`, `/filings`, `/new-filing`, `/questionnaire`, `/documents`, `/messages`, `/referrals`, `/filing-review`, `/authorization`, `/payments`, `/notifications`, `/account-settings`, and `/help`.
+## Tax preparer and reviewer
 
-Profile, filing creation, questionnaire, secure-message, referral-ledger viewing, and support-request actions persist local records. `/documents` is disabled. The remaining screens are content previews unless explicitly noted.
+- `/workspace`, `/queue`, `/review`, `/preparation`, `/quality-review`, `/file-confirmation`, `/tasks`.
+- The assigned-application panel provides role-scoped queue and workflow operations, document requests/review, tasks, and status transitions. Sample cards on these pages are not operational records.
+- Preparers cannot approve their own prepared returns. Quality review requires the separately assigned reviewer. Filing-confirmation pages do not represent an IRS/state submission.
 
-## Staff (tax preparer or reviewer; some content links are preview-only)
+## Administration
 
-`/workspace`, `/queue`, `/review`, `/preparation`, `/quality-review`, `/file-confirmation`, and `/tasks`.
+- `/admin`, `/customers`, `/staff`, `/leads`, `/referral-admin`, `/reports`, `/audit`, `/content`.
+- Local administration supports assignment, lead status/appointment updates, referral campaign and reward review, and permitted workflow actions. Reports, example audit cards, content settings, and staff invitation cards remain previews; they do not manage live business operations.
 
-These are fictional-content previews. Role gates protect the pages, but their queue/review actions are not persisted as professional decisions.
+## API routes
 
-## Administration (administrator or super-administrator)
-
-`/admin`, `/customers`, `/staff`, `/leads`, `/referral-admin`, `/reports`, `/audit`, and `/content`.
-
-Lead status/assignment/appointment notes and referral campaign/review/credit actions persist locally. Other pages remain fictional-content previews; they do not manage real customers or staff and do not expose real operational metrics.
+- `/api/register`, `/api/verify-email`, `/api/auth`, `/api/password-reset`, `/api/security`.
+- `/api/workflows` — customer, staff, and admin workflow reads/writes, subject to action-specific role and tenant authorization.
+- `/api/documents` and `/api/documents/[id]` — local upload, authorized preview/download, and replacement.
+- Local-only registration, recovery, workflow mutations, and document uploads are explicitly unavailable in production.

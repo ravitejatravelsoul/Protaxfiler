@@ -117,7 +117,7 @@ export const demoPages: Record<string, DemoPageContent> = {
     group: "customer", eyebrow: "Customer portal", title: "My profile",
     description: "Save basic fictional profile details to the local demo database. Sensitive taxpayer identifiers are intentionally not collected.",
     cards: [],
-    fields: ["First name", "Last name", "Email address", "Phone number", "Occupation"],
+    fields: ["First name", "Last name", "Email address", "Phone number", "Occupation", "Street address", "City", "State", "Postal code"],
     submitLabel: "Save local profile",
     notice: "Local demo only. Do not enter real personal or tax information.",
   },
@@ -139,12 +139,7 @@ export const demoPages: Record<string, DemoPageContent> = {
   questionnaire: {
     group: "customer", eyebrow: "Filing workflow", title: "Tax questionnaire",
     description: "Guided information collection for professional review. This demo does not give tax advice or determine tax outcomes.",
-    cards: [
-      { title: "Filing information", body: "Filing status, household changes, and residency information." },
-      { title: "Income", body: "Employment, self-employment, investment, rental, retirement, and other income." },
-      { title: "Deductions and credits", body: "Education, healthcare, mortgage, charitable giving, and other applicable information." },
-      { title: "Dependents", body: "Household members and details relevant to the tax year." },
-    ],
+    cards: [],
     fields: ["Tax year", "Filing status", "Income sources", "Notes for your preparer"],
     submitLabel: "Save local answers",
     links: [{ label: "Next: add documents", href: "/documents" }],
@@ -152,13 +147,8 @@ export const demoPages: Record<string, DemoPageContent> = {
   },
   "filing-review": {
     group: "customer", eyebrow: "2025 filing", title: "Review prepared return",
-    description: "A sample prepared-return review screen. No tax return is calculated or attached in this design preview.",
-    cards: [
-      { title: "Federal return · TEST DATA", body: "Sample draft prepared-return record for customer review.", status: "Ready for review" },
-      { title: "State return · TEST DATA", body: "Sample record for an associated state return.", status: "In preparation" },
-      { title: "Review notes", body: "Check names, filing details, and included documents with your tax professional before any real-world approval.", status: "Action required" },
-    ],
-    submitLabel: "Acknowledge demo review",
+    description: "Review a staff-approved customer copy for one of your local filing workspaces.",
+    cards: [],
     links: [{ label: "Continue to authorization information", href: "/authorization" }, { label: "Ask for a correction", href: "/messages" }],
     notice: "This preview acknowledgement is not a legally valid IRS e-file authorization or electronic signature.",
   },
@@ -174,12 +164,12 @@ export const demoPages: Record<string, DemoPageContent> = {
   },
   documents: {
     group: "customer", eyebrow: "Customer portal", title: "Documents",
-    description: "Document upload is unavailable. No files are uploaded, scanned, or stored in this demo.",
+    description: "Upload synthetic PDF, JPEG, or PNG files to an isolated local workspace. All files are scanned before becoming available for review.",
     cards: [],
     fields: ["Document category", "Tax year", "Choose file"],
     submitLabel: "Upload document",
     links: [{ label: "Continue to filing questionnaire", href: "/questionnaire" }],
-    notice: "Private quarantine storage and malware scanning are not configured. Upload is disabled.",
+    notice: "Local development only. Upload fails closed when the configured antivirus scanner is unavailable; never upload real tax documents.",
   },
   messages: {
     group: "customer", eyebrow: "Customer portal", title: "Secure messages",
@@ -191,12 +181,9 @@ export const demoPages: Record<string, DemoPageContent> = {
   },
   payments: {
     group: "customer", eyebrow: "Customer portal", title: "Payments and invoices",
-    description: "Sample invoice information only. No payment method is connected and no payment can be processed.",
-    cards: [
-      { title: "Invoice #DEMO-2025-001", body: "Sample preparation service · Balance $325.00.", status: "Outstanding", action: "Review invoice" },
-      { title: "Payment methods", body: "No payment provider is connected in this demo.", status: "Not configured" },
-    ],
-    notice: "Do not enter card or bank details.",
+    description: "View locally recorded invoices. No payment method is connected and no payment can be processed.",
+    cards: [],
+    notice: "Do not enter card or bank details. Invoice records are not payment requests.",
   },
   referrals: {
     group: "customer", eyebrow: "Customer portal", title: "Refer a friend",
@@ -215,12 +202,8 @@ export const demoPages: Record<string, DemoPageContent> = {
   },
   "account-settings": {
     group: "customer", eyebrow: "Customer portal", title: "Account settings",
-    description: "Security settings are a visual preview only. No MFA enrollment or recovery method is connected.",
-    cards: [
-      { title: "Password", body: "Use a production password reset flow when identity verification is configured.", action: "Preview reset" },
-      { title: "Multi-factor authentication", body: "Staff MFA and customer step-up authentication are not enabled in this demo.", status: "Not configured" },
-      { title: "Sessions", body: "Session revocation and security history require production authentication.", status: "Demo only" },
-    ],
+    description: "Manage local authenticator MFA and review session-control limitations.",
+    cards: [],
   },
   help: {
     group: "customer", eyebrow: "Customer portal", title: "Help and support",

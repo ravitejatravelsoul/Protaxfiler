@@ -1,55 +1,60 @@
 # Protaxfiler
 
-Local development prototype for tax-preparation workflow review. It is not approved for production or real taxpayer data.
+Local development prototype for reviewing a customer-to-tax-preparer workflow. This application is **not approved for production or real taxpayer data**.
 
-## Run locally
+## Start locally
 
-```bash
-npm install
+```powershell
+npm ci
 npm run dev
 ```
 
-Open http://localhost:3000.
+Open `http://localhost:3000`. Use only synthetic information. Keep the local server private.
 
-### Local demo accounts
+## Local demo access
 
-All seeded accounts use the password `demo`:
+The seeded local accounts use password `demo`:
 
-- Customer: `demo@protaxfiler.test`
-- Preparer: `preparer@protaxfiler.test`
-- Reviewer: `reviewer@protaxfiler.test`
-- Administrator: `admin@protaxfiler.test`
+| Role | Email |
+|---|---|
+| Customer | `demo@protaxfiler.test` |
+| Tax preparer | `preparer@protaxfiler.test` |
+| Tax reviewer | `reviewer@protaxfiler.test` |
+| Administrator | `admin@protaxfiler.test` |
 
-Demo accounts are synthetic and are rejected in production.
+Demo identities are rejected in production. Local registration and password recovery show development-only verification/reset links; no email is sent.
 
-## Review the navigation and sample flows
+## Workflow overview
 
-Use the public navigation and sign in with a role-specific account to explore:
+- Customer: `/dashboard` → `/filings` or `/new-filing` → `/questionnaire` → `/documents` → `/messages` and `/help` → `/filing-review` → `/payments`.
+- Staff: `/workspace` → assigned applications → requests/documents/tasks → preparation → independent quality review → customer return review.
+- Administrator: `/admin`, `/leads`, `/referral-admin` for local assignment, lead, and referral workflows.
 
-- Public pages: `/about`, `/services`, `/how-it-works`, `/checklist`, `/faq`, `/contact`, `/privacy`, `/terms`, `/security`
-- Customer flow: `/dashboard` → `/profile` or `/filings` → `/new-filing` → `/questionnaire` → `/documents` → `/messages` → `/referrals` → `/filing-review` → `/authorization` → `/payments`
-- Staff flow: `/workspace` → `/queue` → `/review` → `/preparation` → `/quality-review` → `/file-confirmation`
-- Admin flow: `/admin` → `/customers`, `/staff`, `/leads`, `/referral-admin`, `/reports`, `/audit`, `/content`
+Application data, household information, questionnaire answers, status history, document records, staff tasks, support, lead and referral records, and invoices persist locally. General sample cards, authorization guidance, filing confirmation, and some reports/admin pages are previews. Customer review is only a receipt, not filing authorization. The app does not calculate or file returns.
 
-Profile, filing, questionnaire, secure-message, and public inquiry forms save local demo data. Other pages and actions are still content-only previews. No email is sent. Document upload is disabled because private quarantine storage and malware scanning are not configured. Payment processing, e-signature, return calculation, e-filing, and external tax-authority integrations are not implemented. Never use real customer information or tax documents.
+## Document security boundary
+
+Local development supports synthetic PDF/JPEG/PNG uploads up to 10 MiB. Files are stored outside the project in a private local directory and remain quarantined until Microsoft Defender or a configured ClamAV scanner explicitly confirms a clean result. Uploads fail closed if the scanner is missing or ambiguous. Production uploads are disabled. Never use real taxpayer documents.
 
 ## Validation
 
-```bash
+```powershell
+npm test
+npm run test:e2e
 npm run lint
+npx tsc --noEmit
 npm run build
+npm audit
 ```
 
-The SQL schema is applied from ordered files in `migrations/`. Startup also applies compatibility additions for older local databases.
+For Playwright browser coverage, install Chromium once with `npx playwright install chromium`. The suite uses an isolated temporary database/data directory and a separate local port. It captures screenshots under `docs/review/screenshots/` and writes detailed traces/results to the ignored `test-results/` folder.
 
-## Data
+## Local data and production status
 
-The local SQLite database is stored outside the project at `~/.protaxfiler/protaxfiler.sqlite` so Next.js does not watch the database's changing SQLite journal files. Set `PROTAXFILER_DB_PATH` to choose another location. Set `PROTAXFILER_DATA_DIR` to choose the local data directory (including the development session-signing secret). Set `SESSION_SECRET` to a random value of at least 32 characters in production. Registration and public inquiry persistence are available only in local development; `ENABLE_LOCAL_WORKFLOWS=false` disables those local operations. All seed users and filing records are synthetic and are for local testing only.
+The default SQLite database, local session secret, and private document data are stored outside the project under `~/.protaxfiler/`. `PROTAXFILER_DB_PATH` selects a database file; `PROTAXFILER_DATA_DIR` selects the data root. ClamAV may be configured with `PROTAXFILER_CLAMSCAN_PATH`. Set `SESSION_SECRET` to a random value of at least 32 characters if running production-mode checks; that does not make this prototype production-ready.
 
-## Production status
-
-This is a local implementation foundation, not production-ready tax-filing infrastructure. External authentication and MFA, private object storage and malware scanning, email delivery, payment processing, e-signature, return calculation, audit/retention controls, and IRS/state filing integrations require approved providers, legal review, security review, and operational procedures. Do not expose the local database or the demo credentials to the internet.
+This is a local implementation foundation. Production use requires approved managed identity/MFA, email, storage, scanning, database/backups, monitoring, retention and incident-response controls; legal and privacy/compliance review; and independent security review. Payment processing, e-signature/authorization, tax calculation/return generation, and IRS/state filing integrations are not implemented. No authorized staging URL is available.
 
 ## Review package
 
-See [`docs/review/index.html`](./docs/review/index.html) for the status, route map, QA evidence, and security limitations for reviewers.
+See [`docs/review/index.html`](./docs/review/index.html) for the local guide, route map, feature status, browser QA evidence, screenshots, and security blockers.

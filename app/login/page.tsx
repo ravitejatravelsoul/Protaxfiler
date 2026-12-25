@@ -10,6 +10,7 @@ function LoginForm({ verified }: { verified: boolean }) {
   const router = useRouter();
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [mfaRequired, setMfaRequired] = useState(false);
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -20,10 +21,11 @@ function LoginForm({ verified }: { verified: boolean }) {
       const response = await fetch("/api/auth", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: form.get("email"), password: form.get("password") }),
+        body: JSON.stringify({ email: form.get("email"), password: form.get("password"), totpCode: form.get("totpCode") }),
       });
       const data = await response.json();
       if (!response.ok) {
+        if (data.mfaRequired) setMfaRequired(true);
         setError(data.error ?? "Sign-in failed.");
         return;
       }
@@ -57,9 +59,11 @@ function LoginForm({ verified }: { verified: boolean }) {
           <form onSubmit={submit} className="mt-8 space-y-5">
             <label className="block text-sm font-semibold text-slate-700">Email address<input name="email" type="email" required defaultValue="demo@protaxfiler.test" className="mt-2 h-12 w-full rounded-lg border border-slate-300 bg-white px-4 outline-none"/></label>
             <label className="block text-sm font-semibold text-slate-700">Password<div className="relative mt-2"><LockKeyhole className="absolute left-4 top-3.5 text-slate-400" size={18}/><input name="password" type="password" required defaultValue="demo" className="h-12 w-full rounded-lg border border-slate-300 bg-white pl-11 pr-4 outline-none"/></div></label>
+            {mfaRequired && <label className="block text-sm font-semibold text-slate-700">Authenticator code<input name="totpCode" inputMode="numeric" pattern="[0-9]{6}" minLength={6} maxLength={6} required autoComplete="one-time-code" className="mt-2 h-12 w-full rounded-lg border border-slate-300 bg-white px-4 outline-none"/></label>}
             {error && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p>}
             <button disabled={loading} className="h-12 w-full rounded-lg bg-[#2563eb] font-semibold text-white hover:bg-[#1d4ed8] disabled:opacity-60">{loading ? "Signing in…" : "Sign in securely"}</button>
           </form>
+          <p className="mt-4 text-center text-sm"><Link href="/forgot-password" className="font-semibold text-[#2563eb]">Forgot password?</Link></p>
           <p className="mt-6 text-center text-sm text-slate-600">New to Protaxfiler? <Link href="/register" className="font-bold text-[#2563eb]">Create an account</Link></p>
           <p className="mt-8 rounded-lg border border-slate-200 bg-white p-4 text-xs leading-5 text-slate-500"><b className="text-slate-700">Local demo accounts:</b><br/>Customer: demo@protaxfiler.test<br/>Preparer: preparer@protaxfiler.test<br/>Reviewer: reviewer@protaxfiler.test<br/>Administrator: admin@protaxfiler.test<br/>Password for each: demo</p>
         </div>
