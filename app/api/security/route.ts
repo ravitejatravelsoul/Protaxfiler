@@ -16,11 +16,13 @@ import {
   verifyTotp,
 } from "@/lib/auth";
 import { db } from "@/lib/db";
+import { getPostgresSecurity, postPostgresSecurity } from "@/lib/pg-security";
 import { isPostgresRuntime } from "@/lib/postgres";
 
 const requestSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("begin-mfa") }),
   z.object({ action: z.literal("confirm-mfa"), code: z.string().regex(/^\d{6}$/) }),
+  z.object({ action: z.literal("regenerate-codes"), code: z.string().regex(/^\d{6}$/) }),
   z.object({ action: z.literal("disable-mfa"), code: z.string().regex(/^\d{6}$/), password: z.string().min(1).max(256) }),
 ]);
 
@@ -35,9 +37,7 @@ function originAllowed(request: NextRequest): boolean {
 }
 
 export async function GET() {
-  if (isPostgresRuntime) {
-    return NextResponse.json({ error: "MFA management has not yet been migrated to PostgreSQL." }, { status: 501 });
-  }
+  if (isPostgresRuntime) return getPostgresSecurity();
   const actor = await getActor();
   if (!actor) return NextResponse.json({ error: "Sign in to continue." }, { status: 401 });
   try {
@@ -51,9 +51,6 @@ export async function GET() {
 }
 
 export async function POST(request: NextRequest) {
-  if (isPostgresRuntime) {
-    return NextResponse.json({ error: "MFA management has not yet been migrated to PostgreSQL." }, { status: 501 });
-  }
   if (!originAllowed(request)) return NextResponse.json({ error: "Request origin could not be verified." }, { status: 403 });
   let raw: unknown;
   try {
@@ -63,6 +60,7 @@ export async function POST(request: NextRequest) {
   }
   const parsed = requestSchema.safeParse(raw);
   if (!parsed.success) return NextResponse.json({ error: "Invalid MFA request." }, { status: 400 });
+  if (isPostgresRuntime) return postPostgresSecurity(parsed.data);
   const actor = await getActor();
   if (!actor) return NextResponse.json({ error: "Sign in to continue." }, { status: 401 });
 
@@ -116,6 +114,9 @@ export async function POST(request: NextRequest) {
       return response;
     }
 
+    if (parsed.data.action === "regenerate-codes") {
+      return NextResponse.json({ error: "Recovery-code regeneration is only available in PostgreSQL mode." }, { status: 501 });
+    }
     if (!current?.enabled_at) return NextResponse.json({ error: "Authenticator MFA is not enabled." }, { status: 409 });
     const user = db.prepare("SELECT password_hash FROM users WHERE id=?").get(actor.id) as { password_hash: string } | undefined;
     if (!user || !verifyPassword(parsed.data.password, user.password_hash) ||

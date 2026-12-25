@@ -2,6 +2,8 @@
 
 ## Result: PARTIAL
 
+> **Superseded in part:** staff authentication, MFA, password recovery, staff administration and assignment were migrated in [Phase 5A.3](./phase-5a3-status.md). Statements below that describe them as unsupported record the earlier state.
+
 This branch delivers and verifies a real local PostgreSQL runtime for customer registration, email verification, customer login/session lookup and revocation, profile updates, tax-year filing creation, questionnaire/household persistence, and customer isolation. Versioned migrations 0002–0004 harden runtime-role permissions without editing migration 0001. It does not complete the requested migration of the rest of the application. Use synthetic data only; production activation remains blocked.
 
 ## PostgreSQL setup and startup

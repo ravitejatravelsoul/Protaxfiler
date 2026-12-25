@@ -145,7 +145,12 @@ function decodeBase32(value: string): Buffer {
 }
 
 export function verifyTotp(secret: string, code: string, now = Date.now()): boolean {
-  if (!/^\d{6}$/.test(code)) return false;
+  return matchTotpStep(secret, code, now) !== null;
+}
+
+/** Returns the 30-second time step a code belongs to, so callers can reject replays. */
+export function matchTotpStep(secret: string, code: string, now = Date.now()): number | null {
+  if (!/^\d{6}$/.test(code)) return null;
   const key = decodeBase32(secret);
   const counter = Math.floor(now / 30_000);
   for (let offset = -1; offset <= 1; offset += 1) {
@@ -155,9 +160,9 @@ export function verifyTotp(secret: string, code: string, now = Date.now()): bool
     const index = digest[digest.length - 1] & 0x0f;
     const binary = digest.readUInt32BE(index) & 0x7fffffff;
     const expected = String(binary % 1_000_000).padStart(6, "0");
-    if (timingSafeEqual(Buffer.from(expected), Buffer.from(code))) return true;
+    if (timingSafeEqual(Buffer.from(expected), Buffer.from(code))) return counter + offset;
   }
-  return false;
+  return null;
 }
 
 export async function getActor(): Promise<Actor | null> {
@@ -189,7 +194,7 @@ export async function getActor(): Promise<Actor | null> {
       const result = await client.query<Actor>(`SELECT u.id,u.email,u.name,u.role
         FROM auth_sessions s JOIN users u ON u.id=s.user_id
         WHERE s.token_hash=$1 AND s.user_id=$2 AND s.expires_at>$3
-          AND s.revoked_at IS NULL AND u.is_active`,
+          AND s.revoked_at IS NULL AND NOT s.mfa_enrollment_only AND u.is_active`,
       [tokenHash, session.sub, Math.floor(Date.now() / 1000)]);
       return result.rows[0] ?? null;
     });

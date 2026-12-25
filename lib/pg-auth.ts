@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { NextRequest, NextResponse } from "next/server";
-import { hashPassword, verifyPassword } from "@/lib/auth";
+import { cookies } from "next/headers";
+import { decryptMfaSecret, getActor, hashPassword, matchTotpStep, sessionCookieName, verifyPassword, type Actor, type UserRole } from "@/lib/auth";
 import { pgQuery, withPgActor } from "@/lib/postgres";
 
 export async function registerCustomerPostgres(input: {
@@ -31,41 +32,90 @@ export async function verifyEmailPostgres(tokenHash: string): Promise<boolean> {
   return result.rows[0]?.verified === true;
 }
 
-export async function loginPostgres(email: string, password: string, tokenFactory: (id: string) => { token: string; maxAge: number }) {
-  const keyHash = createHash("sha256").update(`login-email:${email}`).digest("hex");
+export async function loginPostgres(
+  input: { email: string; password: string; totpCode?: string | null; recoveryCode?: string | null },
+  tokenFactory: (id: string) => { token: string; maxAge: number },
+) {
+  const keyHash = sha256(`login-email:${input.email}`);
   const now = Math.floor(Date.now() / 1000);
-  const rate = await pgQuery<{ failures: number; window_started: string }>(
-    "SELECT * FROM app_get_auth_failures($1)", [keyHash],
-  );
-  const existing = rate.rows[0];
-  if (existing && now - Number(existing.window_started) < 900 && existing.failures >= 5) {
-    return { status: 429, error: "Too many login attempts. Wait 15 minutes and try again." } as const;
+  if (await isThrottled(keyHash, now)) {
+    return { status: 429, error: "Too many login attempts. Wait 15 minutes and try again.", mfaRequired: false } as const;
   }
+  const user = await findIdentity(input.email);
+  if (!user || !user.is_active || !passwordMatches(input.password, user.password_hash)) {
+    await recordFailure(keyHash);
+    return { status: 401, error: "Invalid email or password.", mfaRequired: false } as const;
+  }
+  if (!user.email_verified_at) return { status: 403, error: "Verify your email before signing in.", mfaRequired: false } as const;
 
-  const result = await pgQuery<{
-    id: string; email: string; password_hash: string; name: string; role: string;
-    email_verified_at: string | null; is_active: boolean;
-  }>("SELECT * FROM authenticate_user($1)", [email]);
-  const user = result.rows[0];
-  if (!user || !user.is_active || !verifyPassword(password, user.password_hash)) {
-    await pgQuery("SELECT * FROM app_record_auth_failure($1,$2)", [keyHash, now]);
-    return { status: 401, error: "Invalid email or password." } as const;
+  let totpStep: number | null = null;
+  let recoveryHash: string | null = null;
+  if (user.mfa_enabled && user.mfa_secret_ciphertext) {
+    const recoveryCode = input.recoveryCode?.trim().toUpperCase();
+    if (!input.totpCode && !recoveryCode) {
+      return { status: 401, error: "Enter your authenticator code or a one-time recovery code.", mfaRequired: true } as const;
+    }
+    if (input.totpCode) totpStep = matchTotpStep(decryptMfaSecret(user.mfa_secret_ciphertext), input.totpCode);
+    if (totpStep === null && recoveryCode) recoveryHash = sha256(recoveryCode);
   }
-  if (user.role !== "customer") {
-    return { status: 403, error: "Staff authentication is not enabled in PostgreSQL mode." } as const;
-  }
-  if (!user.email_verified_at) return { status: 403, error: "Verify your email before signing in." } as const;
 
   const session = tokenFactory(user.id);
-  const tokenHash = createHash("sha256").update(session.token).digest("hex");
-  await withPgActor(user.id, async (client) => {
-    await client.query("INSERT INTO auth_sessions(token_hash,user_id,expires_at) VALUES($1,$2,$3)", [
-      tokenHash, user.id, Math.floor(Date.now() / 1000) + session.maxAge,
-    ]);
-    await client.query("SELECT app_write_audit('login.success',$1,'{}'::jsonb)", [user.id]);
-  });
+  // The database consumes the second factor and creates the session in one transaction.
+  const started = await pgQuery<{ result: "ok" | "enrollment" | "denied" }>(
+    "SELECT app_start_session($1,$2,$3,$4,$5) AS result",
+    [user.id, sha256(session.token), now + session.maxAge, totpStep, recoveryHash],
+  );
+  const result = started.rows[0]?.result;
+  if (result !== "ok" && result !== "enrollment") {
+    await recordFailure(keyHash);
+    await pgQuery("SELECT app_record_mfa_failure($1)", [user.id]);
+    return { status: 401, error: "Invalid email, password, or authenticator code.", mfaRequired: true } as const;
+  }
   await pgQuery("SELECT app_clear_auth_failure($1)", [keyHash]);
-  return { status: 200, user: { ...user, session } } as const;
+  return { status: 200, role: user.role, name: user.name, session, enrollmentRequired: result === "enrollment" } as const;
+}
+
+export type PostgresIdentity = {
+  id: string; email: string; password_hash: string; name: string; role: UserRole;
+  email_verified_at: string | null; is_active: boolean;
+  mfa_secret_ciphertext: string | null; mfa_enabled: boolean;
+};
+
+export async function findIdentity(email: string): Promise<PostgresIdentity | undefined> {
+  const result = await pgQuery<PostgresIdentity>("SELECT * FROM app_authenticate_identity($1)", [email]);
+  return result.rows[0];
+}
+
+export function passwordMatches(password: string, stored: string): boolean {
+  // PostgreSQL never stores legacy plaintext values; anything else is a disabled password.
+  return stored.startsWith("scrypt$") && verifyPassword(password, stored);
+}
+
+export async function isThrottled(keyHash: string, now = Math.floor(Date.now() / 1000)): Promise<boolean> {
+  const rate = await pgQuery<{ failures: number; window_started: string }>("SELECT * FROM app_get_auth_failures($1)", [keyHash]);
+  const existing = rate.rows[0];
+  return Boolean(existing && now - Number(existing.window_started) < 900 && existing.failures >= 5);
+}
+
+export async function recordFailure(keyHash: string): Promise<void> {
+  await pgQuery("SELECT * FROM app_record_auth_failure($1,$2)", [keyHash, Math.floor(Date.now() / 1000)]);
+}
+
+export function sha256(value: string): string {
+  return createHash("sha256").update(value).digest("hex");
+}
+
+export type PostgresPrincipal = { actor: Actor; enrollmentOnly: boolean; sessionHash: string };
+
+/** A full session, or the setup-only session that staff hold before MFA is enabled. */
+export async function getPostgresPrincipal(): Promise<PostgresPrincipal | null> {
+  const token = (await cookies()).get(sessionCookieName)?.value;
+  if (!token) return null;
+  const sessionHash = sha256(token);
+  const actor = await getActor();
+  if (actor) return { actor, enrollmentOnly: false, sessionHash };
+  const pending = await pgQuery<Actor>("SELECT * FROM app_pending_staff_enrollment($1)", [sessionHash]);
+  return pending.rows[0] ? { actor: pending.rows[0], enrollmentOnly: true, sessionHash } : null;
 }
 
 export async function revokePostgresSession(actorId: string, token: string): Promise<void> {

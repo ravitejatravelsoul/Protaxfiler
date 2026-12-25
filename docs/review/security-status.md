@@ -1,5 +1,7 @@
 # Security status
 
+The statements below describe SQLite mode. PostgreSQL identity controls and their trust boundary are in [phase-5a3-status.md](./phase-5a3-status.md).
+
 ## Local protections implemented
 
 - Passwords use scrypt hashes. Login throttling does not trust caller-supplied `X-Forwarded-For` values.

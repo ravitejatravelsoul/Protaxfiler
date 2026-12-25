@@ -22,12 +22,17 @@ export default function AdminOperationsPanel({ view }: { view: "dashboard" | "re
   const [metrics, setMetrics] = useState<Metrics | null>(null);
   const [events, setEvents] = useState<AuditEvent[]>([]);
   const [error, setError] = useState("");
+  const [unavailable, setUnavailable] = useState(false);
 
   useEffect(() => {
     const requests = view === "audit"
       ? [fetch("/api/workflows?resource=audit", { cache: "no-store" })]
       : [fetch("/api/workflows?resource=reports", { cache: "no-store" })];
     Promise.all(requests).then(async ([response]) => {
+      if (response.status === 501) {
+        setUnavailable(true);
+        return;
+      }
       const result = await response.json();
       if (!response.ok) throw new Error(result.error ?? "Could not load administration data.");
       if (view === "audit") setEvents(result.events ?? []);
@@ -35,6 +40,7 @@ export default function AdminOperationsPanel({ view }: { view: "dashboard" | "re
     }).catch((reason: unknown) => setError(reason instanceof Error ? reason.message : "Could not load administration data."));
   }, [view]);
 
+  if (unavailable) return <p className="mt-7 rounded-lg bg-slate-50 p-4 text-sm text-slate-600">Operational reports and the audit viewer are not yet available in PostgreSQL mode.</p>;
   if (error) return <p role="alert" className="mt-7 rounded-lg bg-red-50 p-4 text-sm text-red-800">{error}</p>;
   if (view === "audit") return (
     <section className="mt-7 rounded-xl border border-slate-200 bg-white p-5 md:p-6">

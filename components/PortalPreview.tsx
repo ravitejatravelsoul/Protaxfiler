@@ -456,6 +456,7 @@ export default function PortalPreview({ slug, page, actorRole, messageFilings = 
             {actorRole === "customer" && <Link href="/dashboard" className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"><LayoutDashboard size={16} /> Customer portal</Link>}
             {(actorRole === "tax_preparer" || actorRole === "tax_reviewer") && <Link href="/workspace" className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"><FileText size={16} /> Staff workspace</Link>}
             {(actorRole === "administrator" || actorRole === "super_administrator") && <Link href="/admin" className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"><ShieldCheck size={16} /> Admin overview</Link>}
+            {actorRole && actorRole !== "customer" && <Link href="/mfa-setup" className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"><ShieldCheck size={16} /> Authenticator security</Link>}
             <Link href="/security" className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"><ShieldCheck size={16} /> Demo security notes</Link>
           </div>
           <p className="mt-5 border-t border-slate-100 pt-4 text-xs leading-5 text-slate-500">Local demo only. Never enter real tax data; uploads are synthetic, scanned, and not production-approved.</p>

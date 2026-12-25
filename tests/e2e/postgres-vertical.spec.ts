@@ -1,47 +1,7 @@
-import { spawn, type ChildProcess } from "node:child_process";
-import { setTimeout as delay } from "node:timers/promises";
 import { expect, test, type Page } from "@playwright/test";
+import { startApplication, stopApplication, type ApplicationServer } from "./postgres-server";
 
-const baseURL = "http://localhost:3101";
-const serverEnvironment = {
-  ...process.env,
-  DATABASE_URL: process.env.DATABASE_TEST_URL,
-  NEXT_DIST_DIR: ".next-e2e-postgres",
-  ENABLE_DEMO_SEED: "false",
-  ENABLE_LOCAL_WORKFLOWS: "true",
-};
-let appServer: ChildProcess | undefined;
-
-async function startApplication(): Promise<ChildProcess> {
-  const child = spawn(process.execPath, ["node_modules/next/dist/bin/next", "dev", "--hostname", "localhost", "--port", "3101"], {
-    cwd: process.cwd(),
-    env: serverEnvironment,
-    stdio: "ignore",
-  });
-  const deadline = Date.now() + 120_000;
-  while (Date.now() < deadline) {
-    if (child.exitCode !== null) throw new Error(`PostgreSQL test application exited with code ${child.exitCode}.`);
-    try {
-      const response = await fetch(`${baseURL}/api/health`);
-      if (response.ok) return child;
-    } catch {
-      await delay(500);
-    }
-  }
-  await stopApplication(child);
-  throw new Error("PostgreSQL test application did not become ready.");
-}
-
-async function stopApplication(child: ChildProcess): Promise<void> {
-  if (child.exitCode !== null) return;
-  const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
-  child.kill();
-  await Promise.race([exited, delay(10_000)]);
-  if (child.exitCode === null) {
-    child.kill("SIGKILL");
-    await exited;
-  }
-}
+let appServer: ApplicationServer | undefined;
 
 test.beforeAll(async () => {
   appServer = await startApplication();
@@ -138,7 +98,8 @@ test("PostgreSQL customer registration, profile, tax-year application and questi
     ]);
     return responses.map((response) => response.status);
   });
-  expect(unsupportedStatuses).toEqual([501, 501, 501, 501]);
+  // MFA and recovery are migrated; document routes remain disabled.
+  expect(unsupportedStatuses).toEqual([200, 501, 200, 501]);
   const sessionStatuses = await page.evaluate(async () => {
     const logout = await fetch("/api/auth", { method: "DELETE" });
     const privateData = await fetch("/api/workflows?resource=filings");

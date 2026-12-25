@@ -2,16 +2,15 @@ import { randomUUID } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import type { Actor } from "@/lib/auth";
+import { getPostgresStaffWorkflow, isStaffAdministrationAction, postPostgresStaffAdministration, unsupported } from "@/lib/pg-staff";
 import { withPgActor } from "@/lib/postgres";
-
-function unsupported(): NextResponse {
-  return NextResponse.json({ error: "This workflow has not yet been migrated to PostgreSQL; no SQLite fallback is available." }, { status: 501 });
-}
 
 export async function getPostgresWorkflow(actor: Actor, request: NextRequest): Promise<NextResponse> {
   const resource = request.nextUrl.searchParams.get("resource");
   try {
-    if (actor.role !== "customer") return unsupported();
+    if (actor.role !== "customer" || resource === "staff" || resource === "customers" || resource === "queue") {
+      return await getPostgresStaffWorkflow(actor, resource, request);
+    }
     if (resource === "profile") {
       const profile = await withPgActor(actor.id, async (client) => {
         const result = await client.query("SELECT data_json::text AS data_json,updated_at FROM profiles WHERE user_id=$1", [actor.id]);
@@ -64,14 +63,15 @@ export async function getPostgresWorkflow(actor: Actor, request: NextRequest): P
   }
 }
 
-export async function postPostgresWorkflow(actor: Actor, raw: unknown): Promise<NextResponse> {
+export async function postPostgresWorkflow(actor: Actor, raw: unknown, origin: string): Promise<NextResponse> {
   const parsed = z.object({
     action: z.string(),
     data: z.record(z.string(), z.unknown()),
   }).safeParse(raw);
   if (!parsed.success) return NextResponse.json({ error: "Invalid workflow request." }, { status: 400 });
-  if (actor.role !== "customer") return unsupported();
   const { action, data } = parsed.data;
+  if (isStaffAdministrationAction(action)) return postPostgresStaffAdministration(actor, action, data, origin);
+  if (actor.role !== "customer") return unsupported();
   try {
     if (action === "profile.update") {
       const firstName = text(data, "firstName", 80);

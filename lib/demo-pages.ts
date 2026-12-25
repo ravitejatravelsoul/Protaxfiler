@@ -318,7 +318,7 @@ export const demoPages: Record<string, DemoPageContent> = {
     group: "admin", eyebrow: "Administration", title: "Staff and assignments",
     description: "Review staff workload and manage active roles and access using least-privilege restrictions.",
     cards: [],
-    notice: "Staff invitations remain unavailable until a verified delivery and identity workflow is approved.",
+    notice: "No email is sent. Staff invitations work only in PostgreSQL local mode, through the local email capture.",
   },
   "support-queue": {
     group: "staff", eyebrow: "Tax professional workspace", title: "Assigned support cases",

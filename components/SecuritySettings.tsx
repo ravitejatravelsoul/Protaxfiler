@@ -2,7 +2,12 @@
 
 import { useEffect, useState } from "react";
 
-type SecurityState = { mfaEnabled: boolean };
+type SecurityState = {
+  mfaEnabled: boolean;
+  canDisable?: boolean;
+  canRegenerate?: boolean;
+  role?: string;
+};
 
 export default function SecuritySettings() {
   const [state, setState] = useState<SecurityState | null>(null);
@@ -31,7 +36,7 @@ export default function SecuritySettings() {
     return () => { active = false; };
   }, []);
 
-  async function submit(event: React.FormEvent<HTMLFormElement>, action: "begin-mfa" | "confirm-mfa" | "disable-mfa") {
+  async function submit(event: React.FormEvent<HTMLFormElement>, action: "begin-mfa" | "confirm-mfa" | "disable-mfa" | "regenerate-codes") {
     event.preventDefault();
     setLoading(true);
     setError("");
@@ -51,7 +56,8 @@ export default function SecuritySettings() {
       if (!response.ok) throw new Error(result.error ?? "Security update failed.");
       setMessage(result.message ?? "");
       if (action === "begin-mfa") setSecret(result.secret);
-      if (action === "confirm-mfa") setRecoveryCodes(result.recoveryCodes ?? []);
+      if (action === "confirm-mfa" || action === "regenerate-codes") setRecoveryCodes(result.recoveryCodes ?? []);
+      if (action === "regenerate-codes") (event.target as HTMLFormElement).reset();
       if (action === "confirm-mfa" || action === "disable-mfa") {
         setSecret("");
         if (action === "disable-mfa") setRecoveryCodes([]);
@@ -68,12 +74,19 @@ export default function SecuritySettings() {
     <section className="mt-7 rounded-xl border border-slate-200 bg-white p-5 md:p-6">
       <h2 className="font-bold text-[#102a43]">Authenticator security</h2>
       {state === null ? <p className="mt-3 text-sm text-slate-600">Loading security settings…</p> : state.mfaEnabled ? (
-        <form onSubmit={(event) => void submit(event, "disable-mfa")} className="mt-4 grid gap-4 sm:grid-cols-2">
+        <>
+        {state.canDisable === false ? <p className="mt-4 text-sm text-emerald-800">Authenticator MFA is enabled and required for staff accounts.</p> : <form onSubmit={(event) => void submit(event, "disable-mfa")} className="mt-4 grid gap-4 sm:grid-cols-2">
           <p className="text-sm text-emerald-800 sm:col-span-2">Authenticator MFA is enabled. Disabling it signs out all active sessions.</p>
           <label className="text-sm font-semibold text-slate-700">Current password<input name="password" type="password" required autoComplete="current-password" className="mt-2 h-11 w-full rounded-lg border border-slate-300 px-3"/></label>
           <label className="text-sm font-semibold text-slate-700">Authenticator code<input name="code" inputMode="numeric" pattern="[0-9]{6}" minLength={6} maxLength={6} required autoComplete="one-time-code" className="mt-2 h-11 w-full rounded-lg border border-slate-300 px-3"/></label>
           <button disabled={loading} className="rounded-lg border border-red-200 px-4 py-2.5 text-sm font-semibold text-red-800 sm:col-span-2">{loading ? "Updating…" : "Disable MFA"}</button>
-        </form>
+        </form>}
+        {state.canRegenerate && <form onSubmit={(event) => void submit(event, "regenerate-codes")} className="mt-4 flex flex-wrap items-end gap-3">
+          <label className="text-sm font-semibold text-slate-700">New authenticator code<input name="code" inputMode="numeric" pattern="[0-9]{6}" minLength={6} maxLength={6} required autoComplete="one-time-code" className="mt-2 block h-11 rounded-lg border border-slate-300 px-3"/></label>
+          <button disabled={loading} className="h-11 rounded-lg border border-blue-200 px-4 text-sm font-semibold text-blue-800">Regenerate recovery codes</button>
+        </form>}
+        {state.role && state.role !== "customer" && <a href={state.role === "tax_preparer" || state.role === "tax_reviewer" ? "/workspace" : "/admin"} className="mt-4 inline-block text-sm font-semibold text-blue-800 underline">Continue to your workspace</a>}
+        </>
       ) : (
         <div className="mt-4">
           <p className="text-sm leading-6 text-slate-600">Set up TOTP with an authenticator app. One-time recovery codes are shown once after confirmation; store them securely outside this device.</p>
@@ -88,9 +101,9 @@ export default function SecuritySettings() {
               <button disabled={loading} className="self-end rounded-lg bg-[#2563eb] px-4 py-2.5 text-sm font-semibold text-white">{loading ? "Confirming…" : "Confirm MFA setup"}</button>
             </form>
           )}
-          {recoveryCodes.length > 0 && <section className="mt-5 rounded-lg border border-amber-300 bg-amber-50 p-4" aria-live="polite"><h3 className="font-bold text-amber-950">Save your one-time recovery codes</h3><p className="mt-1 text-sm text-amber-900">Each code can be used once if your authenticator is unavailable. They are not recoverable from this screen.</p><ul className="mt-3 grid grid-cols-2 gap-2 font-mono text-sm">{recoveryCodes.map((code) => <li key={code} className="rounded bg-white px-3 py-2">{code}</li>)}</ul></section>}
         </div>
       )}
+      {recoveryCodes.length > 0 && <section aria-label="Recovery codes" className="mt-5 rounded-lg border border-amber-300 bg-amber-50 p-4" aria-live="polite"><h3 className="font-bold text-amber-950">Save your one-time recovery codes</h3><p className="mt-1 text-sm text-amber-900">Each code can be used once if your authenticator is unavailable. They are not recoverable from this screen.</p><ul className="mt-3 grid grid-cols-2 gap-2 font-mono text-sm">{recoveryCodes.map((code) => <li key={code} className="rounded bg-white px-3 py-2">{code}</li>)}</ul></section>}
       {error && <p role="alert" className="mt-4 rounded-lg bg-red-50 p-3 text-sm text-red-800">{error}</p>}
       {message && <p role="status" className="mt-4 rounded-lg bg-blue-50 p-3 text-sm text-blue-900">{message}</p>}
     </section>

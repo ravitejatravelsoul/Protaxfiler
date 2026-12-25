@@ -38,7 +38,7 @@ export default function ForgotPasswordPage() {
       <section className="mx-auto max-w-lg rounded-2xl border border-slate-200 bg-white p-6 shadow-sm md:p-9">
         <Link href="/" className="font-bold text-[#102a43]">Protaxfiler</Link>
         <h1 className="mt-7 text-3xl font-bold text-[#102a43]">Recover your password</h1>
-        <p className="mt-3 text-sm leading-6 text-slate-600">For this local demo, a recovery link is shown here instead of being sent by email. Use fictional accounts only.</p>
+        <p className="mt-3 text-sm leading-6 text-slate-600">No email is sent in this local demo. The recovery link is shown here, or held in the local email capture when PostgreSQL is in use. Use fictional accounts only.</p>
         <form onSubmit={submit} className="mt-6 space-y-4">
           <label className="block text-sm font-semibold text-slate-700">Email address<input name="email" type="email" autoComplete="email" maxLength={254} required className="mt-2 h-12 w-full rounded-lg border border-slate-300 px-4"/></label>
           {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">{error}</p>}

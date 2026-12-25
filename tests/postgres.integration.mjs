@@ -71,16 +71,26 @@ test("restricted PostgreSQL role isolates customers and rejects privileged field
       connection.query("SELECT app_write_audit('profile.updated',$1,'{}'::jsonb)", [userIds[1]]),
       { code: "42501" },
     );
-    await connection.query(
+    // Sessions can no longer be inserted directly; only the MFA-enforcing function creates them.
+    await assert.rejects(connection.query(
       "INSERT INTO auth_sessions(token_hash,user_id,expires_at) VALUES($1,$2,$3)",
       [crypto.randomBytes(32).toString("hex"), userIds[0], Math.floor(Date.now() / 1000) + 3600],
-    );
+    ), { code: "42501" });
+    const verification = crypto.randomBytes(32).toString("hex");
+    const sessionUser = crypto.randomUUID();
+    await connection.query("SELECT register_customer($1,$2,'scrypt$test','Synthetic',NULL,$3,$4,'http://localhost/verify','{}'::jsonb)",
+      [sessionUser, `${sessionUser}@synthetic.protaxfiler.test`, verification, Math.floor(Date.now() / 1000) + 3600]);
+    await connection.query("SELECT verify_email_token($1)", [verification]);
+    const started = await connection.query("SELECT app_start_session($1,$2,$3,NULL,NULL) AS result",
+      [sessionUser, crypto.randomBytes(32).toString("hex"), Math.floor(Date.now() / 1000) + 3600]);
+    assert.equal(started.rows[0].result, "ok");
+    await connection.query("SELECT set_config('app.user_id',$1,false)", [sessionUser]);
     await connection.query(
       "UPDATE auth_sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL",
-      [userIds[0]],
+      [sessionUser],
     );
     await assert.rejects(
-      connection.query("UPDATE auth_sessions SET revoked_at=NULL WHERE user_id=$1", [userIds[0]]),
+      connection.query("UPDATE auth_sessions SET revoked_at=NULL WHERE user_id=$1", [sessionUser]),
       { code: "42501" },
     );
     await connection.query("RESET app.user_id");
@@ -155,7 +165,7 @@ test("PostgreSQL database is reachable with latest application migrations", { sk
   const pool = new pg.Pool({ connectionString: url });
   try {
     const result = await pool.query("SELECT version,current_user FROM schema_migrations ORDER BY version DESC LIMIT 1");
-    assert.equal(result.rows[0]?.version, 4);
+    assert.equal(result.rows[0]?.version, 5);
     assert.equal(result.rows[0]?.current_user, "protaxfiler_app");
   } finally {
     await pool.end();

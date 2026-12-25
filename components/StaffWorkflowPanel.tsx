@@ -40,6 +40,8 @@ export default function StaffWorkflowPanel({ role }: { role: UserRole }) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  // PostgreSQL mode returns 501 for modules that are not migrated yet; their controls stay hidden.
+  const [limited, setLimited] = useState(false);
 
   const loadQueue = useCallback(async () => {
     const response = await fetch("/api/workflows?resource=queue", { cache: "no-store" });
@@ -63,8 +65,9 @@ export default function StaffWorkflowPanel({ role }: { role: UserRole }) {
     ]);
     const [detail, documentData, taskData] = await Promise.all([detailResponse.json(), documentResponse.json(), taskResponse.json()]);
     if (!detailResponse.ok) throw new Error(detail.error ?? "Could not load selected application.");
-    if (!documentResponse.ok) throw new Error(documentData.error ?? "Could not load document review.");
-    if (!taskResponse.ok) throw new Error(taskData.error ?? "Could not load preparation tasks.");
+    setLimited(documentResponse.status === 501);
+    if (!documentResponse.ok && documentResponse.status !== 501) throw new Error(documentData.error ?? "Could not load document review.");
+    if (!taskResponse.ok && taskResponse.status !== 501) throw new Error(taskData.error ?? "Could not load preparation tasks.");
     setApplication(detail.application ?? null);
     setHousehold(detail.household ?? []);
     setHistory(detail.events ?? []);
@@ -97,9 +100,10 @@ export default function StaffWorkflowPanel({ role }: { role: UserRole }) {
     ]).then(async ([detailResponse, documentResponse, taskResponse]) => {
       const [detail, documentData, taskData] = await Promise.all([detailResponse.json(), documentResponse.json(), taskResponse.json()]);
       if (!detailResponse.ok) throw new Error(detail.error ?? "Could not load selected application.");
-      if (!documentResponse.ok) throw new Error(documentData.error ?? "Could not load document review.");
-      if (!taskResponse.ok) throw new Error(taskData.error ?? "Could not load preparation tasks.");
+      if (!documentResponse.ok && documentResponse.status !== 501) throw new Error(documentData.error ?? "Could not load document review.");
+      if (!taskResponse.ok && taskResponse.status !== 501) throw new Error(taskData.error ?? "Could not load preparation tasks.");
       if (!active) return;
+      setLimited(documentResponse.status === 501);
       setApplication(detail.application ?? null);
       setHousehold(detail.household ?? []);
       setHistory(detail.events ?? []);
@@ -202,14 +206,15 @@ export default function StaffWorkflowPanel({ role }: { role: UserRole }) {
             </form>
           )}
 
-          {possibleStatuses.length > 0 && (
+          {!limited && possibleStatuses.length > 0 && (
             <section className="rounded-xl border border-slate-200 bg-white p-5">
               <h2 className="font-bold text-[#102a43]">Workflow status</h2>
               <div className="mt-3 flex flex-wrap gap-2">{possibleStatuses.map((status) => <button key={status} type="button" disabled={busy || status === application.status} onClick={() => void post("filing.status", { filingId: applicationId, status })} className="rounded-lg border border-blue-200 px-3 py-2 text-sm font-semibold text-blue-800 disabled:opacity-50">{status}</button>)}</div>
             </section>
           )}
 
-          <section className="rounded-xl border border-slate-200 bg-white p-5 md:p-6">
+          {limited && <p className="rounded-xl border border-slate-200 bg-white p-5 text-sm text-slate-600">Documents, status changes, tasks and invoices are not yet available in PostgreSQL mode.</p>}
+          {!limited && <section className="rounded-xl border border-slate-200 bg-white p-5 md:p-6">
             <h2 className="font-bold text-[#102a43]">Scanned documents</h2>
             {!documents.length ? <p className="mt-3 text-sm text-slate-600">No documents are attached to this filing.</p> : <ul className="mt-3 space-y-3">{documents.map((document) => {
               const canReviewDocument = document.category === "Prepared return"
@@ -218,24 +223,24 @@ export default function StaffWorkflowPanel({ role }: { role: UserRole }) {
               return <li key={document.id} className="rounded-lg border border-slate-100 p-3"><div className="flex flex-wrap justify-between gap-2"><h3 className="font-semibold">{document.safe_name}</h3><span className="text-xs font-bold text-blue-800">{document.status.replaceAll("_", " ")}</span></div><p className="mt-1 text-sm text-slate-600">{document.category} · Version {document.version_number}{document.review_note ? ` · ${document.review_note}` : ""}</p><div className="mt-2 flex flex-wrap gap-3 text-sm font-semibold"><a href={`/api/documents/${document.id}`} className="text-blue-800 underline">Download</a>{document.mime_type.startsWith("image/") && <a href={`/api/documents/${document.id}?preview=1`} target="_blank" rel="noreferrer" className="text-blue-800 underline">Preview</a>}</div>{document.status === "pending_review" && canReviewDocument && <div className="mt-3 flex gap-2"><button type="button" onClick={() => void post("document.review", { documentId: document.id, decision: "approved" })} className="rounded-lg bg-emerald-700 px-3 py-2 text-sm font-semibold text-white">Approve</button><button type="button" onClick={() => void post("document.review", { documentId: document.id, decision: "rejected", note })} className="rounded-lg border border-red-200 px-3 py-2 text-sm font-semibold text-red-800">Reject</button></div>}</li>;
             })}</ul>}
             <label className="mt-4 block text-sm font-semibold text-slate-700">Review note (optional)<textarea value={note} onChange={(event) => setNote(event.target.value)} maxLength={1000} rows={2} className="mt-2 w-full rounded-lg border border-slate-300 p-3 font-normal"/></label>
-          </section>
+          </section>}
 
-          {role === "tax_preparer" && <form onSubmit={(event) => void uploadPreparedReturn(event)} className="rounded-xl border border-slate-200 bg-white p-5">
+          {!limited && role === "tax_preparer" && <form onSubmit={(event) => void uploadPreparedReturn(event)} className="rounded-xl border border-slate-200 bg-white p-5">
             <h2 className="font-bold text-[#102a43]">Upload prepared customer copy</h2><p className="mt-1 text-sm text-slate-600">The return must be scanned and independently reviewed before the customer can access it. No e-file is submitted.</p>
             <input name="file" type="file" accept="application/pdf,image/jpeg,image/png,.pdf,.jpg,.jpeg,.png" required className="mt-3 block w-full rounded-lg border border-slate-300 p-3 text-sm"/>
             <button disabled={busy} className="mt-3 rounded-lg bg-[#2563eb] px-4 py-2.5 text-sm font-semibold text-white">Upload prepared return</button>
           </form>}
 
-          <div className="grid gap-5 md:grid-cols-2">
+          {!limited && <div className="grid gap-5 md:grid-cols-2">
             <form onSubmit={(event) => { event.preventDefault(); void post("document.request", { filingId: applicationId, category: requestCategory, instructions: requestInstructions }); setRequestInstructions(""); }} className="rounded-xl border border-slate-200 bg-white p-5">
               <h2 className="font-bold text-[#102a43]">Request additional document</h2><label className="mt-3 block text-sm font-semibold">Category<select value={requestCategory} onChange={(event) => setRequestCategory(event.target.value)} className="mt-2 h-11 w-full rounded-lg border border-slate-300 bg-white px-3">{["W-2", "1099", "1098", "Mortgage interest", "Charitable contributions", "Other supporting document"].map((item) => <option key={item}>{item}</option>)}</select></label><label className="mt-3 block text-sm font-semibold">Instructions<textarea value={requestInstructions} onChange={(event) => setRequestInstructions(event.target.value)} required maxLength={1000} rows={3} className="mt-2 w-full rounded-lg border border-slate-300 p-3 font-normal"/></label><button disabled={busy} className="mt-3 rounded-lg border border-blue-200 px-4 py-2 text-sm font-semibold text-blue-800">Save document request</button>
             </form>
             <form onSubmit={(event) => { event.preventDefault(); void post("task.create", { filingId: applicationId, title: taskTitle, details: taskDetails }); setTaskTitle(""); setTaskDetails(""); }} className="rounded-xl border border-slate-200 bg-white p-5">
               <h2 className="font-bold text-[#102a43]">Preparation task</h2><label className="mt-3 block text-sm font-semibold">Task title<input value={taskTitle} onChange={(event) => setTaskTitle(event.target.value)} required maxLength={160} className="mt-2 h-11 w-full rounded-lg border border-slate-300 px-3"/></label><label className="mt-3 block text-sm font-semibold">Details<textarea value={taskDetails} onChange={(event) => setTaskDetails(event.target.value)} maxLength={1000} rows={2} className="mt-2 w-full rounded-lg border border-slate-300 p-3 font-normal"/></label><button disabled={busy} className="mt-3 rounded-lg border border-blue-200 px-4 py-2 text-sm font-semibold text-blue-800">Create task</button>
             </form>
-          </div>
+          </div>}
 
-          {isAdmin && <form onSubmit={(event) => { event.preventDefault(); void post("invoice.create", { customerId: application.customer_id, filingId: applicationId, description: invoiceDescription, amountCents: String(Math.round(Number(invoiceAmount) * 100)) }); }} className="rounded-xl border border-slate-200 bg-white p-5">
+          {!limited && isAdmin && <form onSubmit={(event) => { event.preventDefault(); void post("invoice.create", { customerId: application.customer_id, filingId: applicationId, description: invoiceDescription, amountCents: String(Math.round(Number(invoiceAmount) * 100)) }); }} className="rounded-xl border border-slate-200 bg-white p-5">
             <h2 className="font-bold text-[#102a43]">Record a demo invoice</h2><p className="mt-1 text-sm text-slate-600">Ledger tracking only; this does not charge or collect payment.</p><div className="mt-3 grid gap-3 sm:grid-cols-2"><label className="text-sm font-semibold">Amount in dollars<input value={invoiceAmount} onChange={(event) => setInvoiceAmount(event.target.value)} type="number" min="0" step="0.01" required className="mt-2 h-11 w-full rounded-lg border border-slate-300 px-3"/></label><label className="text-sm font-semibold">Description<input value={invoiceDescription} onChange={(event) => setInvoiceDescription(event.target.value)} required maxLength={240} className="mt-2 h-11 w-full rounded-lg border border-slate-300 px-3"/></label></div><button disabled={busy} className="mt-3 rounded-lg border border-blue-200 px-4 py-2 text-sm font-semibold text-blue-800">Save local invoice</button>
           </form>}
 
@@ -245,10 +250,10 @@ export default function StaffWorkflowPanel({ role }: { role: UserRole }) {
           </section>
         </>
       )}
-      <section className="rounded-xl border border-slate-200 bg-white p-5">
+      {!limited && <section className="rounded-xl border border-slate-200 bg-white p-5">
         <h2 className="font-bold text-[#102a43]">Preparation tasks</h2>
         {tasks.length ? <ul className="mt-3 space-y-2">{tasks.map((task) => <li key={task.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-slate-50 p-3"><div><p className="font-semibold">{task.title} · {task.tax_year}</p><p className="text-sm text-slate-600">{task.details} · {task.status}</p></div>{task.status !== "completed" && <button type="button" onClick={() => void post("task.update", { taskId: task.id, status: "completed" })} className="text-sm font-semibold text-blue-800 underline">Mark complete</button>}</li>)}</ul> : <p className="mt-3 text-sm text-slate-600">No preparation tasks assigned.</p>}
-      </section>
+      </section>}
       {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">{error}</p>}
       {message && <p role="status" className="rounded-lg bg-blue-50 p-3 text-sm text-blue-900">{message}</p>}
     </div>

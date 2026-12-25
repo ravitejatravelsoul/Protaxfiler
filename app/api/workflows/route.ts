@@ -8,7 +8,7 @@ import { isPostgresRuntime } from "@/lib/postgres";
 import { getPostgresWorkflow, postPostgresWorkflow } from "@/lib/pg-workflows";
 
 const requestSchema = z.object({
-  action: z.enum(["lead.create", "lead.update", "profile.update", "filing.create", "filing.submit", "filing.assign", "filing.status", "filing.customer-review", "questionnaire.save", "message.create", "support.create", "support.update", "support.reply", "notification.read", "notification.read-all", "notification.preferences", "staff.update", "document.upload", "document.review", "document.request", "task.create", "task.update", "invoice.create", "referral.campaign.create", "referral.update", "referral.approve", "referral.redeem"]),
+  action: z.enum(["lead.create", "lead.update", "profile.update", "filing.create", "filing.submit", "filing.assign", "filing.status", "filing.customer-review", "questionnaire.save", "message.create", "support.create", "support.update", "support.reply", "notification.read", "notification.read-all", "notification.preferences", "staff.update", "staff.invite", "staff.revoke-sessions", "staff.reset-mfa", "document.upload", "document.review", "document.request", "task.create", "task.update", "invoice.create", "referral.campaign.create", "referral.update", "referral.approve", "referral.redeem"]),
   data: z.record(z.string(), z.unknown()),
 });
 
@@ -311,7 +311,7 @@ export async function POST(request: NextRequest) {
     }
     const actor = await getActor();
     if (!actor) return NextResponse.json({ error: "Sign in to continue." }, { status: 401 });
-    return postPostgresWorkflow(actor, { action, data });
+    return postPostgresWorkflow(actor, { action, data }, new URL(request.url).origin);
   }
 
   if (action === "lead.create") {

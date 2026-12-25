@@ -3,9 +3,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { z } from "zod";
 import { db } from "@/lib/db";
-import { createSessionToken, decryptMfaSecret, getActor, hashPassword, issueSession, recordAudit, revokeSession, sessionCookieName, verifyPassword, verifyTotp } from "@/lib/auth";
+import { createSessionToken, decryptMfaSecret, hashPassword, issueSession, recordAudit, revokeSession, sessionCookieName, verifyPassword, verifyTotp } from "@/lib/auth";
 import { isPostgresRuntime } from "@/lib/postgres";
-import { loginPostgres, revokePostgresSession, setPostgresSessionCookie } from "@/lib/pg-auth";
+import { loginPostgres, revokePostgresSession, setPostgresSessionCookie, getPostgresPrincipal } from "@/lib/pg-auth";
 
 const loginSchema = z.object({
   email: z.string().email().max(254),
@@ -37,10 +37,13 @@ export async function POST(request: NextRequest) {
   if (!parsed.success) return NextResponse.json({ error: "Enter a valid email and password." }, { status: 400 });
   if (isPostgresRuntime) {
     try {
-      const result = await loginPostgres(parsed.data.email.trim().toLowerCase(), parsed.data.password, createSessionToken);
-      if (result.status !== 200) return NextResponse.json({ error: result.error, mfaRequired: false }, { status: result.status });
-      const response = NextResponse.json({ ok: true, role: result.user.role, name: result.user.name });
-      setPostgresSessionCookie(response, result.user.session.token, result.user.session.maxAge);
+      const result = await loginPostgres({
+        ...parsed.data,
+        email: parsed.data.email.trim().toLowerCase(),
+      }, createSessionToken);
+      if (result.status !== 200) return NextResponse.json({ error: result.error, mfaRequired: result.mfaRequired }, { status: result.status });
+      const response = NextResponse.json({ ok: true, role: result.role, name: result.name, mfaEnrollmentRequired: result.enrollmentRequired });
+      setPostgresSessionCookie(response, result.session.token, result.session.maxAge);
       return response;
     } catch (error) {
       console.error("PostgreSQL authentication failed", {
@@ -118,9 +121,9 @@ export async function POST(request: NextRequest) {
 export async function DELETE() {
   const cookieStore = await cookies();
   const token = cookieStore.get(sessionCookieName)?.value;
-  if (isPostgresRuntime && token) {
-    const actor = await getActor();
-    if (actor) await revokePostgresSession(actor.id, token);
+  if (isPostgresRuntime) {
+    const principal = token ? await getPostgresPrincipal() : null;
+    if (principal && token) await revokePostgresSession(principal.actor.id, token);
   } else {
     revokeSession(token);
   }

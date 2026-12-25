@@ -14,7 +14,9 @@
     "db:pg:down": "docker compose --env-file infra/postgres/.env -f infra/postgres/compose.yml down",
     "db:pg:migrate": "node --env-file=.env.local scripts/migrate-postgres.mjs",
     "db:pg:migrate:test": "node --env-file=.env.local scripts/migrate-postgres.mjs --test",
-    "test:postgres": "node --env-file=.env.local --test tests/postgres.integration.mjs",
+    "db:pg:provision-staff": "node --env-file=.env.local scripts/provision-local-staff.mjs",
+    "dev:mail": "node --env-file=.env.local scripts/show-local-mail.mjs",
+    "test:postgres": "node --env-file=.env.local --test tests/postgres.integration.mjs tests/postgres-identity.integration.mjs",
     "test:e2e:postgres": "node --env-file=.env.local ./node_modules/@playwright/test/cli.js test --config=playwright.postgres.config.ts"
   },
   "dependencies": {

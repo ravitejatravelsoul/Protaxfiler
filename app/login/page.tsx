@@ -29,6 +29,10 @@ function LoginForm({ verified }: { verified: boolean }) {
         setError(data.error ?? "Sign-in failed.");
         return;
       }
+      if (data.mfaEnrollmentRequired) {
+        router.push("/mfa-setup");
+        return;
+      }
       const next = new URLSearchParams(window.location.search).get("next");
       const safeNext = next?.startsWith("/") && !next.startsWith("//") ? next : null;
       const home = data.role === "administrator" || data.role === "super_administrator"
