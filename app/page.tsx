@@ -1,69 +1,109 @@
-import Image from "next/image";
+import Link from "next/link";
+import { ArrowRight, CheckCircle2, LockKeyhole } from "lucide-react";
+import DynamicYear from "@/components/DynamicYear";
 
 export default function Home() {
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert h-5 w-[100px]"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the{" "}
-            <code className="rounded bg-black/[.06] px-1.5 py-0.5 font-mono text-[0.9em] dark:bg-white/[.08]">
-              page.tsx
-            </code>{" "}
-            file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
+    <div className="min-h-screen bg-white text-slate-950">
+      <header className="border-b border-slate-200 bg-white">
+        <div className="mx-auto flex max-w-7xl items-center justify-between px-6 py-4">
+          <Link href="/" className="flex items-center gap-3" aria-label="Protaxfiler home">
+            <span className="grid h-10 w-10 place-items-center rounded-xl bg-[#12355b] text-white">
+              <span className="text-xl font-bold">P</span>
+            </span>
+            <span className="text-xl font-bold tracking-tight">Protaxfiler</span>
+          </Link>
+          <nav className="hidden items-center gap-7 text-sm font-semibold text-slate-600 md:flex" aria-label="Main navigation">
+            <Link href="#services" className="hover:text-[#12355b]">Services</Link>
+            <Link href="#process" className="hover:text-[#12355b]">How it works</Link>
+            <Link href="#faq" className="hover:text-[#12355b]">FAQ</Link>
+            <Link href="#contact" className="hover:text-[#12355b]">Contact</Link>
+          </nav>
+          <div className="flex items-center gap-2">
+            <Link href="/login" className="hidden rounded-lg px-4 py-2 text-sm font-semibold text-[#12355b] sm:block">Log in</Link>
+            <Link href="/register" className="rounded-lg bg-[#12355b] px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-[#0d2947]">Start filing</Link>
+          </div>
         </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert h-[14px] w-4"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
+      </header>
+
+      <main>
+        <section className="relative overflow-hidden border-b border-slate-100 bg-[#f4f8fb]">
+          <div className="mx-auto grid max-w-7xl items-center gap-12 px-6 py-16 md:grid-cols-[1.08fr_.92fr] md:py-24">
+            <div>
+              <div className="mb-5 inline-flex items-center gap-2 rounded-full border border-emerald-200 bg-white px-3 py-1.5 text-sm font-semibold text-emerald-700">
+                <LockKeyhole size={15} /> Secure tax filing support
+              </div>
+              <h1 className="max-w-3xl text-4xl font-bold leading-[1.08] tracking-tight text-[#102a43] md:text-6xl">
+                Simplifying taxes. <span className="text-[#16866b]">Maximizing confidence.</span>
+              </h1>
+              <p className="mt-6 max-w-xl text-lg leading-8 text-slate-600">
+                Work with a professional tax team, keep every document organized, and follow your filing from draft to completion in one secure place.
+              </p>
+              <div className="mt-8 flex flex-col gap-3 sm:flex-row">
+                <Link href="/register" className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#16866b] px-5 py-3.5 font-semibold text-white shadow-sm hover:bg-[#116f5a]">
+                  Start your tax filing <ArrowRight size={18} />
+                </Link>
+                <Link href="/login" className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-5 py-3.5 font-semibold text-[#12355b] hover:bg-slate-50">
+                  Existing customer login
+                </Link>
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-[0_24px_60px_-28px_rgba(15,42,67,.35)]">
+              <div className="rounded-xl bg-[#102a43] p-6 text-white">
+                <div className="flex items-center justify-between">
+                  <div><p className="text-sm text-slate-300">2025 Tax Filing</p><p className="mt-1 font-semibold">Maria Thompson</p></div>
+                  <span className="rounded-full bg-emerald-400/15 px-3 py-1 text-xs font-bold text-emerald-300">IN PREPARATION</span>
+                </div>
+                <div className="mt-8">
+                  <div className="mb-2 flex justify-between text-sm"><span>Filing progress</span><span>68%</span></div>
+                  <div className="h-2 overflow-hidden rounded-full bg-white/15"><div className="h-full w-[68%] rounded-full bg-emerald-400" /></div>
+                </div>
+              </div>
+              <div className="mt-5 grid gap-3 sm:grid-cols-2">
+                {[['Documents','3 of 5 received'],['Next action','Review W-2'],['Professional','Jordan Lee'],['Status','On track']].map(([a,b]) => (
+                  <div key={a} className="rounded-xl border border-slate-200 p-4"><p className="text-xs font-semibold uppercase tracking-wide text-slate-400">{a}</p><p className="mt-2 text-sm font-bold text-slate-800">{b}</p></div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section id="services" className="mx-auto max-w-7xl px-6 py-20">
+          <p className="text-sm font-bold uppercase tracking-[.18em] text-[#16866b]">Our services</p>
+          <h2 className="mt-3 max-w-2xl text-3xl font-bold tracking-tight text-[#102a43] md:text-4xl">Tax support for every stage of life and work.</h2>
+          <div className="mt-10 grid gap-5 md:grid-cols-3">
+            {[['Individual & family','Federal and state returns for individuals, families and dependents.'],['Self-employed','Support for contractors, freelancers and small business owners.'],['Prior & amended','Organized help for prior-year and amended return needs.']].map(([title,body]) => (
+              <div key={title} className="rounded-xl border border-slate-200 p-6"><div className="mb-5 grid h-11 w-11 place-items-center rounded-lg bg-[#edf5f3] text-[#16866b]"><CheckCircle2 size={22}/></div><h3 className="text-lg font-bold text-[#102a43]">{title}</h3><p className="mt-2 leading-7 text-slate-600">{body}</p></div>
+            ))}
+          </div>
+        </section>
+
+        <section id="process" className="bg-[#102a43] text-white">
+          <div className="mx-auto max-w-7xl px-6 py-20">
+            <h2 className="text-3xl font-bold">A clear path to filing</h2>
+            <div className="mt-10 grid gap-8 md:grid-cols-4">
+              {[['1','Create your account','Set up a secure customer profile.'],['2','Share documents','Upload tax documents to a private workspace.'],['3','Review with a pro','A tax professional prepares and reviews your return.'],['4','Approve and file','Review required records before filing coordination.']].map(([n,title,body]) => (
+                <div key={n} className="border-t border-white/20 pt-5"><span className="text-sm font-bold text-emerald-300">STEP {n}</span><h3 className="mt-3 font-bold">{title}</h3><p className="mt-2 text-sm leading-6 text-slate-300">{body}</p></div>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        <section id="faq" className="mx-auto max-w-7xl px-6 py-20">
+          <div className="grid gap-10 md:grid-cols-[.7fr_1.3fr]"><div><p className="text-sm font-bold uppercase tracking-[.18em] text-[#16866b]">FAQ</p><h2 className="mt-3 text-3xl font-bold text-[#102a43]">Questions, answered.</h2></div>
+          <div className="divide-y divide-slate-200 border-y border-slate-200">
+            {['How do I upload tax documents?','Can I save my filing and return later?','Is my information secure?'].map(q => <details key={q} className="group py-5"><summary className="flex cursor-pointer list-none items-center justify-between font-bold text-slate-800">{q}<span className="text-xl text-[#16866b]">+</span></summary><p className="mt-3 max-w-2xl leading-7 text-slate-600">Use the secure customer portal to upload documents, save progress and communicate with your assigned professional.</p></details>)}
+          </div></div>
+        </section>
+
+        <section id="contact" className="border-t border-slate-200 bg-[#f7faf9]">
+          <div className="mx-auto flex max-w-7xl flex-col items-start justify-between gap-6 px-6 py-12 md:flex-row md:items-center"><div><h2 className="text-2xl font-bold text-[#102a43]">Ready to get organized?</h2><p className="mt-2 text-slate-600">Create an account or speak with our team through the secure portal.</p></div><Link href="/register" className="rounded-lg bg-[#12355b] px-5 py-3 font-semibold text-white">Start filing</Link></div>
+        </section>
       </main>
+
+      <footer className="border-t border-slate-200 bg-white"><div className="mx-auto max-w-7xl px-6 py-8 text-sm text-slate-500"><p className="font-semibold text-slate-700">CEO: Boddu Naga Malleswara Rao</p><p className="mt-1">Developer: Raviteja Vemulapelli</p><p className="mt-4">© <DynamicYear /> Protaxfiler. All rights reserved.</p></div></footer>
     </div>
   );
 }
+
