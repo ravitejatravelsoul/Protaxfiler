@@ -1,8 +1,9 @@
 import Database from "better-sqlite3";
+import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
 
-const dbPath = path.join(process.cwd(), "data", "protaxfiler.sqlite");
+const dbPath = process.env.PROTAXFILER_DB_PATH ?? path.join(os.homedir(), ".protaxfiler", "protaxfiler.sqlite");
 fs.mkdirSync(path.dirname(dbPath), { recursive: true });
 
 export const db = new Database(dbPath);

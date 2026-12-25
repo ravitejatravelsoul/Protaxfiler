@@ -102,8 +102,7 @@ export default function Home() {
         </section>
       </main>
 
-      <footer className="border-t border-slate-200 bg-white"><div className="mx-auto max-w-7xl px-6 py-8 text-sm text-slate-500"><p className="font-semibold text-slate-700">CEO: Boddu Naga Malleswara Rao</p><p className="mt-1">Developer: Raviteja Vemulapelli</p><p className="mt-4">© <DynamicYear /> Protaxfiler. All rights reserved.</p></div></footer>
+      <footer className="border-t border-slate-200 bg-white"><div className="mx-auto max-w-7xl px-6 py-8 text-sm text-slate-500"><p>© <DynamicYear /> Protaxfiler. All rights reserved.</p></div></footer>
     </div>
   );
 }
-

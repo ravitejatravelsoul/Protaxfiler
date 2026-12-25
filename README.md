@@ -24,7 +24,7 @@ npm run build
 
 ## Data
 
-The local SQLite database is stored at `data/protaxfiler.sqlite`. All seed users and filing records are synthetic and are for local testing only. Never use real customer or tax information.
+The local SQLite database is stored outside the project at `~/.protaxfiler/protaxfiler.sqlite` so Next.js does not watch the database's changing SQLite journal files. Set `PROTAXFILER_DB_PATH` to choose another location. All seed users and filing records are synthetic and are for local testing only. Never use real customer or tax information.
 
 ## Production status
 
