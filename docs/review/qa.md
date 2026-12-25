@@ -30,6 +30,10 @@ These are local browser tests with synthetic data, not a security certification 
 
 The homepage redesign, mobile navigation, referral workflows, CRM/lead intake, and support routes were exercised. Phase 4 extended support, reporting, notifications, customer/staff directories, and access management. Local demonstrations do not represent email delivery, payment processing, actual appointment booking, tax preparation, legal authorization, or IRS/state filing.
 
+## PostgreSQL mode
+
+PostgreSQL commands, counts and scanner evidence are recorded per phase; the latest is [phase-5a5-status.md](./phase-5a5-status.md).
+
 ## CI investigation
 
 The previously failed GitHub Actions run `51835579843` and the post-push run [`51838719903`](https://github.com/ravitejatravelsoul/Protaxfiler/actions/runs/51838719903) were inspected. The latest run reports failure, but the available run API reports zero jobs and its logs endpoint returns 404, preventing identification of a concrete job or runner failure. The CI workflow now includes lint, unit tests, Chromium/Playwright, production build, full dependency audit, and artifact upload. Hosted CI must execute with job-level evidence successfully before relying on it as release evidence.

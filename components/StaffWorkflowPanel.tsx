@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import MessageCenter from "@/components/MessageCenter";
 import type { UserRole } from "@/lib/auth";
@@ -20,6 +21,7 @@ type DocumentRow = { id: string; category: string; safe_name: string; status: st
 type TaskRow = { id: string; application_id: string; title: string; details: string; status: string; tax_year: number };
 type ApplicationDetails = { id: string; customer_id: string; customer_name: string; customer_email: string; tax_year: number; filing_type: string; status: string; questionnaire_json: string; taxpayer_json: string; assigned_reviewer_id: string | null };
 type HistoryRow = { event_type: string; from_status: string | null; to_status: string | null; details_json: string; created_at: string };
+type RequestRow = { id: string; category: string; instructions: string; status: string; cancel_reason: string | null };
 type HouseholdRow = { member_type: string; first_name: string; last_name: string; relationship: string; details_json: string };
 
 export default function StaffWorkflowPanel({ role }: { role: UserRole }) {
@@ -48,6 +50,9 @@ export default function StaffWorkflowPanel({ role }: { role: UserRole }) {
   const [allowedTransitions, setAllowedTransitions] = useState<string[]>([]);
   const [reviews, setReviews] = useState<ReviewRow[]>([]);
   const [reason, setReason] = useState("");
+  const [requests, setRequests] = useState<RequestRow[]>([]);
+  const [cancelReason, setCancelReason] = useState("");
+  const [reopenReason, setReopenReason] = useState("");
   const [checklistVerified, setChecklistVerified] = useState(false);
 
   const loadQueue = useCallback(async () => {
@@ -77,6 +82,7 @@ export default function StaffWorkflowPanel({ role }: { role: UserRole }) {
     setPostgres(documentData.postgres === true);
     setAllowedTransitions(detail.allowedTransitions ?? []);
     setReviews(documentData.reviews ?? []);
+    setRequests(documentData.requests ?? []);
     setApplication(detail.application ?? null);
     setHousehold(detail.household ?? []);
     setHistory(detail.events ?? []);
@@ -92,7 +98,9 @@ export default function StaffWorkflowPanel({ role }: { role: UserRole }) {
       if (!active) return;
       const rows = (result.applications ?? []) as FilingSummary[];
       setApplications(rows);
-      setApplicationId(rows[0]?.id ?? "");
+      // Reports and the customer directory link straight to one filing.
+      const linked = new URLSearchParams(window.location.search).get("applicationId");
+      setApplicationId(rows.find((item) => item.id === linked)?.id ?? rows[0]?.id ?? "");
     }).catch((reason: unknown) => {
       if (active) setError(reason instanceof Error ? reason.message : "Could not load the queue.");
     });
@@ -115,6 +123,7 @@ export default function StaffWorkflowPanel({ role }: { role: UserRole }) {
       setPostgres(documentData.postgres === true);
       setAllowedTransitions(detail.allowedTransitions ?? []);
       setReviews(documentData.reviews ?? []);
+      setRequests(documentData.requests ?? []);
       setChecklistVerified(false);
       setApplication(detail.application ?? null);
       setHousehold(detail.household ?? []);
@@ -261,6 +270,24 @@ export default function StaffWorkflowPanel({ role }: { role: UserRole }) {
               <h2 className="font-bold text-[#102a43]">Preparation task</h2><label className="mt-3 block text-sm font-semibold">Task title<input value={taskTitle} onChange={(event) => setTaskTitle(event.target.value)} required maxLength={160} className="mt-2 h-11 w-full rounded-lg border border-slate-300 px-3"/></label><label className="mt-3 block text-sm font-semibold">Details<textarea value={taskDetails} onChange={(event) => setTaskDetails(event.target.value)} maxLength={1000} rows={2} className="mt-2 w-full rounded-lg border border-slate-300 p-3 font-normal"/></label><button disabled={busy} className="mt-3 rounded-lg border border-blue-200 px-4 py-2 text-sm font-semibold text-blue-800">Create task</button>
             </form>}
           </div>
+
+          {postgres && requests.length > 0 && <section className="rounded-xl border border-slate-200 bg-white p-5" aria-label="Document requests">
+            <h2 className="font-bold text-[#102a43]">Document requests</h2>
+            <label className="mt-3 block text-sm font-semibold text-slate-700">Cancellation reason (shown to the customer)<input value={cancelReason} onChange={(event) => setCancelReason(event.target.value)} maxLength={1000} className="mt-2 h-11 w-full rounded-lg border border-slate-300 px-3 font-normal"/></label>
+            <ul className="mt-3 space-y-2">{requests.map((item) => <li key={item.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-slate-50 p-3 text-sm">
+              <span><strong>{item.category}</strong> · {item.instructions} · {item.status}{item.cancel_reason ? ` · ${item.cancel_reason}` : ""}</span>
+              {item.status === "open" && <button type="button" disabled={busy} onClick={() => void post("document.request-cancel", { requestId: item.id, reason: cancelReason }).then((saved) => { if (saved) setCancelReason(""); })} className="rounded-lg border border-red-200 px-3 py-2 font-semibold text-red-800">Cancel request</button>}
+            </li>)}</ul>
+          </section>}
+
+          {postgres && isAdmin && application.status === "Customer Acknowledged Review" && <form onSubmit={(event) => { event.preventDefault(); void post("filing.reopen", { filingId: applicationId, reason: reopenReason }).then((saved) => { if (saved) setReopenReason(""); }); }} className="rounded-xl border border-amber-200 bg-amber-50 p-5">
+            <h2 className="font-bold text-[#102a43]">Reopen for correction</h2>
+            <p className="mt-1 text-sm text-slate-700">Earlier versions, approvals and receipts are kept unchanged. The corrected version needs a new independent review and acknowledgement. This does not amend any filed return.</p>
+            <label className="mt-3 block text-sm font-semibold text-slate-700">Reason for reopening<input value={reopenReason} onChange={(event) => setReopenReason(event.target.value)} required maxLength={1000} className="mt-2 h-11 w-full rounded-lg border border-slate-300 bg-white px-3 font-normal"/></label>
+            <button disabled={busy} className="mt-3 rounded-lg border border-amber-400 bg-white px-4 py-2 text-sm font-semibold text-amber-900">Reopen return</button>
+          </form>}
+
+          {postgres && isAdmin && <p className="rounded-xl border border-slate-200 bg-white p-5 text-sm"><Link href="/billing" className="font-semibold text-blue-800 underline">Create or manage invoices for this customer</Link></p>}
 
           {!postgres && isAdmin && <form onSubmit={(event) => { event.preventDefault(); void post("invoice.create", { customerId: application.customer_id, filingId: applicationId, description: invoiceDescription, amountCents: String(Math.round(Number(invoiceAmount) * 100)) }); }} className="rounded-xl border border-slate-200 bg-white p-5">
             <h2 className="font-bold text-[#102a43]">Record a demo invoice</h2><p className="mt-1 text-sm text-slate-600">Ledger tracking only; this does not charge or collect payment.</p><div className="mt-3 grid gap-3 sm:grid-cols-2"><label className="text-sm font-semibold">Amount in dollars<input value={invoiceAmount} onChange={(event) => setInvoiceAmount(event.target.value)} type="number" min="0" step="0.01" required className="mt-2 h-11 w-full rounded-lg border border-slate-300 px-3"/></label><label className="text-sm font-semibold">Description<input value={invoiceDescription} onChange={(event) => setInvoiceDescription(event.target.value)} required maxLength={240} className="mt-2 h-11 w-full rounded-lg border border-slate-300 px-3"/></label></div><button disabled={busy} className="mt-3 rounded-lg border border-blue-200 px-4 py-2 text-sm font-semibold text-blue-800">Save local invoice</button>

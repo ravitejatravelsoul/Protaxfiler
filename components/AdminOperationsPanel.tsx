@@ -18,7 +18,7 @@ type Metrics = {
 };
 type AuditEvent = { id: number; actor_name: string; action: string; target_id: string | null; created_at: string };
 
-export default function AdminOperationsPanel({ view }: { view: "dashboard" | "reports" | "audit" }) {
+export default function AdminOperationsPanel({ view, billingHref = "/reports" }: { view: "dashboard" | "reports" | "audit"; billingHref?: string }) {
   const [metrics, setMetrics] = useState<Metrics | null>(null);
   const [events, setEvents] = useState<AuditEvent[]>([]);
   const [error, setError] = useState("");
@@ -57,8 +57,8 @@ export default function AdminOperationsPanel({ view }: { view: "dashboard" | "re
     ["Needs attention", metrics.requiringAttention, "Customer or staff action needed", "/queue"],
     ["Open leads", metrics.openLeads, "Not closed or converted", "/leads"],
     ["Open support", metrics.openSupport, "Unresolved local cases", "/support"],
-    ["Accounts receivable", `$${(metrics.accountsReceivableCents / 100).toFixed(2)}`, "Recorded outstanding invoices", "/reports"],
-    ["Revenue recorded", `$${(metrics.revenueCollectedCents / 100).toFixed(2)}`, "Invoices locally marked paid", "/reports"],
+    ["Accounts receivable", `$${(metrics.accountsReceivableCents / 100).toFixed(2)}`, "Recorded outstanding invoices", billingHref],
+    ["Revenue recorded", `$${(metrics.revenueCollectedCents / 100).toFixed(2)}`, "Recorded test payments", billingHref],
   ] as const;
   const maximum = Math.max(1, ...metrics.filingStatuses.map((item) => item.count));
 

@@ -11,7 +11,7 @@ export default function MfaSetupPage() {
           <div className="w-32"><SignOutButton /></div>
         </div>
         <h1 className="mt-7 text-3xl font-bold text-[#102a43]">Authenticator setup</h1>
-        <p className="mt-3 text-sm leading-6 text-slate-600">Staff accounts must verify an authenticator before any customer or application data is available.</p>
+        <p className="mt-3 text-sm leading-6 text-slate-600">Staff accounts, and customers completing an approved MFA recovery, must verify an authenticator before any account data is available.</p>
         <SecuritySettings />
       </div>
     </main>

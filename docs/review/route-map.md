@@ -2,7 +2,7 @@
 
 The application uses `/[slug]` for the content, customer, staff, and administrator routes below. Server-side role checks redirect users who do not have access to a portal. API authorization is enforced separately.
 
-Runtime coverage differs by database mode. The default local mode uses the existing SQLite workflows below. When `DATABASE_URL` selects PostgreSQL, the customer registration/profile/tax-year/questionnaire slice ([phase-5a-status.md](./phase-5a-status.md)) identity, MFA, password recovery, staff administration and assignment ([phase-5a3-status.md](./phase-5a3-status.md)), and documents, filing lifecycle, preparation, quality review, customer return review and application messaging ([phase-5a4-status.md](./phase-5a4-status.md)) are migrated. Other operations are unsupported and fail closed with no SQLite fallback.
+Runtime coverage differs by database mode. The default local mode uses the existing SQLite workflows below. When `DATABASE_URL` selects PostgreSQL, the customer registration/profile/tax-year/questionnaire slice ([phase-5a-status.md](./phase-5a-status.md)) identity, MFA, password recovery, staff administration and assignment ([phase-5a3-status.md](./phase-5a3-status.md)), documents, filing lifecycle, preparation, quality review, customer return review and application messaging ([phase-5a4-status.md](./phase-5a4-status.md)), and notifications, support, CRM, referrals, invoices, reports, audit history, content and customer MFA recovery ([phase-5a5-status.md](./phase-5a5-status.md)) are migrated. Nothing falls back to SQLite. `/billing` and `/mfa-recovery` exist only in PostgreSQL mode, as does `/api/content` published content.
 
 ## Public and authentication
 

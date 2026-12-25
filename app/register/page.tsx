@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 export default function RegisterPage() {
   const router = useRouter();
@@ -10,6 +10,13 @@ export default function RegisterPage() {
   const [error, setError] = useState("");
   const [verificationUrl, setVerificationUrl] = useState("");
   const [loading, setLoading] = useState(false);
+  const referralInput = useRef<HTMLInputElement>(null);
+
+  // A referral link pre-fills the code; it stays editable and is validated by the server.
+  useEffect(() => {
+    const code = new URLSearchParams(window.location.search).get("ref");
+    if (code && referralInput.current) referralInput.current.value = code.slice(0, 32);
+  }, []);
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -70,7 +77,7 @@ export default function RegisterPage() {
               <label className="text-sm font-semibold text-slate-700 md:col-span-2">Email address<input name="email" autoComplete="email" required type="email" className="mt-2 h-12 w-full rounded-lg border border-slate-300 px-4"/></label>
               <label className="text-sm font-semibold text-slate-700">Create password<input name="password" autoComplete="new-password" required type="password" minLength={12} className="mt-2 h-12 w-full rounded-lg border border-slate-300 px-4"/></label>
               <label className="text-sm font-semibold text-slate-700">Confirm password<input name="confirmPassword" autoComplete="new-password" required type="password" minLength={12} className="mt-2 h-12 w-full rounded-lg border border-slate-300 px-4"/></label>
-              <label className="text-sm font-semibold text-slate-700 md:col-span-2">Referral code (optional)<input name="referralCode" autoComplete="off" maxLength={32} className="mt-2 h-12 w-full rounded-lg border border-slate-300 px-4"/></label>
+              <label className="text-sm font-semibold text-slate-700 md:col-span-2">Referral code (optional)<input ref={referralInput} name="referralCode" autoComplete="off" maxLength={32} className="mt-2 h-12 w-full rounded-lg border border-slate-300 px-4"/></label>
               <label className="flex gap-3 text-sm leading-6 text-slate-600 md:col-span-2"><input required type="checkbox" className="mt-1"/> I acknowledge this is a local demo and have read the draft terms and privacy notice.</label>
               {error && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800 md:col-span-2">{error}</p>}
               <p className="text-xs leading-5 text-slate-500 md:col-span-2">For local demo testing only. Do not enter real customer or tax data.</p>

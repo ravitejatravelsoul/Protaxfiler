@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
+import { formatTime } from "@/lib/format-time";
 
 type Notification = {
   id: string;
@@ -20,12 +21,15 @@ export default function NotificationCenter() {
   const [preferences, setPreferences] = useState<Record<string, boolean>>({});
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
+  // PostgreSQL accounts also choose appointment alerts.
+  const [extra, setExtra] = useState<string[]>([]);
 
   const refresh = useCallback(async () => {
     const response = await fetch("/api/workflows?resource=notifications", { cache: "no-store" });
     const result = await response.json();
     if (!response.ok) throw new Error(result.error ?? "Could not load notifications.");
     setNotifications(result.notifications ?? []);
+    setExtra(result.appointments ? ["appointments"] : []);
     setPreferences(Object.fromEntries((result.preferences ?? []).map((item: { category: string; enabled: number }) => [item.category, Boolean(item.enabled)])));
   }, []);
 
@@ -67,7 +71,7 @@ export default function NotificationCenter() {
                   <p className="text-xs font-bold uppercase tracking-wide text-blue-700">{item.category} · {item.read_at ? "Read" : "Unread"}</p>
                   <h3 className="mt-1 font-semibold text-[#102a43]">{item.title}</h3>
                   <p className="mt-1 text-sm leading-6 text-slate-600">{item.message}</p>
-                  <p className="mt-1 text-xs text-slate-500">{new Date(`${item.created_at.replace(" ", "T")}Z`).toLocaleString()}</p>
+                  <p className="mt-1 text-xs text-slate-500">{formatTime(item.created_at)}</p>
                 </div>
                 <div className="flex shrink-0 gap-3">
                   <Link href={item.href} onClick={() => { if (!item.read_at) void mutate("notification.read", { id: item.id }); }} className="text-sm font-semibold text-blue-800 underline">Open</Link>
@@ -82,7 +86,7 @@ export default function NotificationCenter() {
         <h2 className="font-bold text-[#102a43]">In-app notification preferences</h2>
         <p className="mt-1 text-sm text-slate-600">Preferences affect future inbox alerts. Security and account notices may still be required.</p>
         <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {categories.map((category) => (
+          {[...categories, ...extra].map((category) => (
             <label key={category} className="flex items-center gap-3 rounded-lg border border-slate-100 p-3 text-sm capitalize text-slate-700">
               <input type="checkbox" checked={preferences[category] ?? true} onChange={(event) => {
                 const enabled = event.target.checked;

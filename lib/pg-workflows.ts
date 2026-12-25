@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import type { Actor } from "@/lib/auth";
+import { getPostgresBusinessResource, invoicesFor, isBusinessAction, isBusinessResource, postPostgresBusinessAction } from "@/lib/pg-business";
 import { getPostgresFilingResource, isFilingAction, isFilingResource, postPostgresFilingAction } from "@/lib/pg-filings";
 import { getPostgresStaffWorkflow, isStaffAdministrationAction, postPostgresStaffAdministration, unsupported } from "@/lib/pg-staff";
 import { withPgActor } from "@/lib/postgres";
@@ -10,6 +11,7 @@ export async function getPostgresWorkflow(actor: Actor, request: NextRequest): P
   const resource = request.nextUrl.searchParams.get("resource");
   try {
     if (isFilingResource(resource)) return await getPostgresFilingResource(actor, resource, request);
+    if (isBusinessResource(resource)) return await getPostgresBusinessResource(actor, resource, request);
     if (actor.role !== "customer" || resource === "staff" || resource === "customers" || resource === "queue") {
       return await getPostgresStaffWorkflow(actor, resource, request);
     }
@@ -33,7 +35,7 @@ export async function getPostgresWorkflow(actor: Actor, request: NextRequest): P
         const events = await client.query(`SELECT e.id,e.application_id,e.event_type,e.from_status,e.to_status,e.created_at
           FROM application_events e JOIN applications a ON a.id=e.application_id
           WHERE a.customer_id=$1 ORDER BY e.created_at DESC LIMIT 300`, [actor.id]);
-        return { filings: filings.rows, household: household.rows, events: events.rows, invoices: [] };
+        return { filings: filings.rows, household: household.rows, events: events.rows, invoices: await invoicesFor(client, actor.id) };
       });
       return NextResponse.json(data);
     }
@@ -74,6 +76,7 @@ export async function postPostgresWorkflow(actor: Actor, raw: unknown, origin: s
   const { action, data } = parsed.data;
   if (isStaffAdministrationAction(action)) return postPostgresStaffAdministration(actor, action, data, origin);
   if (isFilingAction(action)) return postPostgresFilingAction(actor, action, data);
+  if (isBusinessAction(action)) return postPostgresBusinessAction(actor, action, data, origin);
   if (action === "document.upload") return NextResponse.json({ error: "Upload files through /api/documents." }, { status: 400 });
   if (actor.role !== "customer") return unsupported();
   try {

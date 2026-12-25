@@ -165,7 +165,7 @@ test("PostgreSQL database is reachable with latest application migrations", { sk
   const pool = new pg.Pool({ connectionString: url });
   try {
     const result = await pool.query("SELECT version,current_user FROM schema_migrations ORDER BY version DESC LIMIT 1");
-    assert.equal(result.rows[0]?.version, 6);
+    assert.equal(result.rows[0]?.version, 10);
     assert.equal(result.rows[0]?.current_user, "protaxfiler_app");
   } finally {
     await pool.end();

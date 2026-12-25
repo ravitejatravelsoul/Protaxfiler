@@ -5,6 +5,7 @@ import { db } from "@/lib/db";
 import { hashPassword, recordAudit } from "@/lib/auth";
 import { isPostgresRuntime } from "@/lib/postgres";
 import { registerCustomerPostgres } from "@/lib/pg-auth";
+import { pgRefusal } from "@/lib/pg-errors";
 
 const registerSchema = z.object({
   firstName: z.string().trim().min(1).max(80),
@@ -43,9 +44,8 @@ export async function POST(request: NextRequest) {
       if (typeof error === "object" && error !== null && "code" in error && error.code === "23505") {
         return NextResponse.json({ error: "An account with this email already exists." }, { status: 409 });
       }
-      if (error instanceof Error && "status" in error && error.status === 501) {
-        return NextResponse.json({ error: error.message }, { status: 501 });
-      }
+      const refusal = pgRefusal(error);
+      if (refusal) return refusal;
       console.error("PostgreSQL customer registration failed", {
         errorName: error instanceof Error ? error.name : "UnknownError",
       });

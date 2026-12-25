@@ -17,10 +17,21 @@ import AdminOperationsPanel from "@/components/AdminOperationsPanel";
 import AdminCustomerPanel from "@/components/AdminCustomerPanel";
 import AdminStaffPanel from "@/components/AdminStaffPanel";
 import MessageCenter from "@/components/MessageCenter";
+import AdminReports from "@/components/pg/AdminReports";
+import AuditViewer from "@/components/pg/AuditViewer";
+import BillingPanel from "@/components/pg/BillingPanel";
+import ContentAdminPanel from "@/components/pg/ContentAdminPanel";
+import CrmPanel from "@/components/pg/CrmPanel";
+import MfaRecoveryPanel from "@/components/pg/MfaRecoveryPanel";
+import PublicContent from "@/components/pg/PublicContent";
+import ReferralAdminPanel from "@/components/pg/ReferralAdminPanel";
+import ReferralPanel from "@/components/pg/ReferralPanel";
 import type { UserRole } from "@/lib/auth";
 import {
   adminNavigation,
   customerNavigation,
+  postgresCopy,
+  postgresOnlyPages,
   publicNavigation,
   staffNavigation,
   type DemoPageContent,
@@ -113,7 +124,11 @@ async function fetchSavedItems(resource: string): Promise<SavedItem[]> {
   return [];
 }
 
-export default function PortalPreview({ slug, page, actorRole, messageFilings = [], postgres = false }: PortalPreviewProps) {
+export default function PortalPreview({ slug, page: preview, actorRole, messageFilings = [], postgres = false }: PortalPreviewProps) {
+  const page = postgres ? { ...preview, ...postgresCopy[slug] } : preview;
+  // PostgreSQL mode gives these pages their own panels in place of the generic form and list.
+  const ownPanel = postgres && ["leads", "referrals", "referral-admin", "content"].includes(slug);
+  const hideCards = postgres && (page.group === "staff" || page.group === "admin" || ["services", "faq", "help"].includes(slug));
   const [confirmation, setConfirmation] = useState("");
   const [actionStatus, setActionStatus] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -121,20 +136,21 @@ export default function PortalPreview({ slug, page, actorRole, messageFilings = 
   const [loadError, setLoadError] = useState("");
   // PostgreSQL conversations are per application and replace the generic message form.
   const conversations = postgres && slug === "messages" && actorRole === "customer";
-  const recordResource = conversations ? null : slug === "profile" ? "profile"
+  const recordResource = conversations || ownPanel ? null : slug === "profile" ? "profile"
     : slug === "filings" || slug === "new-filing" ? "filings"
       : slug === "messages" ? "messages"
         : slug === "help" ? null
           : slug === "leads" ? "leads"
             : slug === "referrals" ? "referrals"
               : slug === "referral-admin" ? "referral-admin" : null;
-  const navigation = page.group === "customer"
+  const allNavigation = page.group === "customer"
     ? customerNavigation
     : page.group === "staff"
       ? staffNavigation
       : page.group === "admin"
         ? adminNavigation
         : publicNavigation;
+  const navigation = allNavigation.filter((item) => postgres || !postgresOnlyPages.includes(item.href.slice(1)));
   const returnHref = page.group === "public"
     ? "/"
     : page.group === "staff"
@@ -308,13 +324,20 @@ export default function PortalPreview({ slug, page, actorRole, messageFilings = 
           {slug === "documents" && actorRole === "customer" && <DocumentCenter />}
           {slug === "questionnaire" && actorRole === "customer" && <TaxQuestionnaire />}
           {slug === "filing-review" && actorRole === "customer" && <FilingReview />}
-          {slug === "payments" && actorRole === "customer" && <InvoiceCenter />}
+          {slug === "payments" && actorRole === "customer" && (postgres ? <BillingPanel admin={false} /> : <InvoiceCenter />)}
+          {postgres && slug === "billing" && actorRole && <BillingPanel admin />}
+          {postgres && slug === "referrals" && actorRole === "customer" && <ReferralPanel />}
+          {postgres && slug === "referral-admin" && actorRole && <ReferralAdminPanel />}
+          {postgres && slug === "leads" && actorRole && <CrmPanel />}
+          {postgres && slug === "content" && actorRole && <ContentAdminPanel />}
+          {postgres && slug === "mfa-recovery" && actorRole && <MfaRecoveryPanel />}
+          {postgres && (slug === "services" || slug === "faq" || slug === "contact") && <PublicContent show={slug === "services" ? "service" : slug} />}
           {slug === "notifications" && actorRole && <NotificationCenter />}
           {(slug === "help" || slug === "support" || slug === "support-queue") && actorRole && <SupportCenter role={actorRole} />}
-          {slug === "admin" && actorRole && <AdminOperationsPanel view="dashboard" />}
-          {slug === "reports" && actorRole && <AdminOperationsPanel view="reports" />}
-          {slug === "audit" && actorRole && <AdminOperationsPanel view="audit" />}
-          {slug === "customers" && actorRole && <AdminCustomerPanel />}
+          {slug === "admin" && actorRole && <AdminOperationsPanel view="dashboard" billingHref={postgres ? "/billing" : "/reports"} />}
+          {slug === "reports" && actorRole && (postgres ? <AdminReports /> : <AdminOperationsPanel view="reports" />)}
+          {slug === "audit" && actorRole && (postgres ? <AuditViewer /> : <AdminOperationsPanel view="audit" />)}
+          {slug === "customers" && actorRole && <AdminCustomerPanel details={postgres} />}
           {slug === "staff" && actorRole && <AdminStaffPanel actorRole={actorRole} />}
           {(slug === "admin" || (page.group === "staff" && slug !== "support-queue")) && actorRole && <StaffWorkflowPanel role={actorRole} />}
 
@@ -328,10 +351,14 @@ export default function PortalPreview({ slug, page, actorRole, messageFilings = 
             </section>
           )}
 
-          {page.fields && !conversations && slug !== "documents" && slug !== "questionnaire" && slug !== "help" && (
+          {page.fields && !conversations && !ownPanel && slug !== "documents" && slug !== "questionnaire" && slug !== "help" && (
             <form onSubmit={handleSubmit} className="mt-7 rounded-xl border border-slate-200 bg-white p-5 md:p-6">
               <h2 className="font-bold text-[#102a43]">{slug === "documents" ? "Document upload unavailable" : slug === "messages" ? "Write a secure message" : page.submitLabel ?? "Demo form"}</h2>
               <div className="mt-5 grid gap-4 sm:grid-cols-2">
+                {postgres && slug === "contact" && (
+                  // Left empty by people; automated form fillers tend to complete it.
+                  <input name="website" tabIndex={-1} autoComplete="off" aria-hidden="true" className="hidden" />
+                )}
                 {slug === "messages" && (
                   <label className="block text-sm font-semibold text-slate-700 sm:col-span-2">
                     Filing
@@ -415,7 +442,7 @@ export default function PortalPreview({ slug, page, actorRole, messageFilings = 
             </button>
           )}
 
-          {page.cards.length > 0 && !["admin", "reports", "audit", "support", "support-queue", "notifications", "customers", "staff"].includes(slug) && (
+          {page.cards.length > 0 && !hideCards && !["admin", "reports", "audit", "support", "support-queue", "notifications", "customers", "staff"].includes(slug) && (
             <div className="mt-7 grid gap-4 md:grid-cols-2">
               {page.cards.map((card) => (
                 <article key={card.title} className="flex min-h-40 flex-col rounded-xl border border-slate-200 bg-white p-5 shadow-sm">

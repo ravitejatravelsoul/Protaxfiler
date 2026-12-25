@@ -344,6 +344,18 @@ export const demoPages: Record<string, DemoPageContent> = {
     cards: [],
     notice: "The local SQLite audit log is append-only at the application database layer, but is not a tamper-proof external compliance log.",
   },
+  billing: {
+    group: "admin", eyebrow: "Administration", title: "Invoices and balances",
+    description: "Record service charges, discounts, adjustments and manual test payments against customer invoices.",
+    cards: [],
+    notice: "No payment provider is connected. Nothing on this page charges or collects money.",
+  },
+  "mfa-recovery": {
+    group: "admin", eyebrow: "Administration", title: "Customer MFA recovery",
+    description: "Two-person recovery for a customer who lost both their authenticator and recovery codes.",
+    cards: [],
+    notice: "Every step is audited. Support staff and password reset cannot remove MFA.",
+  },
   content: {
     group: "admin", eyebrow: "Administration", title: "Website content settings",
     description: "Preview configurable company information and service visibility.",
@@ -385,6 +397,7 @@ export const staffNavigation: DemoLink[] = [
   { label: "Review documents", href: "/review" },
   { label: "Tasks", href: "/tasks" },
   { label: "Support", href: "/support-queue" },
+  { label: "Notifications", href: "/notifications" },
 ];
 
 export const adminNavigation: DemoLink[] = [
@@ -394,8 +407,32 @@ export const adminNavigation: DemoLink[] = [
   { label: "Leads", href: "/leads" },
   { label: "Support", href: "/support" },
   { label: "Referral campaigns", href: "/referral-admin" },
+  { label: "Invoices", href: "/billing" },
+  { label: "MFA recovery", href: "/mfa-recovery" },
   { label: "Reports", href: "/reports" },
   { label: "Notifications", href: "/notifications" },
   { label: "Audit log", href: "/audit" },
   { label: "Website content", href: "/content" },
 ];
+
+/** Pages that exist only when PostgreSQL is the database. */
+export const postgresOnlyPages = ["billing", "mfa-recovery"];
+
+/** Replaces preview wording on pages that show real records in PostgreSQL mode. */
+export const postgresCopy: Record<string, Partial<Pick<DemoPageContent, "description" | "notice">>> = {
+  admin: { description: "Live counts from local PostgreSQL records, with filing assignment and review." },
+  reports: { description: "Filtered operational reports computed from local PostgreSQL records.", notice: "No sensitive tax return fields are included." },
+  audit: { description: "Recorded security and workflow event metadata.", notice: "The audit log is append-only for the application role; it is not a tamper-proof external compliance log." },
+  workspace: { description: "Your assigned filings and the actions your role allows." },
+  queue: { description: "Filings assigned to you and their current review state." },
+  review: { description: "Review documents for assigned filings.", notice: "Decisions are recorded against the exact document version." },
+  preparation: { description: "Prepare assigned filings and submit them for independent review.", notice: "Return calculations are prepared outside this application." },
+  "quality-review": { description: "Independent second-person review of prepared returns.", notice: "Approvals are recorded against the exact return version." },
+  "file-confirmation": { description: "No filing software is connected. Nothing is transmitted to or accepted by a tax authority." },
+  tasks: { description: "Preparation tasks for your assigned filings." },
+  leads: { description: "Manage website inquiries, assignments, appointments and conversion.", notice: "Appointment details are stored locally and are not sent as invitations." },
+  "referral-admin": { description: "Configure campaigns and review referral qualification and credit.", notice: "Credit is a local ledger entry, not cash. Rewards are disabled in production." },
+  content: { description: "Edit company settings and the services and FAQs shown on the public pages.", notice: "Only published items are public. The homepage is unchanged by these settings." },
+  referrals: { description: "Your referral code, attributed sign-ups and credit ledger." },
+  payments: { description: "Your invoices, balances and history. No payment method is connected." },
+};

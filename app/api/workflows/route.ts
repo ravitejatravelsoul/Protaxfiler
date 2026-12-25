@@ -5,10 +5,11 @@ import { AuthorizationError, getActor, recordAudit, requireRole, revokeUserSessi
 import { db } from "@/lib/db";
 import { createNotification } from "@/lib/notifications";
 import { isPostgresRuntime } from "@/lib/postgres";
+import { createPostgresLead } from "@/lib/pg-business";
 import { getPostgresWorkflow, postPostgresWorkflow } from "@/lib/pg-workflows";
 
 const requestSchema = z.object({
-  action: z.enum(["lead.create", "lead.update", "profile.update", "filing.create", "filing.submit", "filing.assign", "filing.status", "filing.customer-review", "filing.request-correction", "questionnaire.save", "message.create", "message.read", "support.create", "support.update", "support.reply", "notification.read", "notification.read-all", "notification.preferences", "staff.update", "staff.invite", "staff.revoke-sessions", "staff.reset-mfa", "document.upload", "document.review", "document.request", "task.create", "task.update", "invoice.create", "referral.campaign.create", "referral.update", "referral.approve", "referral.redeem"]),
+  action: z.enum(["lead.create", "lead.update", "profile.update", "filing.create", "filing.submit", "filing.assign", "filing.status", "filing.customer-review", "filing.request-correction", "questionnaire.save", "message.create", "message.read", "support.create", "support.update", "support.reply", "notification.read", "notification.read-all", "notification.preferences", "staff.update", "staff.invite", "staff.revoke-sessions", "staff.reset-mfa", "document.upload", "document.review", "document.request", "task.create", "task.update", "invoice.create", "referral.campaign.create", "referral.update", "referral.approve", "referral.redeem", "filing.reopen", "document.request-cancel", "appointment.schedule", "appointment.cancel", "lead.convert", "invoice.adjust", "invoice.payment", "invoice.redeem-credit", "invoice.cancel", "payment.checkout", "referral.campaign.update", "referral.reverse", "content.save", "content.settings", "mfa-recovery.request", "mfa-recovery.decide"]),
   data: z.record(z.string(), z.unknown()),
 });
 
@@ -306,9 +307,7 @@ export async function POST(request: NextRequest) {
   const { action, data } = parsed.data;
 
   if (isPostgresRuntime) {
-    if (action === "lead.create") {
-      return NextResponse.json({ error: "This workflow has not yet been migrated to PostgreSQL; no SQLite fallback is available." }, { status: 501 });
-    }
+    if (action === "lead.create") return createPostgresLead(request, data);
     const actor = await getActor();
     if (!actor) return NextResponse.json({ error: "Sign in to continue." }, { status: 401 });
     return postPostgresWorkflow(actor, { action, data }, new URL(request.url).origin);

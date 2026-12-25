@@ -14,7 +14,7 @@ type DocumentRecord = {
   version_number: number;
   replaces_document_id: string | null;
 };
-type DocumentRequest = { id: string; category: string; instructions: string; status: string };
+type DocumentRequest = { id: string; category: string; instructions: string; status: string; cancel_reason?: string | null };
 
 const categories = ["W-2", "1099", "1098", "Mortgage interest", "Charitable contributions", "Prepared return", "Other supporting document"];
 
@@ -30,6 +30,9 @@ export default function DocumentCenter() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+
+  const openRequests = requests.filter((item) => item.status !== "cancelled");
+  const cancelledRequests = requests.filter((item) => item.status === "cancelled");
 
   async function refreshDocuments(selected = filingId) {
     if (!selected) {
@@ -137,7 +140,8 @@ export default function DocumentCenter() {
                 <li key={item} className="rounded-lg bg-slate-50 px-3 py-2">Checklist item: {item}</li>
               ))}
             </ul>
-            {requests.length > 0 && <div className="mt-4 space-y-2"><h3 className="font-semibold text-slate-800">Requested by your tax professional</h3>{requests.map((item) => <article key={item.id} className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm"><p className="font-semibold">{item.category}</p><p className="mt-1">{item.instructions}</p><p className="mt-1 text-xs text-amber-900">Request {item.id}</p></article>)}</div>}
+            {openRequests.length > 0 && <div className="mt-4 space-y-2"><h3 className="font-semibold text-slate-800">Requested by your tax professional</h3>{openRequests.map((item) => <article key={item.id} className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm"><p className="font-semibold">{item.category}</p><p className="mt-1">{item.instructions}</p><p className="mt-1 text-xs text-amber-900">Request {item.id}</p></article>)}</div>}
+            {cancelledRequests.length > 0 && <div className="mt-4"><h3 className="text-sm font-semibold text-slate-700">Cancelled requests</h3><ul className="mt-1 space-y-1 text-sm text-slate-600">{cancelledRequests.map((item) => <li key={item.id}>{item.category} · no longer needed{item.cancel_reason ? ` · ${item.cancel_reason}` : ""}</li>)}</ul></div>}
           </>
         )}
       </section>
@@ -155,7 +159,7 @@ export default function DocumentCenter() {
             <label className="block text-sm font-semibold text-slate-700">Requested document (optional)
               <select value={requestId} onChange={(event) => { setRequestId(event.target.value); const selectedRequest = requests.find((item) => item.id === event.target.value); if (selectedRequest) setCategory(selectedRequest.category); }} className="mt-2 h-11 w-full rounded-lg border border-slate-300 bg-white px-3">
                 <option value="">Not linked to a request</option>
-                {requests.map((item) => <option key={item.id} value={item.id}>{item.category} · {item.id.slice(0, 8)}</option>)}
+                {openRequests.map((item) => <option key={item.id} value={item.id}>{item.category} · {item.id.slice(0, 8)}</option>)}
               </select>
             </label>
             <label className="block text-sm font-semibold text-slate-700 sm:col-span-2">Choose synthetic document

@@ -58,6 +58,7 @@ export default async function DashboardPage() {
             <Link href="/documents" className="rounded-xl border border-slate-200 bg-white p-5 font-semibold text-blue-800">Upload and track documents{data.requests ? ` · ${data.requests} requested` : ""}</Link>
             <Link href="/messages" className="rounded-xl border border-slate-200 bg-white p-5 font-semibold text-blue-800">Secure messages{data.unread ? ` · ${data.unread} unread` : ""}</Link>
             <Link href="/filing-review" className="rounded-xl border border-slate-200 bg-white p-5 font-semibold text-blue-800">Review your prepared return</Link>
+            {[["/payments", "Invoices and balances"], ["/referrals", "Referrals"], ["/help", "Help and support"], ["/notifications", "Notifications"], ["/account-settings", "Account security"]].map(([href, text]) => <Link key={href} href={href} className="rounded-xl border border-slate-200 bg-white p-5 font-semibold text-blue-800">{text}</Link>)}
           </div>
           <section className="mt-8 rounded-xl border border-slate-200 bg-white p-5">
             <h2 className="font-bold text-[#102a43]">Saved PostgreSQL applications</h2>

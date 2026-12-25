@@ -1,7 +1,7 @@
 import { notFound, redirect } from "next/navigation";
 import { connection } from "next/server";
 import PortalPreview from "@/components/PortalPreview";
-import { demoPages } from "@/lib/demo-pages";
+import { demoPages, postgresOnlyPages } from "@/lib/demo-pages";
 import { getActor, type Actor } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { isPostgresRuntime } from "@/lib/postgres";
@@ -21,7 +21,7 @@ export default async function DemoPage({ params }: PageProps<"/[slug]">) {
     actor = await getActor();
   }
 
-  if (!page) notFound();
+  if (!page || (!isPostgresRuntime && postgresOnlyPages.includes(slug))) notFound();
   if (page.group !== "public") {
     if (!actor) redirect(`/login?next=${encodeURIComponent(`/${slug}`)}`);
     const allowed = slug === "notifications"

@@ -18,6 +18,8 @@ const actions = {
   "filing.status": z.object({ filingId: id, status: shortText(40), reason: optionalText(1000) }),
   "filing.customer-review": z.object({ filingId: id, documentId: id }),
   "filing.request-correction": z.object({ filingId: id, documentId: id, message: shortText(1000) }),
+  "filing.reopen": z.object({ filingId: id, reason: shortText(1000) }),
+  "document.request-cancel": z.object({ requestId: id, reason: shortText(1000) }),
   "document.request": z.object({
     filingId: id,
     category: z.enum(["W-2", "1099", "1098", "Mortgage interest", "Charitable contributions", "Other supporting document"]),
@@ -67,6 +69,12 @@ export async function postPostgresFilingAction(actor: Actor, action: FilingActio
       case "filing.request-correction":
         await run("SELECT app_customer_return_decision($1,$2,'changes_requested',$3)", [data.filingId, data.documentId, data.message]);
         return done("Correction request sent to your tax professional.");
+      case "filing.reopen":
+        await run("SELECT app_reopen_return($1,$2)", [data.filingId, data.reason]);
+        return done("Return reopened for correction. Earlier versions and receipts are unchanged, and no filed return was amended.");
+      case "document.request-cancel":
+        await run("SELECT app_cancel_document_request($1,$2)", [data.requestId, data.reason]);
+        return done("Document request cancelled.");
       case "document.request":
         await run("SELECT app_request_document($1,$2,$3,$4)", [randomUUID(), data.filingId, data.category, data.instructions]);
         return done("Additional document request saved.", 201);
@@ -123,8 +131,8 @@ export async function getPostgresFilingResource(actor: Actor, resource: string |
       const documents = await client.query(`SELECT id,category,tax_year,safe_name,mime_type,byte_size,sha256,status,review_note,
           version_number,replaces_document_id,request_id,scan_engine,created_at,reviewed_at
         FROM documents WHERE application_id=$1 ORDER BY category,created_at DESC`, [applicationId]);
-      const requests = await client.query(`SELECT id,category,instructions,status,created_at FROM document_requests
-        WHERE application_id=$1 AND ($2 OR status='open') ORDER BY created_at`, [applicationId, staff]);
+      const requests = await client.query(`SELECT id,category,instructions,status,cancel_reason,cancelled_at,created_at FROM document_requests
+        WHERE application_id=$1 AND ($2 OR status IN ('open','cancelled')) ORDER BY created_at`, [applicationId, staff]);
       const reviews = await client.query(`SELECT id,document_id,version_number,stage,decision,note,checklist_verified,created_at
         FROM return_reviews WHERE application_id=$1 ORDER BY created_at DESC`, [applicationId]);
       return { documents: documents.rows, requests: requests.rows, reviews: reviews.rows, postgres: true };

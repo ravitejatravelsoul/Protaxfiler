@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import type { UserRole } from "@/lib/auth";
+import { formatTime } from "@/lib/format-time";
 
 type SupportCase = {
   id: string;
@@ -110,7 +111,7 @@ export default function SupportCenter({ role }: { role: UserRole }) {
         </div>
         <div className="rounded-xl border border-slate-200 bg-white p-5">
           {selected ? <>
-            <div className="flex flex-wrap justify-between gap-3"><div><h2 className="font-bold text-[#102a43]">{selected.subject}</h2><p className="mt-1 text-xs text-slate-500">{selected.customer_name ?? "You"} · {selected.category} · opened {new Date(`${selected.created_at.replace(" ", "T")}Z`).toLocaleString()}</p></div><span className="h-fit rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold capitalize">{selected.status}</span></div>
+            <div className="flex flex-wrap justify-between gap-3"><div><h2 className="font-bold text-[#102a43]">{selected.subject}</h2><p className="mt-1 text-xs text-slate-500">{selected.customer_name ?? "You"} · {selected.category} · opened {formatTime(selected.created_at)}</p></div><span className="h-fit rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold capitalize">{selected.status}</span></div>
             <p className="mt-4 whitespace-pre-wrap rounded-lg bg-slate-50 p-4 text-sm leading-6 text-slate-700">{selected.body}</p>
             {!customer && <div className="mt-4 grid gap-3 sm:grid-cols-3">
               <label className="text-xs font-semibold text-slate-600">Status<select value={status} onChange={(event) => setStatus(event.target.value)} className="mt-1 h-10 w-full rounded border border-slate-300 bg-white px-2"><option value="open">Open</option><option value="in_progress">In progress</option><option value="resolved">Resolved</option><option value="closed">Closed</option></select></label>

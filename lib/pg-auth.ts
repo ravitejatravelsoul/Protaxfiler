@@ -11,7 +11,6 @@ export async function registerCustomerPostgres(input: {
   password: string;
   referralCode: string;
 }, origin: string): Promise<{ id: string; ownReferralCode: string; verificationUrl: string }> {
-  if (input.referralCode) throw Object.assign(new Error("Referral attribution is not yet migrated to PostgreSQL."), { status: 501 });
   const id = randomUUID();
   const ownReferralCode = randomBytes(7).toString("hex").toUpperCase();
   const verifyToken = randomBytes(32).toString("base64url");
@@ -20,10 +19,16 @@ export async function registerCustomerPostgres(input: {
   const fullName = `${input.firstName} ${input.lastName}`.trim();
   const verificationUrl = `${origin}/api/verify-email?token=${encodeURIComponent(verifyToken)}`;
   const profile = JSON.stringify({ firstName: input.firstName, lastName: input.lastName, email });
-  await pgQuery("SELECT register_customer($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb)", [
+  const account = [
     id, email, hashPassword(input.password), fullName, ownReferralCode, tokenHash,
     Math.floor(Date.now() / 1000) + 60 * 60 * 24, verificationUrl, profile,
-  ]);
+  ];
+  const referralCode = input.referralCode.trim().toUpperCase();
+  if (referralCode) {
+    await pgQuery("SELECT register_referred_customer($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10)", [...account, referralCode]);
+  } else {
+    await pgQuery("SELECT register_customer($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb)", account);
+  }
   return { id, ownReferralCode, verificationUrl };
 }
 
