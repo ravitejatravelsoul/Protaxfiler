@@ -9,6 +9,7 @@ if (!process.env.DATABASE_TEST_URL) {
 export default defineConfig({
   testDir: "./tests/e2e",
   testMatch: "postgres-vertical.spec.ts",
+  outputDir: "test-results/postgres",
   fullyParallel: false,
   workers: 1,
   timeout: 120_000,

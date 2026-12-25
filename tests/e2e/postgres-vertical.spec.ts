@@ -139,6 +139,12 @@ test("PostgreSQL customer registration, profile, tax-year application and questi
     return responses.map((response) => response.status);
   });
   expect(unsupportedStatuses).toEqual([501, 501, 501, 501]);
+  const sessionStatuses = await page.evaluate(async () => {
+    const logout = await fetch("/api/auth", { method: "DELETE" });
+    const privateData = await fetch("/api/workflows?resource=filings");
+    return [logout.status, privateData.status];
+  });
+  expect(sessionStatuses).toEqual([200, 401]);
 });
 
 test("a second PostgreSQL customer cannot read another customer's application", async ({ page, browser }) => {

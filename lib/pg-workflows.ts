@@ -114,15 +114,7 @@ export async function postPostgresWorkflow(actor: Actor, raw: unknown): Promise<
       const id = randomUUID();
       try {
         await withPgActor(actor.id, async (client) => {
-          const profile = await client.query("SELECT data_json FROM profiles WHERE user_id=$1", [actor.id]);
-          await client.query(`INSERT INTO applications
-            (id,customer_id,tax_year,filing_type,filing_scope,status,progress,questionnaire_json,taxpayer_json)
-            VALUES($1,$2,$3,$4,$5,'Draft',0,'{}'::jsonb,COALESCE($6::jsonb,'{}'::jsonb))`,
-          [id, actor.id, taxYear, filingType, filingScope, profile.rows[0]?.data_json ? JSON.stringify(profile.rows[0].data_json) : null]);
-          await client.query(`INSERT INTO application_events(id,application_id,actor_id,event_type,to_status,details_json)
-            VALUES($1,$2,$3,'filing.created','Draft',$4::jsonb)`,
-          [randomUUID(), id, actor.id, JSON.stringify({ taxYear })]);
-          await audit(client, actor.id, "filing.created", id, { taxYear });
+          await client.query("SELECT app_create_customer_application($1,$2,$3,$4)", [id, taxYear, filingType, filingScope]);
         });
       } catch (error) {
         if (isUniqueViolation(error)) return NextResponse.json({ error: "A filing of this type already exists for that tax year." }, { status: 409 });
@@ -151,37 +143,11 @@ export async function postPostgresWorkflow(actor: Actor, raw: unknown): Promise<
         return NextResponse.json({ error: "Enter both spouse names or leave both blank." }, { status: 400 });
       }
       const saved = await withPgActor(actor.id, async (client) => {
-        const current = await client.query("SELECT status,tax_year FROM applications WHERE id=$1 AND customer_id=$2 FOR UPDATE", [filingId, actor.id]);
-        const filing = current.rows[0] as { status: string; tax_year: number } | undefined;
-        if (!filing || !["Draft", "In Progress", "Awaiting Customer Documents"].includes(filing.status)) return false;
-        const nextStatus = filing.status === "Draft" ? "In Progress" : filing.status;
-        await client.query(`UPDATE applications SET questionnaire_json=$1::jsonb,status=$2,
-          progress=GREATEST(progress,40),updated_at=now() WHERE id=$3 AND customer_id=$4`,
-        [JSON.stringify(answers), nextStatus, filingId, actor.id]);
-        await client.query("DELETE FROM application_household WHERE application_id=$1", [filingId]);
-        const spouse = household.data.spouse;
-        if (spouse && (spouse.firstName || spouse.lastName)) {
-          await client.query(`INSERT INTO application_household
-            (id,application_id,tax_year,member_type,first_name,last_name,relationship,details_json)
-            VALUES($1,$2,$3,'spouse',$4,$5,'spouse','{}'::jsonb)`,
-          [randomUUID(), filingId, filing.tax_year, spouse.firstName, spouse.lastName]);
-        }
-        for (const dependent of household.data.dependents) {
-          await client.query(`INSERT INTO application_household
-            (id,application_id,tax_year,member_type,first_name,last_name,relationship,details_json)
-            VALUES($1,$2,$3,'dependent',$4,$5,$6,$7::jsonb)`,
-          [randomUUID(), filingId, filing.tax_year, dependent.firstName, dependent.lastName, dependent.relationship, JSON.stringify({ notes: dependent.details })]);
-        }
-        await client.query(`INSERT INTO application_events(id,application_id,actor_id,event_type,from_status,to_status)
-          VALUES($1,$2,$3,'questionnaire.saved',$4,$5)`,
-        [randomUUID(), filingId, actor.id, filing.status, nextStatus]);
-        if (filing.status !== nextStatus) {
-          await client.query(`INSERT INTO application_events(id,application_id,actor_id,event_type,from_status,to_status)
-            VALUES($1,$2,$3,'filing.status_changed',$4,$5)`,
-          [randomUUID(), filingId, actor.id, filing.status, nextStatus]);
-        }
-        await audit(client, actor.id, "questionnaire.saved", filingId);
-        return true;
+        const result = await client.query<{ saved: boolean }>(
+          "SELECT app_save_customer_questionnaire($1,$2::jsonb,$3::jsonb) AS saved",
+          [filingId, JSON.stringify(answers), JSON.stringify(household.data)],
+        );
+        return result.rows[0]?.saved === true;
       });
       return saved
         ? NextResponse.json({ ok: true, message: "Questionnaire answers saved." })
@@ -203,9 +169,8 @@ function text(data: Record<string, unknown>, key: string, maxLength: number): st
 }
 
 async function audit(client: import("pg").PoolClient, actorId: string, action: string, targetId: string, details: Record<string, unknown> = {}) {
-  await client.query("INSERT INTO audit_logs(actor_id,action,target_id,details_json) VALUES($1,$2,$3,$4::jsonb)", [
-    actorId, action, targetId, JSON.stringify(details),
-  ]);
+  await client.query("SELECT set_config('app.user_id',$1,true)", [actorId]);
+  await client.query("SELECT app_write_audit($1,$2,$3::jsonb)", [action, targetId, JSON.stringify(details)]);
 }
 
 function isUniqueViolation(error: unknown): boolean {

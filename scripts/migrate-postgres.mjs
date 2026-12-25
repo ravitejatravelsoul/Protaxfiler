@@ -20,6 +20,7 @@ try {
     version integer PRIMARY KEY,
     applied_at timestamptz NOT NULL DEFAULT now()
   )`);
+  await client.query("GRANT SELECT ON schema_migrations TO protaxfiler_app");
   const directory = path.join(process.cwd(), "postgres", "migrations");
   const migrations = (await readdir(directory)).filter((name) => /^\d{4}_[a-z0-9_]+\.sql$/i.test(name)).sort();
   for (const name of migrations) {
@@ -31,9 +32,6 @@ try {
     try {
       await client.query(sql);
       await client.query("INSERT INTO schema_migrations(version) VALUES($1)", [version]);
-      await client.query("GRANT USAGE ON SCHEMA public TO protaxfiler_app");
-      await client.query("GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA public TO protaxfiler_app");
-      await client.query("GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA public TO protaxfiler_app");
       await client.query("COMMIT");
       console.log(`Applied PostgreSQL migration ${name}`);
     } catch (error) {
@@ -41,8 +39,6 @@ try {
       throw error;
     }
   }
-  await client.query("ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT,INSERT,UPDATE,DELETE ON TABLES TO protaxfiler_app");
-  await client.query("ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE,SELECT ON SEQUENCES TO protaxfiler_app");
 } finally {
   await client.end();
 }

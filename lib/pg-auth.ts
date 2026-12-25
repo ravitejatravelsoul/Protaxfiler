@@ -35,7 +35,7 @@ export async function loginPostgres(email: string, password: string, tokenFactor
   const keyHash = createHash("sha256").update(`login-email:${email}`).digest("hex");
   const now = Math.floor(Date.now() / 1000);
   const rate = await pgQuery<{ failures: number; window_started: string }>(
-    "SELECT failures,window_started FROM auth_rate_limits WHERE key_hash=$1", [keyHash],
+    "SELECT * FROM app_get_auth_failures($1)", [keyHash],
   );
   const existing = rate.rows[0];
   if (existing && now - Number(existing.window_started) < 900 && existing.failures >= 5) {
@@ -48,12 +48,7 @@ export async function loginPostgres(email: string, password: string, tokenFactor
   }>("SELECT * FROM authenticate_user($1)", [email]);
   const user = result.rows[0];
   if (!user || !user.is_active || !verifyPassword(password, user.password_hash)) {
-    await pgQuery(`INSERT INTO auth_rate_limits(key_hash,failures,window_started)
-      VALUES($1,1,$2)
-      ON CONFLICT(key_hash) DO UPDATE SET
-        failures=CASE WHEN EXCLUDED.window_started-auth_rate_limits.window_started<900 THEN auth_rate_limits.failures+1 ELSE 1 END,
-        window_started=CASE WHEN EXCLUDED.window_started-auth_rate_limits.window_started<900 THEN auth_rate_limits.window_started ELSE EXCLUDED.window_started END`,
-    [keyHash, now]);
+    await pgQuery("SELECT * FROM app_record_auth_failure($1,$2)", [keyHash, now]);
     return { status: 401, error: "Invalid email or password." } as const;
   }
   if (user.role !== "customer") {
@@ -67,10 +62,9 @@ export async function loginPostgres(email: string, password: string, tokenFactor
     await client.query("INSERT INTO auth_sessions(token_hash,user_id,expires_at) VALUES($1,$2,$3)", [
       tokenHash, user.id, Math.floor(Date.now() / 1000) + session.maxAge,
     ]);
-    await client.query("DELETE FROM auth_sessions WHERE user_id=$1 AND (expires_at<=$2 OR revoked_at IS NOT NULL)", [user.id, now]);
-    await client.query("INSERT INTO audit_logs(actor_id,action,target_id) VALUES($1,'login.success',$2)", [user.id, user.id]);
+    await client.query("SELECT app_write_audit('login.success',$1,'{}'::jsonb)", [user.id]);
   });
-  await pgQuery("DELETE FROM auth_rate_limits WHERE key_hash=$1", [keyHash]);
+  await pgQuery("SELECT app_clear_auth_failure($1)", [keyHash]);
   return { status: 200, user: { ...user, session } } as const;
 }
 
