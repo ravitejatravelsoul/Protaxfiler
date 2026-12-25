@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { createSessionToken, hashPassword, type Actor } from "@/lib/auth";
 import { setPostgresSessionCookie, sha256 } from "@/lib/pg-auth";
+import { conversationSummaries } from "@/lib/pg-filings";
 import { resetPasswordUrl } from "@/lib/pg-recovery";
 import { pgQuery, withPgActor } from "@/lib/postgres";
 
@@ -38,9 +39,10 @@ export async function getPostgresStaffWorkflow(actor: Actor, resource: string | 
           a.assigned_preparer_id,a.assigned_reviewer_id,a.submitted_at
         FROM applications a JOIN app_filing_contacts() c ON c.application_id=a.id
         ORDER BY a.updated_at DESC LIMIT 300`);
-      return result.rows;
+      const unread = new Map((await conversationSummaries(client, actor)).map((item) => [item.id, item.unread]));
+      return result.rows.map((row) => ({ ...row, unread: unread.get(row.id) ?? 0 }));
     });
-    return NextResponse.json({ applications, tasks: [] });
+    return NextResponse.json({ applications, tasks: [], postgres: true });
   }
   if (resource === "application") {
     const applicationId = z.string().uuid().safeParse(request.nextUrl.searchParams.get("applicationId"));
@@ -54,7 +56,8 @@ export async function getPostgresStaffWorkflow(actor: Actor, resource: string | 
         FROM application_household WHERE application_id=$1 ORDER BY member_type,created_at`, [applicationId.data]);
       const events = await client.query(`SELECT event_type,from_status,to_status,details_json::text AS details_json,created_at
         FROM application_events WHERE application_id=$1 ORDER BY created_at DESC LIMIT 100`, [applicationId.data]);
-      return { application: application.rows[0], household: household.rows, events: events.rows };
+      const targets = await client.query<{ targets: string[] }>("SELECT app_transition_targets($1) AS targets", [applicationId.data]);
+      return { application: application.rows[0], household: household.rows, events: events.rows, allowedTransitions: targets.rows[0].targets };
     }) : null;
     return data
       ? NextResponse.json(data)

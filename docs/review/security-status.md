@@ -1,6 +1,6 @@
 # Security status
 
-The statements below describe SQLite mode. PostgreSQL identity controls and their trust boundary are in [phase-5a3-status.md](./phase-5a3-status.md).
+The statements below describe SQLite mode. PostgreSQL identity controls are in [phase-5a3-status.md](./phase-5a3-status.md); document, workflow and messaging controls, and the trust boundary, are in [phase-5a4-status.md](./phase-5a4-status.md).
 
 ## Local protections implemented
 

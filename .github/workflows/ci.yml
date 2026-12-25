@@ -41,3 +41,66 @@ jobs:
           if-no-files-found: ignore
       - run: npm run build
       - run: npm audit
+
+  postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: protaxfiler
+          POSTGRES_PASSWORD: ci-only-admin
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 3s --health-timeout 3s --health-retries 20
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Create the restricted role and isolated test database
+        env:
+          PGPASSWORD: ci-only-admin
+          APP_DB_USER: protaxfiler_app
+          APP_DB_PASSWORD: ci-only-app
+          POSTGRES_TEST_DB: protaxfiler_test
+        run: |
+          psql -h 127.0.0.1 -U postgres -d protaxfiler -v ON_ERROR_STOP=1 -f infra/postgres/init-app-role.sql
+          cat > .env.local <<'ENV'
+          DATABASE_URL=postgresql://protaxfiler_app:ci-only-app@127.0.0.1:5432/protaxfiler
+          DATABASE_MIGRATION_URL=postgresql://postgres:ci-only-admin@127.0.0.1:5432/protaxfiler
+          DATABASE_TEST_URL=postgresql://protaxfiler_app:ci-only-app@127.0.0.1:5432/protaxfiler_test
+          DATABASE_TEST_MIGRATION_URL=postgresql://postgres:ci-only-admin@127.0.0.1:5432/protaxfiler_test
+          ENABLE_LOCAL_WORKFLOWS=true
+          ENABLE_DEMO_SEED=false
+          ENV
+      - name: Start a local ClamAV daemon
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clamav clamav-daemon
+          sudo systemctl stop clamav-freshclam
+          sudo freshclam
+          sudo systemctl start clamav-daemon
+          timeout 180 sh -c 'until clamdscan --ping 1 >/dev/null 2>&1; do sleep 3; done'
+          # --fdpass lets the daemon read files that only the application user can open.
+          printf '#!/bin/sh\nexec clamdscan --fdpass "$@"\n' > "$RUNNER_TEMP/clamscan"
+          chmod +x "$RUNNER_TEMP/clamscan"
+          echo "PROTAXFILER_CLAMSCAN_PATH=$RUNNER_TEMP/clamscan" >> "$GITHUB_ENV"
+      - run: npm run db:pg:migrate
+      - run: npm run db:pg:migrate:test
+      - run: npm run test:postgres
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e:postgres
+      - name: Upload PostgreSQL browser evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: postgres-evidence-${{ github.run_id }}
+          path: test-results/
+          if-no-files-found: ignore

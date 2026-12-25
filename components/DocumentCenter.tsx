@@ -149,7 +149,7 @@ export default function DocumentCenter() {
           <div className="mt-4 grid gap-4 sm:grid-cols-2">
             <label className="block text-sm font-semibold text-slate-700">Category
               <select name="category" value={category} onChange={(event) => setCategory(event.target.value)} className="mt-2 h-11 w-full rounded-lg border border-slate-300 bg-white px-3">
-                {categories.map((item) => <option key={item}>{item}</option>)}
+                {categories.filter((item) => item !== "Prepared return").map((item) => <option key={item}>{item}</option>)}
               </select>
             </label>
             <label className="block text-sm font-semibold text-slate-700">Requested document (optional)
@@ -182,7 +182,7 @@ export default function DocumentCenter() {
             <div className="mt-3 flex flex-wrap gap-3 text-sm font-semibold">
               {(item.category !== "Prepared return" || item.status === "approved") && <a href={`/api/documents/${item.id}`} className="text-blue-800 underline">Download</a>}
               {item.mime_type.startsWith("image/") && (item.category !== "Prepared return" || item.status === "approved") && <a href={`/api/documents/${item.id}?preview=1`} target="_blank" rel="noreferrer" className="text-blue-800 underline">Preview image</a>}
-              {item.status !== "superseded" && <button type="button" onClick={() => { setReplaceId(item.id); setCategory(item.category); window.scrollTo({ top: 0, behavior: "smooth" }); }} className="text-blue-800 underline">Replace</button>}
+              {item.status !== "superseded" && item.category !== "Prepared return" && <button type="button" onClick={() => { setReplaceId(item.id); setCategory(item.category); window.scrollTo({ top: 0, behavior: "smooth" }); }} className="text-blue-800 underline">Replace</button>}
             </div>
           </li>
         ))}</ul>}

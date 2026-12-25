@@ -32,11 +32,37 @@
         <li><a href="./phase-4-status.md">Phase 4 implementation status, external blockers, and release decision</a></li>
         <li><a href="./phase-5-status.md">Phase 5 infrastructure evidence, CI diagnosis, and release blockers</a></li>
         <li><a href="./phase-5a-status.md">Phase 5A PostgreSQL vertical-slice status, startup, and verification evidence</a></li>
+        <li><a href="./phase-5a3-status.md">Phase 5A.3 PostgreSQL staff authentication and access management</a></li>
+        <li><a href="./phase-5a4-status.md">Phase 5A.4 PostgreSQL tax preparation workflow: routes, statuses, evidence, and blockers</a></li>
         <li><a href="./qa.md">Automated tests, browser evidence, and external blockers</a></li>
         <li><a href="./security-status.md">Security controls and production readiness gaps</a></li>
       </ul>
       <h2>Desktop and mobile screenshots</h2>
       <div class="screenshots">
+        <figure>
+          <a href="./screenshots/postgres-document-vault.png"><img src="./screenshots/postgres-document-vault.png" alt="Document vault in PostgreSQL mode, synthetic data"></a>
+          <figcaption>Document vault (PostgreSQL)</figcaption>
+        </figure>
+        <figure>
+          <a href="./screenshots/postgres-staff-document-review.png"><img src="./screenshots/postgres-staff-document-review.png" alt="Staff document review in PostgreSQL mode, synthetic data"></a>
+          <figcaption>Staff document review (PostgreSQL)</figcaption>
+        </figure>
+        <figure>
+          <a href="./screenshots/postgres-preparation-tasks.png"><img src="./screenshots/postgres-preparation-tasks.png" alt="Preparation tasks in PostgreSQL mode, synthetic data"></a>
+          <figcaption>Preparation tasks (PostgreSQL)</figcaption>
+        </figure>
+        <figure>
+          <a href="./screenshots/postgres-reviewer-correction.png"><img src="./screenshots/postgres-reviewer-correction.png" alt="Reviewer correction in PostgreSQL mode, synthetic data"></a>
+          <figcaption>Reviewer correction (PostgreSQL)</figcaption>
+        </figure>
+        <figure>
+          <a href="./screenshots/postgres-secure-messaging-customer.png"><img src="./screenshots/postgres-secure-messaging-customer.png" alt="Secure messaging in PostgreSQL mode, synthetic data"></a>
+          <figcaption>Secure messaging (PostgreSQL)</figcaption>
+        </figure>
+        <figure>
+          <a href="./screenshots/postgres-customer-return-review.png"><img src="./screenshots/postgres-customer-return-review.png" alt="Customer return review in PostgreSQL mode, synthetic data"></a>
+          <figcaption>Customer return review (PostgreSQL)</figcaption>
+        </figure>
         <figure>
           <a href="./screenshots/homepage-desktop.png"><img src="./screenshots/homepage-desktop.png" alt="Protaxfiler homepage at desktop width"></a>
           <figcaption>Homepage — desktop</figcaption>
@@ -89,7 +115,7 @@
       <h2>Quick review</h2>
       <p>Run <code>npm ci</code>, then <code>npm run dev</code>. Local demo accounts and their shared synthetic password are listed in the guide. Registration and password recovery use local-only links; no email is sent.</p>
       <p>Playwright runs against an isolated temporary database and local server. The documented verification includes unit/schema tests, browser workflows, ESLint, TypeScript, production build, and dependency audits. No authorized staging URL is available.</p>
-      <p class="warning"><strong>Production and staging are blocked.</strong> Managed PostgreSQL, private managed object storage, email/MFA delivery, payments, e-signature, tax calculation and IRS/state filing integrations, and independent security/compliance reviews remain prerequisites. Local synthetic uploads fail closed unless antivirus confirms a clean result.</p>
+      <p class="warning"><strong>Production and staging are blocked.</strong> Managed database hosting, private managed object storage, email/MFA delivery, payments, e-signature, tax calculation and IRS/state filing integrations, and independent security/compliance reviews remain prerequisites. Local synthetic uploads fail closed unless antivirus confirms a clean result.</p>
     </main>
   </body>
 </html>

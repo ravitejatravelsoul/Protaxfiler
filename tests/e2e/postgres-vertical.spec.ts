@@ -81,14 +81,15 @@ test("PostgreSQL customer registration, profile, tax-year application and questi
   await expect(page).toHaveURL(/\/dashboard$/);
   await page.goto("/questionnaire");
   await expect(page.getByLabel("Filing status")).toHaveValue("Single");
-  const unsupportedStatuses = await page.evaluate(async () => {
+  // Recovery requests are limited per address, so every run uses its own.
+  const migratedStatuses = await page.evaluate(async (resetEmail) => {
     const responses = await Promise.all([
       fetch("/api/security"),
       fetch("/api/documents/not-a-real-id"),
       fetch("/api/password-reset", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "request", email: "unused@synthetic.protaxfiler.test" }),
+        body: JSON.stringify({ action: "request", email: resetEmail }),
       }),
       fetch("/api/documents", {
         method: "POST",
@@ -97,9 +98,9 @@ test("PostgreSQL customer registration, profile, tax-year application and questi
       }),
     ]);
     return responses.map((response) => response.status);
-  });
-  // MFA and recovery are migrated; document routes remain disabled.
-  expect(unsupportedStatuses).toEqual([200, 501, 200, 501]);
+  }, `unused-${Date.now()}@synthetic.protaxfiler.test`);
+  // MFA, recovery and document routes are all PostgreSQL-backed: an unknown id and a non-form upload are refused.
+  expect(migratedStatuses).toEqual([200, 404, 200, 400]);
   const sessionStatuses = await page.evaluate(async () => {
     const logout = await fetch("/api/auth", { method: "DELETE" });
     const privateData = await fetch("/api/workflows?resource=filings");

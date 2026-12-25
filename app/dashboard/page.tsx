@@ -8,6 +8,7 @@ import { redirect } from "next/navigation";
 import { connection } from "next/server";
 import { db } from "@/lib/db";
 import { isPostgresRuntime, withPgActor } from "@/lib/postgres";
+import { conversationSummaries } from "@/lib/pg-filings";
 
 export const instant = false;
 
@@ -27,7 +28,15 @@ export default async function DashboardPage() {
           [actor.id],
         ),
       ]);
-      return { profile: profile.rows[0]?.data_json ?? {}, filings: filings.rows };
+      const conversations = await conversationSummaries(client, actor);
+      const requests = await client.query<{ count: number }>(
+        "SELECT count(*)::int AS count FROM document_requests r JOIN applications a ON a.id=r.application_id WHERE a.customer_id=$1 AND r.status='open'",
+        [actor.id],
+      );
+      return {
+        profile: profile.rows[0]?.data_json ?? {}, filings: filings.rows,
+        unread: conversations.reduce((total, item) => total + item.unread, 0), requests: requests.rows[0].count,
+      };
     });
     return (
       <main className="min-h-screen bg-[#f4f7f9]">
@@ -46,6 +55,9 @@ export default async function DashboardPage() {
             <Link href="/new-filing" className="rounded-xl border border-slate-200 bg-white p-5 font-semibold text-blue-800">Create a tax-year application</Link>
             <Link href="/questionnaire" className="rounded-xl border border-slate-200 bg-white p-5 font-semibold text-blue-800">Save and resume questionnaire</Link>
             <Link href="/filings" className="rounded-xl border border-slate-200 bg-white p-5 font-semibold text-blue-800">View tax-year applications</Link>
+            <Link href="/documents" className="rounded-xl border border-slate-200 bg-white p-5 font-semibold text-blue-800">Upload and track documents{data.requests ? ` · ${data.requests} requested` : ""}</Link>
+            <Link href="/messages" className="rounded-xl border border-slate-200 bg-white p-5 font-semibold text-blue-800">Secure messages{data.unread ? ` · ${data.unread} unread` : ""}</Link>
+            <Link href="/filing-review" className="rounded-xl border border-slate-200 bg-white p-5 font-semibold text-blue-800">Review your prepared return</Link>
           </div>
           <section className="mt-8 rounded-xl border border-slate-200 bg-white p-5">
             <h2 className="font-bold text-[#102a43]">Saved PostgreSQL applications</h2>

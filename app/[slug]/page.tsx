@@ -4,7 +4,7 @@ import PortalPreview from "@/components/PortalPreview";
 import { demoPages } from "@/lib/demo-pages";
 import { getActor, type Actor } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { isPostgresRuntime, withPgActor } from "@/lib/postgres";
+import { isPostgresRuntime } from "@/lib/postgres";
 
 export const instant = false;
 
@@ -37,17 +37,9 @@ export default async function DemoPage({ params }: PageProps<"/[slug]">) {
     }
   }
 
-  const messageFilings = slug === "messages" && actor?.role === "customer"
-    ? isPostgresRuntime
-      ? await withPgActor(actor.id, async (client) => {
-          const result = await client.query<{ id: string; tax_year: number; filing_type: string }>(
-            "SELECT id,tax_year,filing_type FROM applications WHERE customer_id=$1 AND assigned_preparer_id IS NOT NULL ORDER BY created_at DESC",
-            [actor!.id],
-          );
-          return result.rows;
-        })
-      : db.prepare("SELECT id,tax_year,filing_type FROM applications WHERE customer_id=? AND assigned_preparer_id IS NOT NULL ORDER BY created_at DESC")
-        .all(actor.id) as Array<{ id: string; tax_year: number; filing_type: string }>
+  const messageFilings = slug === "messages" && actor?.role === "customer" && !isPostgresRuntime
+    ? db.prepare("SELECT id,tax_year,filing_type FROM applications WHERE customer_id=? AND assigned_preparer_id IS NOT NULL ORDER BY created_at DESC")
+      .all(actor.id) as Array<{ id: string; tax_year: number; filing_type: string }>
     : [];
-  return <PortalPreview slug={slug} page={page} actorRole={actor?.role} messageFilings={messageFilings} />;
+  return <PortalPreview slug={slug} page={page} actorRole={actor?.role} messageFilings={messageFilings} postgres={isPostgresRuntime} />;
 }

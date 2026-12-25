@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { AuthorizationError, getActor, recordAudit, requireRole } from "@/lib/auth";
 import { InfectedDocumentError, maximumDocumentBytes, quarantineAndStore, removeStoredDocument, ScannerUnavailableError, validateDocument } from "@/lib/document-storage";
 import { db } from "@/lib/db";
+import { uploadPostgresDocument } from "@/lib/pg-documents";
 import { isPostgresRuntime } from "@/lib/postgres";
 
 const categories = new Set(["W-2", "1099", "1098", "Mortgage interest", "Charitable contributions", "Prepared return", "Other supporting document"]);
@@ -18,9 +19,6 @@ function localMutationAllowed(request: NextRequest): boolean {
 }
 
 export async function POST(request: NextRequest) {
-  if (isPostgresRuntime) {
-    return NextResponse.json({ error: "Document workflows have not yet been migrated to PostgreSQL." }, { status: 501 });
-  }
   if (!localMutationAllowed(request)) return NextResponse.json({ error: "Request origin could not be verified." }, { status: 403 });
   if (process.env.NODE_ENV === "production" || process.env.ENABLE_LOCAL_WORKFLOWS === "false") {
     return NextResponse.json({ error: "Document upload is disabled outside the isolated local demo." }, { status: 503 });
@@ -31,6 +29,7 @@ export async function POST(request: NextRequest) {
   }
   const actor = await getActor();
   if (!actor) return NextResponse.json({ error: "Sign in to continue." }, { status: 401 });
+  if (isPostgresRuntime) return uploadPostgresDocument(actor, request, contentLength);
   try {
     requireRole(actor, ["customer", "tax_preparer"]);
     let form: FormData;

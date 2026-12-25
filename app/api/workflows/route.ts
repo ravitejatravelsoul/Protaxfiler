@@ -8,7 +8,7 @@ import { isPostgresRuntime } from "@/lib/postgres";
 import { getPostgresWorkflow, postPostgresWorkflow } from "@/lib/pg-workflows";
 
 const requestSchema = z.object({
-  action: z.enum(["lead.create", "lead.update", "profile.update", "filing.create", "filing.submit", "filing.assign", "filing.status", "filing.customer-review", "questionnaire.save", "message.create", "support.create", "support.update", "support.reply", "notification.read", "notification.read-all", "notification.preferences", "staff.update", "staff.invite", "staff.revoke-sessions", "staff.reset-mfa", "document.upload", "document.review", "document.request", "task.create", "task.update", "invoice.create", "referral.campaign.create", "referral.update", "referral.approve", "referral.redeem"]),
+  action: z.enum(["lead.create", "lead.update", "profile.update", "filing.create", "filing.submit", "filing.assign", "filing.status", "filing.customer-review", "filing.request-correction", "questionnaire.save", "message.create", "message.read", "support.create", "support.update", "support.reply", "notification.read", "notification.read-all", "notification.preferences", "staff.update", "staff.invite", "staff.revoke-sessions", "staff.reset-mfa", "document.upload", "document.review", "document.request", "task.create", "task.update", "invoice.create", "referral.campaign.create", "referral.update", "referral.approve", "referral.redeem"]),
   data: z.record(z.string(), z.unknown()),
 });
 
@@ -306,7 +306,7 @@ export async function POST(request: NextRequest) {
   const { action, data } = parsed.data;
 
   if (isPostgresRuntime) {
-    if (["lead.create", "document.upload"].includes(action)) {
+    if (action === "lead.create") {
       return NextResponse.json({ error: "This workflow has not yet been migrated to PostgreSQL; no SQLite fallback is available." }, { status: 501 });
     }
     const actor = await getActor();

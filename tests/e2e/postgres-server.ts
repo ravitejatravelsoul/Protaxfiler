@@ -4,20 +4,21 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
 const baseURL = "http://localhost:3101";
+export const testDataDirectory = path.join(os.tmpdir(), "protaxfiler-playwright-postgres");
 const serverEnvironment = {
   ...process.env,
   DATABASE_URL: process.env.DATABASE_TEST_URL,
   NEXT_DIST_DIR: ".next-e2e-postgres",
   ENABLE_DEMO_SEED: "false",
   ENABLE_LOCAL_WORKFLOWS: "true",
-  PROTAXFILER_DATA_DIR: path.join(os.tmpdir(), "protaxfiler-playwright-postgres"),
+  PROTAXFILER_DATA_DIR: testDataDirectory,
 };
 export type ApplicationServer = ChildProcess;
 
-export async function startApplication(): Promise<ChildProcess> {
+export async function startApplication(overrides: Record<string, string> = {}): Promise<ChildProcess> {
   const child = spawn(process.execPath, ["node_modules/next/dist/bin/next", "dev", "--hostname", "localhost", "--port", "3101"], {
     cwd: process.cwd(),
-    env: serverEnvironment,
+    env: { ...serverEnvironment, ...overrides },
     stdio: "ignore",
   });
   const deadline = Date.now() + 120_000;

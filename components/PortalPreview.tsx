@@ -16,6 +16,7 @@ import SupportCenter from "@/components/SupportCenter";
 import AdminOperationsPanel from "@/components/AdminOperationsPanel";
 import AdminCustomerPanel from "@/components/AdminCustomerPanel";
 import AdminStaffPanel from "@/components/AdminStaffPanel";
+import MessageCenter from "@/components/MessageCenter";
 import type { UserRole } from "@/lib/auth";
 import {
   adminNavigation,
@@ -30,6 +31,7 @@ type PortalPreviewProps = {
   page: DemoPageContent;
   actorRole?: UserRole;
   messageFilings?: Array<{ id: string; tax_year: number; filing_type: string }>;
+  postgres?: boolean;
 };
 
 type SavedAction = { action: string; label: string; data: Record<string, string> };
@@ -111,13 +113,15 @@ async function fetchSavedItems(resource: string): Promise<SavedItem[]> {
   return [];
 }
 
-export default function PortalPreview({ slug, page, actorRole, messageFilings = [] }: PortalPreviewProps) {
+export default function PortalPreview({ slug, page, actorRole, messageFilings = [], postgres = false }: PortalPreviewProps) {
   const [confirmation, setConfirmation] = useState("");
   const [actionStatus, setActionStatus] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [savedItems, setSavedItems] = useState<SavedItem[] | null>(null);
   const [loadError, setLoadError] = useState("");
-  const recordResource = slug === "profile" ? "profile"
+  // PostgreSQL conversations are per application and replace the generic message form.
+  const conversations = postgres && slug === "messages" && actorRole === "customer";
+  const recordResource = conversations ? null : slug === "profile" ? "profile"
     : slug === "filings" || slug === "new-filing" ? "filings"
       : slug === "messages" ? "messages"
         : slug === "help" ? null
@@ -300,6 +304,7 @@ export default function PortalPreview({ slug, page, actorRole, messageFilings = 
           )}
 
           {slug === "account-settings" && actorRole && <SecuritySettings />}
+          {conversations && <MessageCenter />}
           {slug === "documents" && actorRole === "customer" && <DocumentCenter />}
           {slug === "questionnaire" && actorRole === "customer" && <TaxQuestionnaire />}
           {slug === "filing-review" && actorRole === "customer" && <FilingReview />}
@@ -323,7 +328,7 @@ export default function PortalPreview({ slug, page, actorRole, messageFilings = 
             </section>
           )}
 
-          {page.fields && slug !== "documents" && slug !== "questionnaire" && slug !== "help" && (
+          {page.fields && !conversations && slug !== "documents" && slug !== "questionnaire" && slug !== "help" && (
             <form onSubmit={handleSubmit} className="mt-7 rounded-xl border border-slate-200 bg-white p-5 md:p-6">
               <h2 className="font-bold text-[#102a43]">{slug === "documents" ? "Document upload unavailable" : slug === "messages" ? "Write a secure message" : page.submitLabel ?? "Demo form"}</h2>
               <div className="mt-5 grid gap-4 sm:grid-cols-2">

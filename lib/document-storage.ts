@@ -3,6 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { dataDirectory } from "@/lib/db";
+import { isPostgresRuntime } from "@/lib/postgres";
 import { scannerConfirmedClean, scannerDetectedThreat } from "@/lib/scanner-verdict.mjs";
 
 export const maximumDocumentBytes = 10 * 1024 * 1024;
@@ -41,7 +42,8 @@ export function validateDocument(bytes: Buffer, claimedType: string): string | n
 }
 
 function storagePaths() {
-  const root = path.resolve(dataDirectory, "private-documents");
+  // PostgreSQL and SQLite records never share a directory, so reconciliation stays safe.
+  const root = path.resolve(dataDirectory, isPostgresRuntime ? "private-documents-postgres" : "private-documents");
   const projectRelative = path.relative(path.resolve(/*turbopackIgnore: true*/ process.cwd()), root);
   if (projectRelative === "" || (!projectRelative.startsWith("..") && !path.isAbsolute(projectRelative))) {
     throw new Error("Private document storage must be outside the application project directory.");
@@ -92,7 +94,8 @@ async function scanFile(filePath: string): Promise<string> {
   let result: { exitCode: number; output: string };
   try {
     result = configuredClam
-      ? await runScanner(command, ["--no-summary", filePath])
+      // The clean verdict requires the "Infected files: 0" summary line.
+      ? await runScanner(command, [filePath])
       : await runScanner(command, ["-Scan", "-ScanType", "3", "-File", filePath, "-DisableRemediation", "-ReturnHR"]);
   } catch {
     throw new ScannerUnavailableError();

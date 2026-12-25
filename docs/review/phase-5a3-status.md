@@ -2,6 +2,8 @@
 
 ## Result: PASS (local, synthetic data only)
 
+> The "Not yet migrated" list below is superseded in part by [Phase 5A.4](./phase-5a4-status.md).
+
 Staff sign-in works in PostgreSQL mode with mandatory authenticator MFA. Production activation remains blocked.
 
 ## Working PostgreSQL identity routes

@@ -2,15 +2,14 @@ import { NextRequest, NextResponse } from "next/server";
 import { getActor, recordAudit } from "@/lib/auth";
 import { readStoredDocument } from "@/lib/document-storage";
 import { db } from "@/lib/db";
+import { downloadPostgresDocument } from "@/lib/pg-documents";
 import { isPostgresRuntime } from "@/lib/postgres";
 
 export async function GET(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  if (isPostgresRuntime) {
-    return NextResponse.json({ error: "Document workflows have not yet been migrated to PostgreSQL." }, { status: 501 });
-  }
   const actor = await getActor();
   if (!actor) return NextResponse.json({ error: "Sign in to continue." }, { status: 401 });
   const { id } = await params;
+  if (isPostgresRuntime) return downloadPostgresDocument(actor, id, request.nextUrl.searchParams.get("preview") === "1");
   const document = db.prepare(`SELECT d.id,d.customer_id,d.application_id,d.object_name,d.mime_type,d.safe_name,d.status,d.category,d.deleted_at,
       a.assigned_preparer_id,a.assigned_reviewer_id
     FROM documents d JOIN applications a ON a.id=d.application_id
