@@ -21,7 +21,8 @@ type PortalPreviewProps = {
   messageFilings?: Array<{ id: string; tax_year: number; filing_type: string }>;
 };
 
-type SavedItem = { title: string; body: string; status?: string };
+type SavedAction = { action: string; label: string; data: Record<string, string> };
+type SavedItem = { title: string; body: string; status?: string; actions?: SavedAction[] };
 
 async function fetchSavedItems(resource: string): Promise<SavedItem[]> {
   const response = await fetch(`/api/workflows?resource=${resource}`, { cache: "no-store" });
@@ -48,6 +49,50 @@ async function fetchSavedItems(resource: string): Promise<SavedItem[]> {
       status: "Saved locally",
     }));
   }
+  if (resource === "support") {
+    return (result.supportRequests ?? []).map((item: { subject: string; body: string; status: string }) => ({
+      title: item.subject,
+      body: item.body,
+      status: item.status,
+    }));
+  }
+  if (resource === "leads") {
+    return (result.leads ?? []).map((item: { id: string; name: string; email: string; service: string; note: string; status: string; assigned_staff_id: string | null; appointment_at: string | null; appointment_timezone: string | null }) => ({
+      title: `${item.name} · ${item.email}`,
+      body: `${item.service} · ${item.note} · Assigned staff: ${item.assigned_staff_id ?? "Unassigned"} · Appointment: ${item.appointment_at ? `${item.appointment_at} ${item.appointment_timezone ?? ""}` : "Not scheduled"} · Lead ID: ${item.id}`,
+      status: item.status,
+    }));
+  }
+  if (resource === "referrals") {
+    const items: SavedItem[] = result.referralCode ? [{ title: "Your referral code", body: result.referralCode, status: "Share only with people you know" }] : [];
+    items.push(...(result.referrals ?? []).map((item: { referred_name: string | null; status: string; id: string; created_at: string }) => ({
+      title: item.referred_name ?? "Referred sign-up",
+      body: `Referral ID ${item.id} · ${new Date(item.created_at).toLocaleDateString()}`,
+      status: item.status,
+    })));
+    items.push(...(result.ledger ?? []).map((item: { entry_type: string; amount: number; note: string; created_at: string }) => ({
+      title: `Ledger ${item.entry_type}`,
+      body: `${item.note} · ${new Date(item.created_at).toLocaleDateString()}`,
+      status: `$${Number(item.amount).toFixed(2)} local credit`,
+    })));
+    return items;
+  }
+  if (resource === "referral-admin") {
+    const campaigns: SavedItem[] = (result.campaigns ?? []).map((item: { id: string; name: string; enabled: number; reward_type: string; reward_value: number }) => ({
+      title: `${item.name} · Campaign ${item.id}`,
+      body: `${item.reward_type} reward: ${item.reward_value} · ${item.enabled ? "Enabled" : "Disabled"}`,
+      status: item.enabled ? "Enabled" : "Disabled",
+    }));
+    const referrals: SavedItem[] = (result.referrals ?? []).map((item: { id: string; status: string; referrer_name: string; referred_name: string | null; campaign_name: string }) => ({
+      title: `${item.referrer_name} referred ${item.referred_name ?? "new customer"}`,
+      body: `${item.campaign_name} · Referral ID ${item.id}`,
+      status: item.status,
+      actions: item.status === "pending"
+        ? [{ action: "referral.update", label: "Qualify", data: { id: item.id, status: "qualified" } }, { action: "referral.update", label: "Reject", data: { id: item.id, status: "rejected" } }]
+        : item.status === "qualified" ? [{ action: "referral.approve", label: "Approve local credit", data: { id: item.id } }] : [],
+    }));
+    return [...campaigns, ...referrals];
+  }
   return [];
 }
 
@@ -57,7 +102,13 @@ export default function PortalPreview({ slug, page, actorRole, messageFilings = 
   const [submitting, setSubmitting] = useState(false);
   const [savedItems, setSavedItems] = useState<SavedItem[] | null>(null);
   const [loadError, setLoadError] = useState("");
-  const recordResource = slug === "profile" ? "profile" : slug === "filings" || slug === "new-filing" ? "filings" : slug === "messages" ? "messages" : null;
+  const recordResource = slug === "profile" ? "profile"
+    : slug === "filings" || slug === "new-filing" ? "filings"
+      : slug === "messages" ? "messages"
+        : slug === "help" ? "support"
+          : slug === "leads" ? "leads"
+            : slug === "referrals" ? "referrals"
+              : slug === "referral-admin" ? "referral-admin" : null;
   const navigation = page.group === "customer"
     ? customerNavigation
     : page.group === "staff"
@@ -89,7 +140,10 @@ export default function PortalPreview({ slug, page, actorRole, messageFilings = 
     "new-filing": "filing.create",
     questionnaire: "questionnaire.save",
     messages: "message.create",
+    help: "support.create",
     documents: "document.upload",
+    leads: "lead.update",
+    "referral-admin": "referral.campaign.create",
   };
 
   useEffect(() => {
@@ -105,6 +159,22 @@ export default function PortalPreview({ slug, page, actorRole, messageFilings = 
     });
     return () => { cancelled = true; };
   }, [recordResource]);
+
+  async function handleSavedAction(savedAction: SavedAction) {
+    setConfirmation("");
+    try {
+      const response = await fetch("/api/workflows", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(savedAction),
+      });
+      const result = await response.json();
+      setConfirmation(result.message ?? result.error ?? "The request could not be completed.");
+      if (response.ok && recordResource) setSavedItems(await fetchSavedItems(recordResource));
+    } catch {
+      setConfirmation("Could not reach the local server. Please try again.");
+    }
+  }
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -210,7 +280,7 @@ export default function PortalPreview({ slug, page, actorRole, messageFilings = 
               {loadError ? <p role="alert" className="mt-3 text-sm text-red-700">{loadError}</p>
                 : savedItems === null ? <p className="mt-3 text-sm text-slate-500">Loading saved records…</p>
                   : savedItems.length === 0 ? <p className="mt-3 text-sm text-slate-500">No saved records yet.</p>
-                    : <ul className="mt-4 space-y-3">{savedItems.map((item, index) => <li key={`${item.title}-${index}`} className="rounded-lg border border-slate-100 p-3"><div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-semibold text-slate-800">{item.title}</h3>{item.status && <span className="text-xs font-semibold text-blue-800">{item.status}</span>}</div><p className="mt-1 break-words text-sm leading-6 text-slate-600">{item.body}</p></li>)}</ul>}
+                    : <ul className="mt-4 space-y-3">{savedItems.map((item, index) => <li key={`${item.title}-${index}`} className="rounded-lg border border-slate-100 p-3"><div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-semibold text-slate-800">{item.title}</h3>{item.status && <span className="text-xs font-semibold text-blue-800">{item.status}</span>}</div><p className="mt-1 break-words text-sm leading-6 text-slate-600">{item.body}</p>{item.actions && item.actions.length > 0 && <div className="mt-3 flex flex-wrap gap-2">{item.actions.map((action) => <button key={`${action.action}-${action.label}`} type="button" onClick={() => void handleSavedAction(action)} className="rounded-lg border border-blue-200 px-3 py-1.5 text-sm font-semibold text-blue-800 hover:bg-blue-50">{action.label}</button>)}</div>}</li>)}</ul>}
             </section>
           )}
 
@@ -227,11 +297,17 @@ export default function PortalPreview({ slug, page, actorRole, messageFilings = 
                     </select>
                   </label>
                 )}
+                {slug === "referral-admin" && (
+                  <label className="flex items-center gap-3 text-sm font-semibold text-slate-700 sm:col-span-2">
+                    <input name="enabled" type="checkbox" value="true" defaultChecked />
+                    Enable this local demo campaign
+                  </label>
+                )}
                 {page.fields.map((field) => (
                   <label key={field} className="block text-sm font-semibold text-slate-700">
                     {field}
-                    {field.toLowerCase().includes("message") || field.toLowerCase().includes("notes") || field.toLowerCase().includes("help") || field.toLowerCase().includes("sources") ? (
-                      <textarea name={field.toLowerCase().includes("help") ? "message" : field.toLowerCase().includes("notes") ? "notes" : field.toLowerCase().includes("sources") ? "incomeSources" : "message"} rows={3} maxLength={4000} className="mt-2 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-normal" placeholder={workflowAction[slug] ? "Use fictional demo data only" : "Preview only"} />
+                    {field.toLowerCase().includes("message") || field.toLowerCase().includes("notes") || field.toLowerCase().includes("internal note") || field.toLowerCase().includes("help") || field.toLowerCase().includes("sources") || field.toLowerCase().includes("terms") ? (
+                      <textarea name={field.toLowerCase().includes("help") ? "message" : field.toLowerCase().includes("internal note") || field.toLowerCase().includes("notes") ? "internalNote" : field.toLowerCase().includes("sources") ? "incomeSources" : field.toLowerCase().includes("terms") ? "terms" : "message"} rows={3} maxLength={field.toLowerCase().includes("internal note") ? 2000 : 4000} className="mt-2 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-normal" placeholder={workflowAction[slug] ? "Use fictional demo data only" : "Preview only"} />
                     ) : field.toLowerCase().includes("file") ? (
                       <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm font-normal text-amber-900">File transfer is disabled; private storage and malware scanning are not configured.</p>
                     ) : field.toLowerCase().includes("tax year") ? (
@@ -250,16 +326,28 @@ export default function PortalPreview({ slug, page, actorRole, messageFilings = 
                       <select name="filingStatus" defaultValue="" className="mt-2 h-11 w-full rounded-lg border border-slate-300 bg-white px-3 font-normal">
                         <option value="" disabled>Select status</option><option>Single</option><option>Married filing jointly</option><option>Married filing separately</option><option>Head of household</option><option>Qualifying surviving spouse</option>
                       </select>
+                    ) : field.toLowerCase().includes("status") ? (
+                      <select name="status" defaultValue="" className="mt-2 h-11 w-full rounded-lg border border-slate-300 bg-white px-3 font-normal">
+                        <option value="" disabled>Select status</option><option>New</option><option>Contacted</option><option>Qualified</option><option>Closed</option>
+                      </select>
+                    ) : field.toLowerCase().includes("reward type") ? (
+                      <select name="rewardType" defaultValue="fixed" className="mt-2 h-11 w-full rounded-lg border border-slate-300 bg-white px-3 font-normal"><option value="fixed">Fixed amount</option><option value="percentage">Percentage of paid invoice</option></select>
+                    ) : field.toLowerCase().includes("qualifying event") ? (
+                      <select name="qualifyingEvent" defaultValue="application_completed" className="mt-2 h-11 w-full rounded-lg border border-slate-300 bg-white px-3 font-normal"><option value="application_completed">Application completed</option><option value="invoice_paid">Invoice paid</option></select>
+                    ) : field.toLowerCase().includes("date and time") ? (
+                      <input name="appointmentAt" type="datetime-local" className="mt-2 h-11 w-full rounded-lg border border-slate-300 bg-white px-3 font-normal"/>
+                    ) : field.toLowerCase().includes("reward value") || field.toLowerCase().includes("maximum rewards") ? (
+                      <input name={field.toLowerCase().includes("reward value") ? "rewardValue" : "maxRewards"} type="number" min={field.toLowerCase().includes("reward value") ? "0.01" : "1"} step={field.toLowerCase().includes("reward value") ? "0.01" : "1"} required={field.toLowerCase().includes("reward value")} className="mt-2 h-11 w-full rounded-lg border border-slate-300 bg-white px-3 font-normal"/>
                     ) : field.toLowerCase().includes("document category") ? (
                       <select name="category" defaultValue="" className="mt-2 h-11 w-full rounded-lg border border-slate-300 bg-white px-3 font-normal">
                         <option value="" disabled>Select category</option><option>W-2</option><option>1099</option><option>1098</option><option>Prior-year return</option><option>Other supporting document</option>
                       </select>
                     ) : (
                       <input
-                        name={field.toLowerCase().includes("first name") ? "firstName" : field.toLowerCase().includes("last name") ? "lastName" : field.toLowerCase().includes("email") ? "email" : field.toLowerCase().includes("phone") ? "phone" : field.toLowerCase().includes("occupation") ? "occupation" : field.toLowerCase().includes("your name") ? "name" : "value"}
+                        name={field.toLowerCase().includes("first name") ? "firstName" : field.toLowerCase().includes("last name") ? "lastName" : field.toLowerCase().includes("email") ? (slug === "leads" ? "staffEmail" : "email") : field.toLowerCase().includes("phone") ? "phone" : field.toLowerCase().includes("occupation") ? "occupation" : field.toLowerCase().includes("your name") ? "name" : field.toLowerCase().includes("lead id") || field.toLowerCase().includes("referral id") ? "id" : field.toLowerCase().includes("time zone") ? "timezone" : field.toLowerCase().includes("subject") ? "subject" : field.toLowerCase().includes("campaign name") ? "name" : "value"}
                         type={field.toLowerCase().includes("email") ? "email" : field.toLowerCase().includes("phone") ? "tel" : "text"}
                         maxLength={field.toLowerCase().includes("email") ? 254 : 160}
-                        required={!field.toLowerCase().includes("phone") && !field.toLowerCase().includes("occupation")}
+                        required={!field.toLowerCase().includes("phone") && !field.toLowerCase().includes("occupation") && !field.toLowerCase().includes("internal note") && !field.toLowerCase().includes("assign staff") && !field.toLowerCase().includes("time zone")}
                         className="mt-2 h-11 w-full rounded-lg border border-slate-300 bg-white px-3 font-normal"
                         placeholder={workflowAction[slug] ? "Fictional demo data only" : "Preview only"}
                       />

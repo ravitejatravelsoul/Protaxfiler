@@ -198,6 +198,12 @@ export const demoPages: Record<string, DemoPageContent> = {
     ],
     notice: "Do not enter card or bank details.",
   },
+  referrals: {
+    group: "customer", eyebrow: "Customer portal", title: "Refer a friend",
+    description: "View your local demo referral code, attributed sign-ups, and any approved demo credits.",
+    cards: [],
+    notice: "Referral credits are local ledger entries only and are not cash, payments, or a promise of a business reward.",
+  },
   notifications: {
     group: "customer", eyebrow: "Customer portal", title: "Notifications",
     description: "Sample in-app notification history for the current filing.",
@@ -218,11 +224,14 @@ export const demoPages: Record<string, DemoPageContent> = {
   },
   help: {
     group: "customer", eyebrow: "Customer portal", title: "Help and support",
-    description: "Find your next step or contact support through the demo message screen.",
+    description: "Create a local support request or contact your assigned professional through secure messages.",
+    fields: ["Subject", "How can we help?"],
+    submitLabel: "Save local support request",
     cards: [
       { title: "I need help with a document", body: "Ask your assigned professional through secure messages.", href: "/messages", action: "Open messages" },
       { title: "I need help with a filing", body: "Review your filing status and questionnaire.", href: "/filings", action: "View filings" },
     ],
+    notice: "Support requests are stored only in this local demo. No email or external support ticket is sent.",
   },
   workspace: {
     group: "staff", eyebrow: "Tax professional workspace", title: "Preparer workspace",
@@ -304,6 +313,22 @@ export const demoPages: Record<string, DemoPageContent> = {
     ],
     links: [{ label: "Manage staff", href: "/staff" }, { label: "Reports and exports", href: "/reports" }, { label: "Audit log", href: "/audit" }, { label: "Website content", href: "/content" }],
   },
+  leads: {
+    group: "admin", eyebrow: "Administration", title: "Lead management",
+    description: "Review local demo inquiries, assign a staff member, and record follow-up status. These controls do not contact leads.",
+    cards: [],
+    fields: ["Lead ID", "Status", "Assign staff email", "Internal note", "Appointment date and time", "Time zone"],
+    submitLabel: "Update lead",
+    notice: "Only administrators can access this page. Appointment details are stored locally and are not sent as invitations.",
+  },
+  "referral-admin": {
+    group: "admin", eyebrow: "Administration", title: "Referral campaigns",
+    description: "Configure a local demo campaign and review referral qualification/credit status.",
+    cards: [],
+    fields: ["Campaign name", "Reward type", "Reward value", "Qualifying event", "Maximum rewards", "Terms"],
+    submitLabel: "Create local campaign",
+    notice: "Local ledger credits are not payments. A percentage reward requires a paid invoice record; this preview has no payment integration.",
+  },
   customers: {
     group: "admin", eyebrow: "Administration", title: "Customer management",
     description: "Fictional customer directory preview. Sensitive identifiers are not shown.",
@@ -378,6 +403,7 @@ export const customerNavigation: DemoLink[] = [
   { label: "Documents", href: "/documents" },
   { label: "Messages", href: "/messages" },
   { label: "Payments", href: "/payments" },
+  { label: "Referrals", href: "/referrals" },
   { label: "Notifications", href: "/notifications" },
   { label: "Account settings", href: "/account-settings" },
   { label: "Help and support", href: "/help" },
@@ -394,6 +420,8 @@ export const adminNavigation: DemoLink[] = [
   { label: "Admin overview", href: "/admin" },
   { label: "Customers", href: "/customers" },
   { label: "Staff and assignments", href: "/staff" },
+  { label: "Leads", href: "/leads" },
+  { label: "Referral campaigns", href: "/referral-admin" },
   { label: "Reports", href: "/reports" },
   { label: "Audit log", href: "/audit" },
   { label: "Website content", href: "/content" },

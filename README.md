@@ -27,9 +27,9 @@ Demo accounts are synthetic and are rejected in production.
 Use the public navigation and sign in with a role-specific account to explore:
 
 - Public pages: `/about`, `/services`, `/how-it-works`, `/checklist`, `/faq`, `/contact`, `/privacy`, `/terms`, `/security`
-- Customer flow: `/dashboard` → `/profile` or `/filings` → `/new-filing` → `/questionnaire` → `/documents` → `/messages` → `/filing-review` → `/authorization` → `/payments`
+- Customer flow: `/dashboard` → `/profile` or `/filings` → `/new-filing` → `/questionnaire` → `/documents` → `/messages` → `/referrals` → `/filing-review` → `/authorization` → `/payments`
 - Staff flow: `/workspace` → `/queue` → `/review` → `/preparation` → `/quality-review` → `/file-confirmation`
-- Admin flow: `/admin` → `/customers`, `/staff`, `/reports`, `/audit`, `/content`
+- Admin flow: `/admin` → `/customers`, `/staff`, `/leads`, `/referral-admin`, `/reports`, `/audit`, `/content`
 
 Profile, filing, questionnaire, secure-message, and public inquiry forms save local demo data. Other pages and actions are still content-only previews. No email is sent. Document upload is disabled because private quarantine storage and malware scanning are not configured. Payment processing, e-signature, return calculation, e-filing, and external tax-authority integrations are not implemented. Never use real customer information or tax documents.
 

@@ -10,9 +10,9 @@
 
 ## Customer (customer role)
 
-`/dashboard`, `/profile`, `/filings`, `/new-filing`, `/questionnaire`, `/documents`, `/messages`, `/filing-review`, `/authorization`, `/payments`, `/notifications`, `/account-settings`, and `/help`.
+`/dashboard`, `/profile`, `/filings`, `/new-filing`, `/questionnaire`, `/documents`, `/messages`, `/referrals`, `/filing-review`, `/authorization`, `/payments`, `/notifications`, `/account-settings`, and `/help`.
 
-Profile, filing creation, questionnaire, and secure-message actions persist local records. `/documents` is disabled. The remaining screens are content previews unless explicitly noted.
+Profile, filing creation, questionnaire, secure-message, referral-ledger viewing, and support-request actions persist local records. `/documents` is disabled. The remaining screens are content previews unless explicitly noted.
 
 ## Staff (tax preparer or reviewer; some content links are preview-only)
 
@@ -22,6 +22,6 @@ These are fictional-content previews. Role gates protect the pages, but their qu
 
 ## Administration (administrator or super-administrator)
 
-`/admin`, `/customers`, `/staff`, `/reports`, `/audit`, and `/content`.
+`/admin`, `/customers`, `/staff`, `/leads`, `/referral-admin`, `/reports`, `/audit`, and `/content`.
 
-These are fictional-content previews. They do not manage real customers or staff and do not expose real operational metrics.
+Lead status/assignment/appointment notes and referral campaign/review/credit actions persist locally. Other pages remain fictional-content previews; they do not manage real customers or staff and do not expose real operational metrics.

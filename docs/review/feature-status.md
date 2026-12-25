@@ -6,12 +6,13 @@
 - Local password hashing with scrypt, signed HTTP-only SameSite cookies, database-backed role lookup, login throttling, audit rows, and local demo account rejection in production.
 - Registration with input validation, unique email handling, generated referral code, referral attribution when a campaign is active, and one-time expiry-bound local email verification.
 - Authenticated role gates for customer, staff, and administrator screens.
-- Persistent customer profile, filing creation, questionnaire answers, message records, public inquiries, and local read views for profile/filings/messages.
+- Persistent customer profile, filing creation, questionnaire answers, message and support records, public inquiries, lead management, referral campaigns, referral qualification and local credit ledger, and read views for customer/admin records.
 - Production-only configuration checks; registration/public inquiries are disabled in production until approved delivery workflows exist.
 
 ## Preview-only or incomplete
 
-- Most staff/admin pages, report cards, queue actions, referral administration/ledger, appointments, support operations, invoice management, and account settings.
+- Most staff pages, admin reports, queue actions, invoice management, and account settings.
+- Lead appointments are local records only; no calendar/email invitation is sent. Referral decisions and credits require administrator review; local ledger entries are not payments.
 - The workflow schema includes structures intended for later work; schema presence does not mean the corresponding user flow is operational.
 - Profile collection is deliberately limited to basic fictional contact fields. No SSNs, identity documents, or tax documents should be entered.
 
