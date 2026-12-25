@@ -15,6 +15,17 @@ Open http://localhost:3000.
 - Customer: `demo@protaxfiler.test` / `demo`
 - Staff/admin demo accounts are also seeded with `demo` passwords.
 
+## Review the navigation and sample flows
+
+The interface is a fictional-data design preview. Use the public navigation and the **Review workspace** links to explore:
+
+- Public pages: `/about`, `/services`, `/how-it-works`, `/checklist`, `/faq`, `/contact`, `/privacy`, `/terms`, `/security`
+- Customer flow: `/dashboard` → `/profile` or `/filings` → `/new-filing` → `/questionnaire` → `/documents` → `/messages` → `/filing-review` → `/authorization` → `/payments`
+- Staff flow: `/workspace` → `/queue` → `/review` → `/preparation` → `/quality-review` → `/file-confirmation`
+- Admin flow: `/admin` → `/customers`, `/staff`, `/reports`, `/audit`, `/content`
+
+Forms and action buttons show a local preview confirmation only; they do not save or transmit data. Never use real customer information or tax documents.
+
 ## Validation
 
 ```bash

@@ -31,7 +31,7 @@ export default function LoginPage() {
     <main className="grid min-h-screen bg-[#f4f7f9] lg:grid-cols-2">
       <section className="hidden flex-col justify-between bg-[#102a43] p-12 text-white lg:flex">
         <Link href="/" className="flex items-center gap-3 text-xl font-bold"><span className="grid h-10 w-10 place-items-center rounded-xl bg-white text-[#102a43]">P</span>Protaxfiler</Link>
-        <div className="max-w-md"><ShieldCheck className="mb-6 text-emerald-300" size={44}/><h1 className="text-4xl font-bold leading-tight">Your tax filing, organized and secure.</h1><p className="mt-5 leading-7 text-slate-300">Sign in to review documents, communicate with your tax professional and track each filing step.</p></div>
+        <div className="max-w-md"><ShieldCheck className="mb-6 text-blue-300" size={44}/><h1 className="text-4xl font-bold leading-tight">Your tax filing, organized and secure.</h1><p className="mt-5 leading-7 text-slate-300">Sign in to review documents, communicate with your tax professional and track each filing step.</p></div>
         <p className="text-sm text-slate-400">© <DynamicYear /> Protaxfiler</p>
       </section>
       <section className="flex items-center justify-center px-6 py-12">
@@ -42,9 +42,9 @@ export default function LoginPage() {
             <label className="block text-sm font-semibold text-slate-700">Email address<input name="email" type="email" required defaultValue="demo@protaxfiler.test" className="mt-2 h-12 w-full rounded-lg border border-slate-300 bg-white px-4 outline-none"/></label>
             <label className="block text-sm font-semibold text-slate-700">Password<div className="relative mt-2"><LockKeyhole className="absolute left-4 top-3.5 text-slate-400" size={18}/><input name="password" type="password" required defaultValue="demo" className="h-12 w-full rounded-lg border border-slate-300 bg-white pl-11 pr-4 outline-none"/></div></label>
             {error && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p>}
-            <button disabled={loading} className="h-12 w-full rounded-lg bg-[#16866b] font-semibold text-white disabled:opacity-60">{loading ? "Signing in…" : "Sign in securely"}</button>
+            <button disabled={loading} className="h-12 w-full rounded-lg bg-[#2563eb] font-semibold text-white hover:bg-[#1d4ed8] disabled:opacity-60">{loading ? "Signing in…" : "Sign in securely"}</button>
           </form>
-          <p className="mt-6 text-center text-sm text-slate-600">New to Protaxfiler? <Link href="/register" className="font-bold text-[#16866b]">Create an account</Link></p>
+          <p className="mt-6 text-center text-sm text-slate-600">New to Protaxfiler? <Link href="/register" className="font-bold text-[#2563eb]">Create an account</Link></p>
           <p className="mt-8 rounded-lg border border-slate-200 bg-white p-4 text-xs leading-5 text-slate-500"><b className="text-slate-700">Demo login:</b> demo@protaxfiler.test / demo</p>
         </div>
       </section>

@@ -14,4 +14,4 @@ body {
   font-family: Arial, Helvetica, sans-serif;
 }
 button, input, textarea, select { font: inherit; }
-:focus-visible { outline: 3px solid #48a78f; outline-offset: 2px; }
+:focus-visible { outline: 3px solid #2563eb; outline-offset: 2px; }
