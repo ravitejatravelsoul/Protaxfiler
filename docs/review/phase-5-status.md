@@ -1,4 +1,6 @@
-# Phase 5 status: infrastructure migration and staging candidate
+# Phase 5 status: pre-Phase 5A baseline evidence
+
+> This records the initial Phase 5 assessment before PostgreSQL implementation. It is historical and superseded by [phase-5a-status.md](./phase-5a-status.md) for current branch state.
 
 ## Result: PARTIAL — Phase 5 acceptance gates not met
 

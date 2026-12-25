@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { cookies } from "next/headers";
 import { db, dataDirectory } from "@/lib/db";
+import { isPostgresRuntime, withPgActor } from "@/lib/postgres";
 
 export const sessionCookieName = "ptf_session";
 const sessionLifetimeSeconds = 60 * 60 * 8;
@@ -50,7 +51,7 @@ export function verifyPassword(password: string, stored: string): boolean {
   return expected.length === actual.length && timingSafeEqual(expected, actual);
 }
 
-export function issueSession(userId: string): { token: string; maxAge: number } {
+export function createSessionToken(userId: string): { token: string; maxAge: number } {
   const maxAge = sessionLifetimeSeconds;
   const payload = Buffer.from(JSON.stringify({
     sub: userId,
@@ -58,7 +59,11 @@ export function issueSession(userId: string): { token: string; maxAge: number } 
     jti: randomBytes(16).toString("base64url"),
   })).toString("base64url");
   const signature = createHmac("sha256", sessionSecret()).update(payload).digest("base64url");
-  const token = `${payload}.${signature}`;
+  return { token: `${payload}.${signature}`, maxAge };
+}
+
+export function issueSession(userId: string): { token: string; maxAge: number } {
+  const { token, maxAge } = createSessionToken(userId);
   db.prepare("INSERT INTO auth_sessions (token_hash,user_id,expires_at) VALUES (?,?,?)")
     .run(createHash("sha256").update(token).digest("hex"), userId, Math.floor(Date.now() / 1000) + maxAge);
   db.prepare("DELETE FROM auth_sessions WHERE expires_at<=? OR revoked_at IS NOT NULL").run(Math.floor(Date.now() / 1000));
@@ -171,9 +176,25 @@ export async function getActor(): Promise<Actor | null> {
   }
   if (actualSignature.length !== expectedSignature.length || !timingSafeEqual(actualSignature, expectedSignature)) return null;
 
+  let session: { sub: string; exp: number };
   try {
-    const session = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as { sub: string; exp: number };
-    if (!session.sub || session.exp <= Math.floor(Date.now() / 1000)) return null;
+    session = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as { sub: string; exp: number };
+  } catch {
+    return null;
+  }
+  if (!session.sub || session.exp <= Math.floor(Date.now() / 1000)) return null;
+  if (isPostgresRuntime) {
+    const tokenHash = createHash("sha256").update(token).digest("hex");
+    return withPgActor(session.sub, async (client) => {
+      const result = await client.query<Actor>(`SELECT u.id,u.email,u.name,u.role
+        FROM auth_sessions s JOIN users u ON u.id=s.user_id
+        WHERE s.token_hash=$1 AND s.user_id=$2 AND s.expires_at>$3
+          AND s.revoked_at IS NULL AND u.is_active`,
+      [tokenHash, session.sub, Math.floor(Date.now() / 1000)]);
+      return result.rows[0] ?? null;
+    });
+  }
+  try {
     const activeSession = db.prepare("SELECT 1 FROM auth_sessions WHERE token_hash=? AND user_id=? AND expires_at>? AND revoked_at IS NULL")
       .get(createHash("sha256").update(token).digest("hex"), session.sub, Math.floor(Date.now() / 1000));
     if (!activeSession) return null;

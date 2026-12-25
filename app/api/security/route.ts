@@ -16,6 +16,7 @@ import {
   verifyTotp,
 } from "@/lib/auth";
 import { db } from "@/lib/db";
+import { isPostgresRuntime } from "@/lib/postgres";
 
 const requestSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("begin-mfa") }),
@@ -34,6 +35,9 @@ function originAllowed(request: NextRequest): boolean {
 }
 
 export async function GET() {
+  if (isPostgresRuntime) {
+    return NextResponse.json({ error: "MFA management has not yet been migrated to PostgreSQL." }, { status: 501 });
+  }
   const actor = await getActor();
   if (!actor) return NextResponse.json({ error: "Sign in to continue." }, { status: 401 });
   try {
@@ -47,6 +51,9 @@ export async function GET() {
 }
 
 export async function POST(request: NextRequest) {
+  if (isPostgresRuntime) {
+    return NextResponse.json({ error: "MFA management has not yet been migrated to PostgreSQL." }, { status: 501 });
+  }
   if (!originAllowed(request)) return NextResponse.json({ error: "Request origin could not be verified." }, { status: 403 });
   let raw: unknown;
   try {

@@ -1,0 +1,26 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: protaxfiler
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:?Set POSTGRES_ADMIN_PASSWORD in infra/postgres/.env}
+      POSTGRES_TEST_DB: protaxfiler_test
+      APP_DB_USER: protaxfiler_app
+      APP_DB_PASSWORD: ${POSTGRES_APP_PASSWORD:?Set POSTGRES_APP_PASSWORD in infra/postgres/.env}
+    ports:
+      - "127.0.0.1:54329:5432"
+    volumes:
+      - protaxfiler-postgres-data:/var/lib/postgresql/data
+      - ./init-app-role.sql:/docker-entrypoint-initdb.d/10-app-role.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d protaxfiler"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+      start_period: 5s
+
+volumes:
+  protaxfiler-postgres-data:
+    name: protaxfiler-postgres-data

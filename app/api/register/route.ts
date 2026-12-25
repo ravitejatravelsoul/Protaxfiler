@@ -3,6 +3,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { hashPassword, recordAudit } from "@/lib/auth";
+import { isPostgresRuntime } from "@/lib/postgres";
+import { registerCustomerPostgres } from "@/lib/pg-auth";
 
 const registerSchema = z.object({
   firstName: z.string().trim().min(1).max(80),
@@ -11,13 +13,6 @@ const registerSchema = z.object({
   password: z.string().min(12).max(128),
   referralCode: z.string().trim().max(32).optional().default(""),
 });
-
-const activeCampaign = db.prepare(`
-  SELECT id FROM referral_campaigns
-  WHERE enabled=1 AND (starts_at IS NULL OR starts_at<=CURRENT_TIMESTAMP)
-    AND (ends_at IS NULL OR ends_at>=CURRENT_TIMESTAMP)
-  ORDER BY created_at DESC LIMIT 1
-`);
 
 export async function POST(request: NextRequest) {
   let raw: unknown;
@@ -35,6 +30,29 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Account creation is disabled until approved verification email delivery is configured." }, { status: 503 });
   }
 
+  if (isPostgresRuntime) {
+    try {
+      const result = await registerCustomerPostgres(parsed.data, new URL(request.url).origin);
+      return NextResponse.json({
+        ok: true,
+        message: "Account created. Verify the local email-capture link before signing in.",
+        verificationUrl: result.verificationUrl,
+        referralCode: result.ownReferralCode,
+      }, { status: 201 });
+    } catch (error) {
+      if (typeof error === "object" && error !== null && "code" in error && error.code === "23505") {
+        return NextResponse.json({ error: "An account with this email already exists." }, { status: 409 });
+      }
+      if (error instanceof Error && "status" in error && error.status === 501) {
+        return NextResponse.json({ error: error.message }, { status: 501 });
+      }
+      console.error("PostgreSQL customer registration failed", {
+        errorName: error instanceof Error ? error.name : "UnknownError",
+      });
+      return NextResponse.json({ error: "PostgreSQL account registration failed." }, { status: 503 });
+    }
+  }
+
   const email = parsed.data.email.toLowerCase();
   const referralCode = parsed.data.referralCode.trim().toUpperCase();
   const existing = db.prepare("SELECT 1 AS found FROM users WHERE email=?").get(email);
@@ -42,6 +60,12 @@ export async function POST(request: NextRequest) {
 
   let referral: { id: string } | undefined;
   if (referralCode) {
+    const activeCampaign = db.prepare(`
+      SELECT id FROM referral_campaigns
+      WHERE enabled=1 AND (starts_at IS NULL OR starts_at<=CURRENT_TIMESTAMP)
+        AND (ends_at IS NULL OR ends_at>=CURRENT_TIMESTAMP)
+      ORDER BY created_at DESC LIMIT 1
+    `);
     const campaign = activeCampaign.get() as { id: string } | undefined;
     const referrer = db.prepare("SELECT id FROM users WHERE referral_code=? AND role='customer'").get(referralCode) as { id: string } | undefined;
     if (!campaign || !referrer) return NextResponse.json({ error: "This referral code is invalid or the campaign is unavailable." }, { status: 400 });

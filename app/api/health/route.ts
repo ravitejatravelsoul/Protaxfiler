@@ -1,9 +1,24 @@
 import { connection, NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
+import { isPostgresRuntime, pgQuery } from "@/lib/postgres";
 
 export async function GET(request: NextRequest) {
   await connection();
   try {
+    if (isPostgresRuntime) {
+      const [database, migration] = await Promise.all([
+        pgQuery<{ healthy: number }>("SELECT 1 AS healthy"),
+        pgQuery<{ version: number | null }>("SELECT MAX(version) AS version FROM schema_migrations"),
+      ]);
+      return NextResponse.json({
+        status: "ok",
+        environment: "local-postgres",
+        database: database.rows[0]?.healthy === 1 ? "postgresql" : "unhealthy",
+        migrationVersion: migration.rows[0]?.version ?? null,
+        readiness: "local-only",
+        restrictedApplicationRole: true,
+      }, { headers: { "Cache-Control": "no-store" } });
+    }
     const database = db.prepare("SELECT 1 AS healthy").get() as { healthy: number };
     const migration = db.prepare("SELECT MAX(version) AS version FROM schema_migrations").get() as { version: number | null };
     const readiness = request.nextUrl.searchParams.get("readiness") === "1";

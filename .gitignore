@@ -18,6 +18,7 @@
 # next.js
 /.next/
 /.next-e2e/
+/.next-e2e-postgres/
 /out/
 
 # production
@@ -36,6 +37,7 @@ yarn-error.log*
 # env files (can opt-in for committing if needed)
 .env*
 !.env.example
+!infra/postgres/env.example
 
 # local SQLite runtime files
 /data/*.sqlite-shm

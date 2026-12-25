@@ -2,6 +2,8 @@ import { createHash } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { recordAudit } from "@/lib/auth";
+import { isPostgresRuntime } from "@/lib/postgres";
+import { verifyEmailPostgres } from "@/lib/pg-auth";
 
 export async function GET(request: NextRequest) {
   const token = request.nextUrl.searchParams.get("token") ?? "";
@@ -10,6 +12,11 @@ export async function GET(request: NextRequest) {
   }
 
   const tokenHash = createHash("sha256").update(token).digest("hex");
+  if (isPostgresRuntime) {
+    const verified = await verifyEmailPostgres(tokenHash);
+    if (!verified) return NextResponse.json({ error: "Verification link is invalid or expired." }, { status: 400 });
+    return verificationRedirect(request);
+  }
   const verification = db.prepare("SELECT user_id,expires_at FROM email_verifications WHERE token_hash=?").get(tokenHash) as
     | { user_id: string; expires_at: number }
     | undefined;
@@ -24,6 +31,10 @@ export async function GET(request: NextRequest) {
   });
   verify();
 
+  return verificationRedirect(request);
+}
+
+function verificationRedirect(request: NextRequest): NextResponse {
   const response = NextResponse.redirect(new URL("/login?verified=1", request.url));
   response.headers.set("Cache-Control", "no-store");
   response.headers.set("Referrer-Policy", "no-referrer");

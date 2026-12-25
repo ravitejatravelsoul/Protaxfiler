@@ -7,6 +7,7 @@ const dataDirectory = path.join(os.tmpdir(), `protaxfiler-playwright-${process.p
 
 export default defineConfig({
   testDir: "./tests/e2e",
+  testIgnore: "**/postgres-vertical.spec.ts",
   fullyParallel: false,
   workers: 1,
   timeout: 120_000,
@@ -24,6 +25,7 @@ export default defineConfig({
     reuseExistingServer: false,
     timeout: 120_000,
     env: {
+      DATABASE_URL: "",
       PROTAXFILER_DATA_DIR: dataDirectory,
       PROTAXFILER_DB_PATH: path.join(dataDirectory, "e2e.sqlite"),
       ENABLE_DEMO_SEED: "true",

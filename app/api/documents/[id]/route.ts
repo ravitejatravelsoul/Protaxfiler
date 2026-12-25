@@ -2,8 +2,12 @@ import { NextRequest, NextResponse } from "next/server";
 import { getActor, recordAudit } from "@/lib/auth";
 import { readStoredDocument } from "@/lib/document-storage";
 import { db } from "@/lib/db";
+import { isPostgresRuntime } from "@/lib/postgres";
 
 export async function GET(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  if (isPostgresRuntime) {
+    return NextResponse.json({ error: "Document workflows have not yet been migrated to PostgreSQL." }, { status: 501 });
+  }
   const actor = await getActor();
   if (!actor) return NextResponse.json({ error: "Sign in to continue." }, { status: 401 });
   const { id } = await params;

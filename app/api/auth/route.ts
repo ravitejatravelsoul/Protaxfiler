@@ -3,7 +3,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { z } from "zod";
 import { db } from "@/lib/db";
-import { decryptMfaSecret, hashPassword, issueSession, recordAudit, revokeSession, sessionCookieName, verifyPassword, verifyTotp } from "@/lib/auth";
+import { createSessionToken, decryptMfaSecret, getActor, hashPassword, issueSession, recordAudit, revokeSession, sessionCookieName, verifyPassword, verifyTotp } from "@/lib/auth";
+import { isPostgresRuntime } from "@/lib/postgres";
+import { loginPostgres, revokePostgresSession, setPostgresSessionCookie } from "@/lib/pg-auth";
 
 const loginSchema = z.object({
   email: z.string().email().max(254),
@@ -33,6 +35,20 @@ export async function POST(request: NextRequest) {
 
   const parsed = loginSchema.safeParse(rawBody);
   if (!parsed.success) return NextResponse.json({ error: "Enter a valid email and password." }, { status: 400 });
+  if (isPostgresRuntime) {
+    try {
+      const result = await loginPostgres(parsed.data.email.trim().toLowerCase(), parsed.data.password, createSessionToken);
+      if (result.status !== 200) return NextResponse.json({ error: result.error, mfaRequired: false }, { status: result.status });
+      const response = NextResponse.json({ ok: true, role: result.user.role, name: result.user.name });
+      setPostgresSessionCookie(response, result.user.session.token, result.user.session.maxAge);
+      return response;
+    } catch (error) {
+      console.error("PostgreSQL authentication failed", {
+        errorName: error instanceof Error ? error.name : "UnknownError",
+      });
+      return NextResponse.json({ error: "PostgreSQL authentication service is unavailable." }, { status: 503 });
+    }
+  }
   const email = parsed.data.email.trim().toLowerCase();
   const clientKey = createHash("sha256").update(`login-email:${email}`).digest("hex");
   const now = Math.floor(Date.now() / 1000);
@@ -101,7 +117,13 @@ export async function POST(request: NextRequest) {
 
 export async function DELETE() {
   const cookieStore = await cookies();
-  revokeSession(cookieStore.get(sessionCookieName)?.value);
+  const token = cookieStore.get(sessionCookieName)?.value;
+  if (isPostgresRuntime && token) {
+    const actor = await getActor();
+    if (actor) await revokePostgresSession(actor.id, token);
+  } else {
+    revokeSession(token);
+  }
   const response = NextResponse.json({ ok: true });
   response.cookies.set(sessionCookieName, "", { httpOnly: true, sameSite: "strict", secure: process.env.NODE_ENV === "production", maxAge: 0, path: "/" });
   return response;

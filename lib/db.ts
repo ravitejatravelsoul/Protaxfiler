@@ -7,14 +7,15 @@ import path from "node:path";
 const dataDirectory = process.env.PROTAXFILER_DATA_DIR ?? path.join(os.homedir(), ".protaxfiler");
 const dbPath = process.env.PROTAXFILER_DB_PATH ?? path.join(dataDirectory, "protaxfiler.sqlite");
 
-fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+function initializeSQLiteDatabase(): Database.Database {
+  fs.mkdirSync(path.dirname(dbPath), { recursive: true });
 
-export const db = new Database(dbPath);
-db.pragma("journal_mode = WAL");
-db.pragma("foreign_keys = ON");
-db.pragma("busy_timeout = 5000");
+  const db = new Database(dbPath);
+  db.pragma("journal_mode = WAL");
+  db.pragma("foreign_keys = ON");
+  db.pragma("busy_timeout = 5000");
 
-db.exec("CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)");
+  db.exec("CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)");
 const migrationsDirectory = path.join(process.cwd(), "migrations");
 const migrationFiles = fs.readdirSync(migrationsDirectory)
   .filter((file) => /^\d{4}_[a-z0-9_]+\.sql$/i.test(file))
@@ -88,5 +89,16 @@ if (hasLegacySeed.total === 0 && process.env.NODE_ENV !== "production" && proces
 
 db.prepare("UPDATE users SET email_verified_at = COALESCE(email_verified_at, CURRENT_TIMESTAMP) WHERE id LIKE '%-demo'").run();
 db.prepare("UPDATE users SET referral_code='DEMO-MARIA' WHERE id='customer-demo' AND referral_code IS NULL").run();
+
+  return db;
+}
+
+export const db: Database.Database = process.env.DATABASE_URL
+  ? new Proxy({} as Database.Database, {
+      get() {
+        throw new Error("SQLite access is disabled while DATABASE_URL selects PostgreSQL runtime mode.");
+      },
+    })
+  : initializeSQLiteDatabase();
 
 export { dataDirectory };

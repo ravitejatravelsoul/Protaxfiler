@@ -4,6 +4,8 @@ import { z } from "zod";
 import { AuthorizationError, getActor, recordAudit, requireRole, revokeUserSessions } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { createNotification } from "@/lib/notifications";
+import { isPostgresRuntime } from "@/lib/postgres";
+import { getPostgresWorkflow, postPostgresWorkflow } from "@/lib/pg-workflows";
 
 const requestSchema = z.object({
   action: z.enum(["lead.create", "lead.update", "profile.update", "filing.create", "filing.submit", "filing.assign", "filing.status", "filing.customer-review", "questionnaire.save", "message.create", "support.create", "support.update", "support.reply", "notification.read", "notification.read-all", "notification.preferences", "staff.update", "document.upload", "document.review", "document.request", "task.create", "task.update", "invoice.create", "referral.campaign.create", "referral.update", "referral.approve", "referral.redeem"]),
@@ -15,6 +17,11 @@ const staffRoles = ["tax_preparer", "tax_reviewer", "administrator", "super_admi
 const adminRoles = ["administrator", "super_administrator"] as const;
 
 export async function GET(request: NextRequest) {
+  if (isPostgresRuntime) {
+    const actor = await getActor();
+    if (!actor) return NextResponse.json({ error: "Sign in to continue." }, { status: 401 });
+    return getPostgresWorkflow(actor, request);
+  }
   const actor = await getActor();
   if (!actor) return NextResponse.json({ error: "Sign in to continue." }, { status: 401 });
   const resource = request.nextUrl.searchParams.get("resource");
@@ -297,6 +304,15 @@ export async function POST(request: NextRequest) {
   const parsed = requestSchema.safeParse(raw);
   if (!parsed.success) return NextResponse.json({ error: "Invalid workflow request." }, { status: 400 });
   const { action, data } = parsed.data;
+
+  if (isPostgresRuntime) {
+    if (["lead.create", "document.upload"].includes(action)) {
+      return NextResponse.json({ error: "This workflow has not yet been migrated to PostgreSQL; no SQLite fallback is available." }, { status: 501 });
+    }
+    const actor = await getActor();
+    if (!actor) return NextResponse.json({ error: "Sign in to continue." }, { status: 401 });
+    return postPostgresWorkflow(actor, { action, data });
+  }
 
   if (action === "lead.create") {
     if (process.env.NODE_ENV === "production" || process.env.ENABLE_LOCAL_WORKFLOWS === "false") {

@@ -7,6 +7,7 @@ import { getActor } from "@/lib/auth";
 import { redirect } from "next/navigation";
 import { connection } from "next/server";
 import { db } from "@/lib/db";
+import { isPostgresRuntime, withPgActor } from "@/lib/postgres";
 
 export const instant = false;
 
@@ -16,6 +17,47 @@ export default async function DashboardPage() {
   if (!actor) redirect("/login?next=%2Fdashboard");
   if (actor.role !== "customer") {
     redirect(actor.role === "tax_preparer" || actor.role === "tax_reviewer" ? "/workspace" : "/admin");
+  }
+  if (isPostgresRuntime) {
+    const data = await withPgActor(actor.id, async (client) => {
+      const [profile, filings] = await Promise.all([
+        client.query<{ data_json: Record<string, unknown> }>("SELECT data_json FROM profiles WHERE user_id=$1", [actor.id]),
+        client.query<{ id: string; tax_year: number; filing_type: string; status: string; progress: number }>(
+          "SELECT id,tax_year,filing_type,status,progress FROM applications WHERE customer_id=$1 ORDER BY tax_year DESC,created_at DESC",
+          [actor.id],
+        ),
+      ]);
+      return { profile: profile.rows[0]?.data_json ?? {}, filings: filings.rows };
+    });
+    return (
+      <main className="min-h-screen bg-[#f4f7f9]">
+        <header className="border-b border-slate-200 bg-white px-6 py-5">
+          <div className="mx-auto flex max-w-5xl items-center justify-between">
+            <Link href="/" className="font-bold text-[#102a43]">Protaxfiler · PostgreSQL local</Link>
+            <SignOutButton />
+          </div>
+        </header>
+        <section className="mx-auto max-w-5xl px-5 py-10">
+          <p className="text-sm font-semibold uppercase tracking-wide text-blue-700">PostgreSQL-backed local workflow</p>
+          <h1 className="mt-2 text-3xl font-bold text-[#102a43]">Welcome back, {actor.name}</h1>
+          <p className="mt-3 text-slate-600">Synthetic data only. Your profile and tax-year records are stored in the local PostgreSQL database.</p>
+          <div className="mt-7 grid gap-4 sm:grid-cols-2">
+            <Link href="/profile" className="rounded-xl border border-slate-200 bg-white p-5 font-semibold text-blue-800">Update profile</Link>
+            <Link href="/new-filing" className="rounded-xl border border-slate-200 bg-white p-5 font-semibold text-blue-800">Create a tax-year application</Link>
+            <Link href="/questionnaire" className="rounded-xl border border-slate-200 bg-white p-5 font-semibold text-blue-800">Save and resume questionnaire</Link>
+            <Link href="/filings" className="rounded-xl border border-slate-200 bg-white p-5 font-semibold text-blue-800">View tax-year applications</Link>
+          </div>
+          <section className="mt-8 rounded-xl border border-slate-200 bg-white p-5">
+            <h2 className="font-bold text-[#102a43]">Saved PostgreSQL applications</h2>
+            {!data.filings.length && <p className="mt-3 text-sm text-slate-600">No applications saved yet.</p>}
+            <ul className="mt-3 divide-y divide-slate-100">
+              {data.filings.map((item) => <li key={item.id} className="py-3"><p className="font-semibold">{item.tax_year} {item.filing_type}</p><p className="text-sm text-slate-600">{item.status} · {item.progress}% complete</p></li>)}
+            </ul>
+            <p className="mt-3 text-xs text-slate-500">Profile contact fields: {Object.keys(data.profile).length}</p>
+          </section>
+        </section>
+      </main>
+    );
   }
   const filings = db.prepare("SELECT id,tax_year,filing_type,status,progress,assigned_preparer_id,updated_at FROM applications WHERE customer_id=? ORDER BY tax_year DESC,created_at DESC")
     .all(actor.id) as Array<{ id: string; tax_year: number; filing_type: string; status: string; progress: number; assigned_preparer_id: string | null; updated_at: string }>;

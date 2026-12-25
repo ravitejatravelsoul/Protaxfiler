@@ -2,6 +2,8 @@
 
 The application uses `/[slug]` for the content, customer, staff, and administrator routes below. Server-side role checks redirect users who do not have access to a portal. API authorization is enforced separately.
 
+Runtime coverage differs by database mode. The default local mode uses the existing SQLite workflows below. When `DATABASE_URL` selects PostgreSQL, only the customer registration/profile/tax-year/questionnaire vertical slice listed in [phase-5a-status.md](./phase-5a-status.md) is migrated; other SQLite-dependent operations are unsupported and must not be assumed to work.
+
 ## Public and authentication
 
 - `/` — redesigned public homepage.

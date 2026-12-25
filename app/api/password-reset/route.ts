@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { hashPassword, recordAudit, revokeUserSessions } from "@/lib/auth";
+import { isPostgresRuntime } from "@/lib/postgres";
 
 const requestSchema = z.object({ action: z.literal("request"), email: z.string().email().max(254) });
 const completeSchema = z.object({ action: z.literal("complete"), token: z.string().min(32).max(128), password: z.string().min(12).max(128) });
@@ -18,6 +19,9 @@ function originAllowed(request: NextRequest): boolean {
 }
 
 export async function POST(request: NextRequest) {
+  if (isPostgresRuntime) {
+    return NextResponse.json({ error: "Password recovery has not yet been migrated to PostgreSQL." }, { status: 501 });
+  }
   if (!originAllowed(request)) return NextResponse.json({ error: "Request origin could not be verified." }, { status: 403 });
   if (process.env.NODE_ENV === "production" || process.env.ENABLE_LOCAL_WORKFLOWS === "false") {
     return NextResponse.json({ error: "Password recovery is unavailable until an approved email delivery workflow is configured." }, { status: 503 });
