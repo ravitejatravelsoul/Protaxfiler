@@ -87,11 +87,13 @@ The browser scenarios are in `tests/e2e/postgres-business.spec.ts`.
 | ClamAV 1.5.5 in an isolated container (real) | A clean PDF passed and the EICAR test file was detected; the application's verdict functions classified both correctly. The signature database was more than 7 days old. |
 | Missing or stand-in scanner (fixture) | Uploads fail closed. |
 
-The full upload path through ClamAV was not run locally. The CI `postgres` job is configured to do that.
+The full upload path through ClamAV was not run locally. The hosted CI jobs run the browser uploads through a ClamAV daemon.
 
 ## CI
 
-The `postgres` job runs the new integration and browser tests. It has not run successfully on GitHub, so it is not evidence yet.
+Hosted on GitHub Actions, [run 51866268185](https://github.com/ravitejatravelsoul/Protaxfiler/actions/runs/51866268185) passed both jobs: `validate` (lint, 4 Node tests, 2 SQLite browser tests, build, audit) and `postgres` (24 integration and 9 browser tests with ClamAV).
+
+No earlier run on this branch had started a job, because GitHub rejected the workflow file (`runner` context in job-level `env`). Once it ran, three problems were fixed: the `validate` job had no malware scanner, and two older browser tests depended on page timing.
 
 ## Screenshots
 
@@ -106,4 +108,4 @@ The `postgres` job runs the new integration and browser tests. It has not run su
 
 ## Outstanding blockers for production
 
-The identity-verification policy above, managed object storage and backups, operated malware scanning, approved email delivery, managed hosting and secrets, retention and deletion policy, a successful hosted CI run, independent security, privacy and legal review, a payment provider, and tax calculation, e-signature and IRS/state filing integrations.
+The identity-verification policy above, managed object storage and backups, operated malware scanning, approved email delivery, managed hosting and secrets, retention and deletion policy, independent security, privacy and legal review, a payment provider, and tax calculation, e-signature and IRS/state filing integrations.
