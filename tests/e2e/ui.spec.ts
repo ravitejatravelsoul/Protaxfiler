@@ -31,7 +31,12 @@ for (const [size, viewport] of Object.entries(sizes)) {
       await expect(page.getByText("Teja's Development").first(), route).toBeAttached();
       await expect(page.getByText(/CEO:|Developer:/), route).toHaveCount(0);
       await loadEverything(page);
-      await expect.poll(() => page.evaluate(() => [...document.images].filter((image) => image.offsetParent && !(image.complete && image.naturalWidth)).map((image) => image.src)), { message: route }).toEqual([]);
+      // A lazy image only loads while near the viewport, so bring each pending one back into view.
+      await expect.poll(() => page.evaluate(() => {
+        const pending = [...document.images].filter((image) => image.offsetParent && !(image.complete && image.naturalWidth));
+        pending[0]?.scrollIntoView({ block: "center", behavior: "instant" });
+        return pending.map((image) => image.src);
+      }), { message: route, timeout: 30_000, intervals: [250] }).toEqual([]);
       expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), route).toBeLessThanOrEqual(0);
       if (size === "mobile" || size === "desktop") await expectAccessible(page, `${route} on ${size}`);
     }
