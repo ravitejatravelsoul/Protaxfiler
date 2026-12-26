@@ -14,7 +14,7 @@ Supplied under `public/images/protaxfiler/`:
 | `service-business.webp` | Homepage services, Services |
 | `service-international.webp` | Homepage services |
 | `consultation.webp` | Homepage consultation, Contact, sign-in, recovery, invitation, MFA |
-| `referral-friends.webp` | Homepage referrals, customer referral page |
+| `referral-friends.webp` | Homepage referrals, public referral page (`/refer-a-friend`) |
 
 Derived from the supplied logo: `logo-protaxfiler-trimmed.png` (transparent margins removed) and `app/favicon.ico`, `app/icon.png`, `app/apple-icon.png` (the document-and-arrow mark).
 
@@ -28,12 +28,25 @@ Midnight Navy `#10243A`, Financial Teal `#008D82`, Soft Mint `#DDF5EF`, Warm Ivo
 
 - **International services** are not in the existing service configuration. The homepage shows the situation and its photograph but says it is not yet a confirmed service.
 - **"Discover your potential tax savings"** is the supplied headline. The application does not calculate tax or savings; the banner above the hero says so.
-- **Referrals** has no separate public page. The homepage section leads to the signed-in referral page, and no reward is promised.
+- **Referrals** has a public page at `/refer-a-friend`. It promises no reward or amount.
 - Service descriptions are samples until the company confirms offerings.
 
 ## Removed
 
 Fictional sample cards on the staff screens and the administration overview, which sat beside real records, and the sidebar that repeated the top navigation.
+
+## Portals
+
+Customer, staff and administrator screens share one frame (`components/portal/PortalShell.tsx`): navigation by role, breadcrumbs, notifications and an account menu. Server-side access checks are unchanged.
+
+- Customer progress is the share of six requirements met from stored records, not a stored percentage.
+- Staff and administrator figures are read-only queries under the existing row-level security.
+- Migration `0013_customer_portal_reads.sql` adds two read-only functions: the assigned preparer's name for a customer's own filings, and the open referral campaign's name, terms and qualifying event (never the reward value).
+- Referrers see a referred person's first name and last initial only.
+- The SQLite demo shows fewer figures: it records no read state for messages, and no referral campaign conditions, support or lead breakdowns on the overview.
+- Actions that remove access or money records now ask for confirmation.
+
+The footer credit is "Teja's Development".
 
 ## Refund example
 
@@ -41,9 +54,9 @@ Three fixed fictional examples, labelled as illustrative. It counts up, changes 
 
 ## Verification
 
-`tests/e2e/ui.spec.ts` covers: every public and authentication route at 390, 820 and 1440 pixels (logo, credits, images, no sideways scroll, no console errors), image and favicon loading, homepage link destinations, keyboard use of the mobile menu, the refund animation, reduced motion, the journey animation, and customer, staff and administrator screens at phone width.
+`tests/e2e/ui.spec.ts` covers public and sign-in routes at 360, 390, 768, 820, 1024 and 1440 pixels, with an automated accessibility scan (axe, WCAG A/AA) at 390 and 1440. `tests/e2e/postgres-portal.spec.ts` builds synthetic records and checks every portal screen at five widths, the same scan, keyboard use and where summaries lead. Screenshots from it are in [screenshots/final/](./screenshots/final/).
 
-These are Chromium checks. Other browsers, real devices and screen readers were not tested.
+Chromium runs every suite. Firefox and WebKit run the public, profile and portal journeys in CI. WebKit cannot start on the Windows development machine (a system library is missing), so it is checked only in CI. Real devices and screen readers were not tested.
 
 Regenerate screenshots with a demo server on port 3200: `node scripts/capture-ui.mjs after`.
 

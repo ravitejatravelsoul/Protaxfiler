@@ -64,7 +64,7 @@ export default function Home() {
         </p>
 
         <section className="overflow-hidden bg-ivory">
-          <div className="shell grid items-center gap-12 py-12 lg:grid-cols-[0.92fr_1.08fr] lg:py-20">
+          <div className="shell grid items-center gap-12 py-12 lg:grid-cols-[0.92fr_1.08fr] lg:py-14 lg:py-20">
             <div>
               <p className="eyebrow">Professional tax preparation, organized</p>
               <h1 className="mt-5 text-[2.6rem] font-semibold leading-[1.02] text-navy sm:text-6xl xl:text-[4.4rem]">Make tax season <em className="text-brand-600">work for you.</em></h1>
@@ -102,7 +102,7 @@ export default function Home() {
           </div>
         </section>
 
-        <section id="services" className="shell scroll-mt-24 py-20">
+        <section id="services" className="shell scroll-mt-24 py-14 lg:py-20">
           <div className="max-w-2xl">
             <p className="eyebrow">Services</p>
             <h2 className="display mt-3 text-4xl font-semibold text-navy md:text-5xl">Start from your situation.</h2>
@@ -125,7 +125,7 @@ export default function Home() {
           </div>
         </section>
 
-        <section id="process" className="scroll-mt-24 bg-ivory py-20">
+        <section id="process" className="scroll-mt-24 bg-ivory py-14 lg:py-20">
           <div className="shell">
             <p className="eyebrow">Your filing journey</p>
             <h2 className="display mt-3 max-w-xl text-4xl font-semibold text-navy md:text-5xl">Four steps, always visible.</h2>
@@ -134,7 +134,7 @@ export default function Home() {
           </div>
         </section>
 
-        <section className="shell grid items-center gap-12 py-20 lg:grid-cols-[0.8fr_1.2fr]">
+        <section className="shell grid items-center gap-12 py-14 lg:py-20 lg:grid-cols-[0.8fr_1.2fr]">
           <div>
             <p className="eyebrow">Customer portal</p>
             <h2 className="display mt-3 text-4xl font-semibold text-navy">Your filing at a glance.</h2>
@@ -166,7 +166,7 @@ export default function Home() {
           </figure>
         </section>
 
-        <section className="border-y border-navy/10 bg-mint/50 py-20">
+        <section className="border-y border-navy/10 bg-mint/50 py-14 lg:py-20">
           <div className="shell">
             <div className="flex flex-wrap items-end justify-between gap-4">
               <div><p className="eyebrow">Document checklist</p><h2 className="display mt-3 text-4xl font-semibold text-navy">What you may need.</h2></div>
@@ -186,7 +186,7 @@ export default function Home() {
           </div>
         </section>
 
-        <section className="shell grid items-center gap-10 py-20 lg:grid-cols-2">
+        <section className="shell grid items-center gap-10 py-14 lg:py-20 lg:grid-cols-2">
           <Image src={consultation} alt="A tax professional talking through documents with a client" sizes="(min-width: 1024px) 600px, 100vw" placeholder="blur" className="h-auto w-full rounded-xl" />
           <div>
             <p className="eyebrow">Professional consultation</p>
@@ -197,19 +197,20 @@ export default function Home() {
           </div>
         </section>
 
-        <section className="bg-ivory py-20">
+        <section className="bg-ivory py-14 lg:py-20">
           <div className="shell grid items-center gap-10 lg:grid-cols-[1fr_1.15fr]">
             <div>
               <p className="eyebrow">Refer a friend</p>
               <h2 className="display mt-3 text-4xl font-semibold text-navy">Know someone facing tax season?</h2>
               <p className="mt-4 leading-7 text-slate-700">Your account has a personal referral code and shows who signed up with it. Credit applies only if the company enables a campaign; no reward is promised.</p>
               <Link href="/referrals" className="btn btn-secondary mt-7">Find your referral code</Link>
+              <Link href="/refer-a-friend" className="ml-4 mt-6 inline-block text-sm font-extrabold text-brand-700 underline">How referrals work</Link>
             </div>
             <Image src={referral} alt="Three friends looking at a phone together in a café" sizes="(min-width: 1024px) 640px, 100vw" placeholder="blur" className="h-auto w-full rounded-xl" />
           </div>
         </section>
 
-        <section id="faq" className="shell grid scroll-mt-24 gap-12 py-20 lg:grid-cols-[0.75fr_1.25fr]">
+        <section id="faq" className="shell grid scroll-mt-24 gap-12 py-14 lg:py-20 lg:grid-cols-[0.75fr_1.25fr]">
           <div>
             <p className="eyebrow">Resources and FAQ</p>
             <h2 className="display mt-3 text-4xl font-semibold text-navy">Read before you begin.</h2>

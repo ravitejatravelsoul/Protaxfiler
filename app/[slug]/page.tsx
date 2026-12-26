@@ -41,5 +41,5 @@ export default async function DemoPage({ params }: PageProps<"/[slug]">) {
     ? db.prepare("SELECT id,tax_year,filing_type FROM applications WHERE customer_id=? AND assigned_preparer_id IS NOT NULL ORDER BY created_at DESC")
       .all(actor.id) as Array<{ id: string; tax_year: number; filing_type: string }>
     : [];
-  return <PortalPreview slug={slug} page={page} actorRole={actor?.role} messageFilings={messageFilings} postgres={isPostgresRuntime} />;
+  return <PortalPreview slug={slug} page={page} actorRole={actor?.role} actorName={actor?.name} messageFilings={messageFilings} postgres={isPostgresRuntime} />;
 }

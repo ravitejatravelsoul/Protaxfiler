@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import MessageCenter from "@/components/MessageCenter";
 import Pager, { SearchBox, type PageInfo } from "@/components/Pager";
 import type { UserRole } from "@/lib/auth";
+import { useHydrated } from "@/lib/use-hydrated";
 
 type FilingSummary = {
   id: string;
@@ -25,12 +26,17 @@ type HistoryRow = { event_type: string; from_status: string | null; to_status: s
 type RequestRow = { id: string; category: string; instructions: string; status: string; cancel_reason: string | null };
 type HouseholdRow = { member_type: string; first_name: string; last_name: string; relationship: string; details_json: string };
 
+const stages = ["Draft", "Submitted", "In Preparation", "Awaiting Customer Documents", "Ready for Quality Review", "In Quality Review", "Needs Preparation Changes", "Ready for Customer Review", "Customer Acknowledged Review", "On Hold", "Cancelled", "Completed"];
+
 export default function StaffWorkflowPanel({ role }: { role: UserRole }) {
   const isAdmin = role === "administrator" || role === "super_administrator";
   const [applications, setApplications] = useState<FilingSummary[]>([]);
   const [applicationId, setApplicationId] = useState("");
   const [queuePage, setQueuePage] = useState(1);
   const [queueSearch, setQueueSearch] = useState("");
+  const [queueStatus, setQueueStatus] = useState("");
+  const [queueSort, setQueueSort] = useState("updated:desc");
+  const ready = useHydrated();
   const [queueInfo, setQueueInfo] = useState<PageInfo | null>(null);
   const [application, setApplication] = useState<ApplicationDetails | null>(null);
   const [household, setHousehold] = useState<HouseholdRow[]>([]);
@@ -60,12 +66,13 @@ export default function StaffWorkflowPanel({ role }: { role: UserRole }) {
   const [checklistVerified, setChecklistVerified] = useState(false);
 
   const fetchQueue = useCallback(async (include: string) => {
-    const parameters = new URLSearchParams({ resource: "queue", page: String(queuePage), q: queueSearch, include });
+    const [sort, dir] = queueSort.split(":");
+    const parameters = new URLSearchParams({ resource: "queue", page: String(queuePage), q: queueSearch, status: queueStatus, sort, dir, include });
     const response = await fetch(`/api/workflows?${parameters}`, { cache: "no-store" });
     const result = await response.json();
     if (!response.ok) throw new Error(result.error ?? "Could not load assigned applications.");
     return { rows: (result.applications ?? []) as FilingSummary[], info: (result.pagination ?? null) as PageInfo | null };
-  }, [queuePage, queueSearch]);
+  }, [queuePage, queueSearch, queueStatus, queueSort]);
 
   const loadQueue = useCallback(async () => {
     const { rows, info } = await fetchQueue(applicationId);
@@ -101,10 +108,16 @@ export default function StaffWorkflowPanel({ role }: { role: UserRole }) {
   }, [applicationId]);
 
   useEffect(() => {
+    // Summary figures link here with a stage already chosen.
+    const linked = new URLSearchParams(window.location.search).get("status");
+    if (linked) void Promise.resolve().then(() => setQueueStatus(linked));
+  }, []);
+
+  useEffect(() => {
     let active = true;
     // Reports and the customer directory link straight to one filing.
     const linked = new URLSearchParams(window.location.search).get("applicationId") ?? "";
-    const include = queuePage === 1 && !queueSearch ? linked : "";
+    const include = queuePage === 1 && !queueSearch && !queueStatus ? linked : "";
     fetchQueue(include).then(({ rows, info }) => {
       if (!active) return;
       setApplications(rows);
@@ -114,7 +127,7 @@ export default function StaffWorkflowPanel({ role }: { role: UserRole }) {
       if (active) setError(reason instanceof Error ? reason.message : "Could not load the queue.");
     });
     return () => { active = false; };
-  }, [fetchQueue, queuePage, queueSearch]);
+  }, [fetchQueue, queuePage, queueSearch, queueStatus]);
 
   useEffect(() => {
     if (!applicationId) return;
@@ -190,6 +203,13 @@ export default function StaffWorkflowPanel({ role }: { role: UserRole }) {
     }
   }
 
+  // The SQLite demo returns the whole queue, so filtering and sorting happen here; PostgreSQL does both on the server.
+  const [sortKey, sortDir] = queueSort.split(":");
+  const key = sortKey === "customer" ? "customer_name" : sortKey === "year" ? "tax_year" : sortKey === "status" ? "status" : null;
+  const visible = queueInfo ? applications : applications
+    .filter((item) => !queueStatus || item.status === queueStatus || item.id === applicationId)
+    .sort((a, b) => key ? String(a[key]).localeCompare(String(b[key])) * (sortDir === "asc" ? 1 : -1) : 0);
+
   const canPrepare = !postgres || role === "tax_preparer" || isAdmin;
   const canUploadReturn = role === "tax_preparer" && (!postgres || ["In Preparation", "Needs Preparation Changes"].includes(application?.status ?? ""));
   const possibleStatuses = postgres
@@ -211,10 +231,22 @@ export default function StaffWorkflowPanel({ role }: { role: UserRole }) {
       <section className="rounded-xl border border-slate-200 bg-white p-5 md:p-6">
         <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-bold text-navy">Assigned tax applications</h2><p className="mt-1 text-sm text-slate-600">Only your assigned preparer/reviewer applications are available here.</p></div><button type="button" onClick={() => void loadQueue()} className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold">Refresh queue</button></div>
         {queueInfo && <div className="mt-4"><SearchBox label="Find an application (customer or tax year)" onSearch={(value) => { setQueueSearch(value); setQueuePage(1); }} /></div>}
-        {applications.length === 0 ? <p className="mt-4 rounded-lg bg-slate-50 p-4 text-sm text-slate-600">No applications are currently assigned to this workspace.</p> : (
+        <div className="mt-4 grid gap-3 sm:grid-cols-2">
+          <label className="block text-sm font-semibold text-slate-700">Stage filter
+            <select value={queueStatus} disabled={!ready} onChange={(event) => { setQueueStatus(event.target.value); setQueuePage(1); }} className="mt-2 h-11 w-full rounded-lg border border-slate-300 bg-white px-3 font-normal">
+              <option value="">All stages</option>{stages.map((item) => <option key={item}>{item}</option>)}
+            </select>
+          </label>
+          <label className="block text-sm font-semibold text-slate-700">Sort by
+            <select value={queueSort} disabled={!ready} onChange={(event) => { setQueueSort(event.target.value); setQueuePage(1); }} className="mt-2 h-11 w-full rounded-lg border border-slate-300 bg-white px-3 font-normal">
+              <option value="updated:desc">Recently updated</option><option value="customer:asc">Customer name</option><option value="year:desc">Tax year, newest</option><option value="status:asc">Stage</option>
+            </select>
+          </label>
+        </div>
+        {visible.length === 0 ? <p className="mt-4 rounded-lg bg-slate-50 p-4 text-sm text-slate-600">{queueStatus ? "No applications are at this stage." : "No applications are currently assigned to this workspace."}</p> : (
           <label className="mt-4 block text-sm font-semibold text-slate-700">Application
             <select value={applicationId} onChange={(event) => setApplicationId(event.target.value)} className="mt-2 h-11 w-full rounded-lg border border-slate-300 bg-white px-3">
-              {applications.map((item) => <option key={item.id} value={item.id}>{item.tax_year} · {item.customer_name} · {item.status}{item.unread ? ` · ${item.unread} unread` : ""}</option>)}
+              {visible.map((item) => <option key={item.id} value={item.id}>{item.tax_year} · {item.customer_name} · {item.status}{item.unread ? ` · ${item.unread} unread` : ""}</option>)}
             </select>
           </label>
         )}
@@ -269,7 +301,7 @@ export default function StaffWorkflowPanel({ role }: { role: UserRole }) {
 
           {canUploadReturn && <form onSubmit={(event) => void uploadPreparedReturn(event)} className="rounded-xl border border-slate-200 bg-white p-5">
             <h2 className="font-bold text-navy">Upload prepared customer copy</h2><p className="mt-1 text-sm text-slate-600">The return must be scanned and independently reviewed before the customer can access it. No e-file is submitted.</p>
-            <input name="file" type="file" accept="application/pdf,image/jpeg,image/png,.pdf,.jpg,.jpeg,.png" required className="mt-3 block w-full rounded-lg border border-slate-300 p-3 text-sm"/>
+            <input name="file" type="file" aria-label="Prepared return file" accept="application/pdf,image/jpeg,image/png,.pdf,.jpg,.jpeg,.png" required className="mt-3 block w-full rounded-lg border border-slate-300 p-3 text-sm"/>
             <button disabled={busy} className="mt-3 rounded-lg bg-brand-600 px-4 py-2.5 text-sm font-semibold text-white">Upload prepared return</button>
           </form>}
 
@@ -287,7 +319,7 @@ export default function StaffWorkflowPanel({ role }: { role: UserRole }) {
             <label className="mt-3 block text-sm font-semibold text-slate-700">Cancellation reason (shown to the customer)<input value={cancelReason} onChange={(event) => setCancelReason(event.target.value)} maxLength={1000} className="mt-2 h-11 w-full rounded-lg border border-slate-300 px-3 font-normal"/></label>
             <ul className="mt-3 space-y-2">{requests.map((item) => <li key={item.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-slate-50 p-3 text-sm">
               <span><strong>{item.category}</strong> · {item.instructions} · {item.status}{item.cancel_reason ? ` · ${item.cancel_reason}` : ""}</span>
-              {item.status === "open" && <button type="button" disabled={busy} onClick={() => void post("document.request-cancel", { requestId: item.id, reason: cancelReason }).then((saved) => { if (saved) setCancelReason(""); })} className="rounded-lg border border-red-200 px-3 py-2 font-semibold text-red-800">Cancel request</button>}
+              {item.status === "open" && <button type="button" disabled={busy} onClick={() => { if (window.confirm(`Cancel the ${item.category} request? The customer will see your reason.`)) void post("document.request-cancel", { requestId: item.id, reason: cancelReason }).then((saved) => { if (saved) setCancelReason(""); }); }} className="rounded-lg border border-red-200 px-3 py-2 font-semibold text-red-800">Cancel request</button>}
             </li>)}</ul>
           </section>}
 

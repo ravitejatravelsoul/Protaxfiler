@@ -1,9 +1,13 @@
 // Public and authentication screens: branding, images, navigation, layout and hero motion.
 import { expect, test, type Page } from "@playwright/test";
+import { expectAccessible } from "../support/accessibility";
 
-const publicRoutes = ["/", "/about", "/services", "/how-it-works", "/checklist", "/faq", "/contact", "/privacy", "/terms", "/security",
+const publicRoutes = ["/", "/about", "/services", "/how-it-works", "/checklist", "/faq", "/contact", "/privacy", "/terms", "/security", "/refer-a-friend",
   "/login", "/register", "/forgot-password", "/reset-password", "/accept-invitation"];
-const sizes = { mobile: { width: 390, height: 844 }, tablet: { width: 820, height: 1180 }, desktop: { width: 1440, height: 900 } };
+const sizes = {
+  "small phone": { width: 360, height: 740 }, mobile: { width: 390, height: 844 }, "small tablet": { width: 768, height: 1024 },
+  tablet: { width: 820, height: 1180 }, laptop: { width: 1024, height: 768 }, desktop: { width: 1440, height: 900 },
+};
 
 const collectErrors = (page: Page) => {
   const errors: string[] = [];
@@ -24,11 +28,12 @@ for (const [size, viewport] of Object.entries(sizes)) {
     for (const route of publicRoutes) {
       expect((await page.goto(route))?.status(), route).toBe(200);
       await expect(page.getByRole("img", { name: "Protaxfiler" }).first(), route).toBeVisible();
-      await expect(page.getByText("CEO: Boddu Naga Malleswara Rao").first(), route).toBeAttached();
-      await expect(page.getByText("Developer: Raviteja Vemulapelli").first(), route).toBeAttached();
+      await expect(page.getByText("Teja's Development").first(), route).toBeAttached();
+      await expect(page.getByText(/CEO:|Developer:/), route).toHaveCount(0);
       await loadEverything(page);
       await expect.poll(() => page.evaluate(() => [...document.images].filter((image) => image.offsetParent && !(image.complete && image.naturalWidth)).map((image) => image.src)), { message: route }).toEqual([]);
       expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), route).toBeLessThanOrEqual(0);
+      if (size === "mobile" || size === "desktop") await expectAccessible(page, `${route} on ${size}`);
     }
     expect(errors).toEqual([]);
   });
@@ -69,6 +74,7 @@ test("the mobile menu opens and closes from the keyboard", async ({ page }) => {
   const menu = page.getByRole("navigation", { name: "Mobile navigation" });
   const toggle = page.getByRole("button", { name: "Open menu" });
   await expect(menu).toBeHidden();
+  await expect(toggle).toBeEnabled();
   await toggle.focus();
   await page.keyboard.press("Enter");
   await expect(menu).toBeVisible();
@@ -103,6 +109,7 @@ test("the refund example counts up, switches, pauses and stays labelled as ficti
 test("reduced motion shows final values at once, without automatic movement", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/");
+  await page.waitForLoadState("networkidle");
   const card = page.getByTestId("refund-showcase");
   await expect(card.getByTestId("refund-total")).toHaveText("$2,450", { timeout: 2_000 });
   await expect(card.getByRole("button", { name: "Pause animation" })).toHaveCount(0);
@@ -142,4 +149,15 @@ test("customer, staff and administrator screens are branded and fit a phone", as
     expect(errors).toEqual([]);
     await context.close();
   }
+});
+
+test("forms sent before the page is interactive cannot put credentials in the address", async ({ browser }) => {
+  const context = await browser.newContext({ javaScriptEnabled: false });
+  const page = await context.newPage();
+  for (const [route, button] of [["/login", "Sign in securely"], ["/register", "Create account"], ["/forgot-password", "Create local recovery link"]]) {
+    await page.goto(`http://localhost:3100${route}`);
+    await expect(page.getByRole("button", { name: button }), route).toBeDisabled();
+    await expect(page.locator("main form, form").first(), route).toHaveAttribute("method", "post");
+  }
+  await context.close();
 });

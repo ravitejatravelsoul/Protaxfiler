@@ -43,6 +43,10 @@ jobs:
           echo "PROTAXFILER_CLAMSCAN_PATH=$RUNNER_TEMP/clamscan" >> "$GITHUB_ENV"
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e
+      # The same public, sign-in, profile and layout journeys in the other two engines.
+      - run: npx playwright install --with-deps firefox webkit
+      - run: PLAYWRIGHT_BROWSER=firefox npx playwright test ui.spec profile.spec --output=test-results/firefox
+      - run: PLAYWRIGHT_BROWSER=webkit npx playwright test ui.spec profile.spec --output=test-results/webkit
       - name: Upload browser evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -115,6 +119,10 @@ jobs:
       - run: npm run test:storage
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e:postgres
+      # The three portals again in the other two engines.
+      - run: npx playwright install --with-deps firefox webkit
+      - run: PLAYWRIGHT_BROWSER=firefox npm run test:e2e:postgres -- postgres-portal --output=test-results/postgres-firefox
+      - run: PLAYWRIGHT_BROWSER=webkit npm run test:e2e:postgres -- postgres-portal --output=test-results/postgres-webkit
       - name: Upload PostgreSQL browser evidence
         if: always()
         uses: actions/upload-artifact@v4

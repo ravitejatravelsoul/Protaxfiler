@@ -41,7 +41,7 @@ export default function MfaRecoveryPanel() {
           <p className="mt-1 text-xs text-slate-500">Requested by {item.requested_by_name} · {formatTime(item.requested_at)}{item.decided_by_name ? ` · Decided by ${item.decided_by_name}` : ""}</p>
           {item.status === "pending" && <div className="mt-2 flex flex-wrap gap-2">
             {data.canApprove && item.requested_by !== data.actorId
-              ? <button type="button" disabled={busy} onClick={() => void post("mfa-recovery.decide", { id: item.id, approve: true })} className={secondary}>Approve and remove old credentials</button>
+              ? <button type="button" disabled={busy} onClick={() => { if (window.confirm("Approve recovery? The old authenticator, password and sessions are removed.")) void post("mfa-recovery.decide", { id: item.id, approve: true }); }} className={secondary}>Approve and remove old credentials</button>
               : <span className="text-xs text-slate-500">A different super-administrator must approve.</span>}
             <button type="button" disabled={busy} onClick={() => void post("mfa-recovery.decide", { id: item.id, approve: false })} className={danger}>Reject</button>
           </div>}

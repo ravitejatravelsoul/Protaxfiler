@@ -3,8 +3,12 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import Image, { type StaticImageData } from "next/image";
-import { ArrowLeft, ArrowRight, Bell, LayoutDashboard, ShieldCheck } from "lucide-react";
-import Logo from "@/components/brand/Logo";
+import { ArrowLeft, ArrowRight, ShieldCheck } from "lucide-react";
+import PortalShell from "@/components/portal/PortalShell";
+import StaffOverview from "@/components/portal/StaffOverview";
+import AdminOverview from "@/components/portal/AdminOverview";
+import ReferralShare from "@/components/portal/ReferralShare";
+import { useHydrated } from "@/lib/use-hydrated";
 import SiteFooter from "@/components/site/SiteFooter";
 import SiteHeader from "@/components/site/SiteHeader";
 import consultation from "@/public/images/protaxfiler/consultation.webp";
@@ -12,8 +16,6 @@ import hero from "@/public/images/protaxfiler/hero-tax-confidence.webp";
 import referral from "@/public/images/protaxfiler/referral-friends.webp";
 import business from "@/public/images/protaxfiler/service-business.webp";
 import individual from "@/public/images/protaxfiler/service-individual.webp";
-import DynamicYear from "@/components/DynamicYear";
-import SignOutButton from "@/components/SignOutButton";
 import SecuritySettings from "@/components/SecuritySettings";
 import DocumentCenter from "@/components/DocumentCenter";
 import TaxQuestionnaire from "@/components/TaxQuestionnaire";
@@ -38,12 +40,9 @@ import ReferralPanel from "@/components/pg/ReferralPanel";
 import ProfileForm from "@/components/ProfileForm";
 import type { UserRole } from "@/lib/auth";
 import {
-  adminNavigation,
-  customerNavigation,
   postgresCopy,
   postgresOnlyPages,
   publicNavigation,
-  staffNavigation,
   type DemoPageContent,
 } from "@/lib/demo-pages";
 
@@ -51,6 +50,7 @@ type PortalPreviewProps = {
   slug: string;
   page: DemoPageContent;
   actorRole?: UserRole;
+  actorName?: string;
   messageFilings?: Array<{ id: string; tax_year: number; filing_type: string }>;
   postgres?: boolean;
 };
@@ -143,7 +143,7 @@ async function fetchSavedItems(resource: string): Promise<SavedItem[]> {
   return [];
 }
 
-export default function PortalPreview({ slug, page: preview, actorRole, messageFilings = [], postgres = false }: PortalPreviewProps) {
+export default function PortalPreview({ slug, page: preview, actorRole, actorName = "", messageFilings = [], postgres = false }: PortalPreviewProps) {
   const page = postgres ? { ...preview, ...postgresCopy[slug] } : preview;
   // PostgreSQL mode gives these pages their own panels in place of the generic form and list.
   const ownPanel = postgres && ["leads", "referrals", "referral-admin", "content"].includes(slug);
@@ -151,6 +151,7 @@ export default function PortalPreview({ slug, page: preview, actorRole, messageF
   const [confirmation, setConfirmation] = useState("");
   const [actionStatus, setActionStatus] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const ready = useHydrated();
   const [savedItems, setSavedItems] = useState<SavedItem[] | null>(null);
   const [loadError, setLoadError] = useState("");
   // PostgreSQL conversations are per application and replace the generic message form.
@@ -162,31 +163,7 @@ export default function PortalPreview({ slug, page: preview, actorRole, messageF
           : slug === "leads" ? "leads"
             : slug === "referrals" ? "referrals"
               : slug === "referral-admin" ? "referral-admin" : null;
-  const allNavigation = page.group === "customer"
-    ? customerNavigation
-    : page.group === "staff"
-      ? staffNavigation
-      : page.group === "admin"
-        ? adminNavigation
-        : publicNavigation;
-  const navigation = allNavigation.filter((item) => postgres || !postgresOnlyPages.includes(item.href.slice(1)));
-  const returnHref = page.group === "public"
-    ? "/"
-    : page.group === "staff"
-      ? slug === "workspace" ? "/queue" : "/workspace"
-      : page.group === "admin"
-        ? slug === "admin" ? "/customers" : "/admin"
-        : "/dashboard";
-  const returnLabel = page.group === "public"
-    ? "Back to home"
-    : page.group === "staff"
-      ? slug === "workspace" ? "View assigned queue" : "Back to workspace"
-      : page.group === "admin"
-        ? slug === "admin" ? "Browse customers" : "Back to admin overview"
-        : "Back to customer overview";
-  const portalHome = actorRole === "customer" ? "/dashboard"
-    : actorRole === "tax_preparer" || actorRole === "tax_reviewer" ? "/workspace"
-      : actorRole === "administrator" || actorRole === "super_administrator" ? "/admin" : "/login";
+  const navigation = publicNavigation.filter((item) => postgres || !postgresOnlyPages.includes(item.href.slice(1)));
   const isPublic = page.group === "public";
   const banner = banners[slug];
   // Staff pages and the admin overview have live panels; fictional sample cards would read as real records.
@@ -275,40 +252,6 @@ export default function PortalPreview({ slug, page: preview, actorRole, messageF
     }
   }
 
-  const header = (
-    <header className="border-b border-navy/10 bg-white">
-      <div className="shell flex h-[4.5rem] items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <Logo className="w-32 sm:w-40" eager />
-          <span className="hidden rounded-md bg-mint px-2.5 py-1 text-xs font-extrabold text-brand-900 md:inline-flex">{page.group === "staff" ? "Tax professional" : page.group === "admin" ? "Administrator" : "Customer"} · Local demo</span>
-        </div>
-        <div className="flex items-center gap-2">
-          {actorRole && <Link href="/notifications" aria-label="Notifications" className="grid h-10 w-10 place-items-center rounded-lg border border-navy/15 text-navy hover:bg-ivory"><Bell size={17} /></Link>}
-          <Link href={portalHome} className="inline-flex h-10 items-center gap-2 rounded-lg bg-brand-600 px-3 text-sm font-bold text-white hover:bg-brand-700"><LayoutDashboard size={16} aria-hidden="true" /> <span className="max-sm:sr-only">Portal</span></Link>
-          {actorRole && <SignOutButton />}
-        </div>
-      </div>
-      <nav className="shell hidden flex-wrap gap-x-6 lg:flex" aria-label={`${page.group} navigation`}>
-        {navigation.map((item) => (
-          <Link key={item.href} href={item.href} aria-current={item.href === `/${slug}` ? "page" : undefined}
-            className={`border-b-[3px] py-3 text-sm font-bold ${item.href === `/${slug}` ? "border-teal text-navy" : "border-transparent text-slate-600 hover:border-navy/20 hover:text-navy"}`}>
-            {item.label}
-          </Link>
-        ))}
-      </nav>
-      <details className="border-t border-navy/10 lg:hidden">
-        <summary className="shell cursor-pointer py-3 text-sm font-bold text-navy">Open navigation</summary>
-        <nav className="shell grid grid-cols-2 gap-x-4 pb-3" aria-label={`${page.group} navigation`}>
-          {navigation.map((item) => (
-            <Link key={item.href} href={item.href} aria-current={item.href === `/${slug}` ? "page" : undefined} className="border-b border-navy/5 py-2.5 text-sm font-semibold text-navy aria-[current=page]:text-brand-700">
-              {item.label}
-            </Link>
-          ))}
-        </nav>
-      </details>
-    </header>
-  );
-
   const content = (
     <>
           {page.notice && (
@@ -326,6 +269,7 @@ export default function PortalPreview({ slug, page: preview, actorRole, messageF
           {slug === "payments" && actorRole === "customer" && (postgres ? <BillingPanel admin={false} /> : <InvoiceCenter />)}
           {postgres && slug === "billing" && actorRole && <BillingPanel admin />}
           {postgres && slug === "referrals" && actorRole === "customer" && <ReferralPanel />}
+          {!postgres && slug === "referrals" && actorRole === "customer" && savedItems?.[0]?.title === "Your referral code" && <div className="mt-7"><ReferralShare code={savedItems[0].body} /></div>}
           {postgres && slug === "referral-admin" && actorRole && <ReferralAdminPanel />}
           {postgres && slug === "leads" && actorRole && <CrmPanel />}
           {postgres && slug === "content" && actorRole && <ContentAdminPanel />}
@@ -333,9 +277,9 @@ export default function PortalPreview({ slug, page: preview, actorRole, messageF
           {postgres && (slug === "services" || slug === "faq" || slug === "contact") && <PublicContent show={slug === "services" ? "service" : slug} />}
           {slug === "notifications" && actorRole && <NotificationCenter />}
           {(slug === "help" || slug === "support" || slug === "support-queue") && actorRole && <SupportCenter role={actorRole} />}
-          {slug === "admin" && actorRole && <AdminOperationsPanel view="dashboard" billingHref={postgres ? "/billing" : "/reports"} />}
-          {slug === "reports" && actorRole && (postgres ? <AdminReports /> : <AdminOperationsPanel view="reports" />)}
-          {slug === "audit" && actorRole && (postgres ? <AuditViewer /> : <AdminOperationsPanel view="audit" />)}
+          {slug === "admin" && actorRole && <AdminOverview billingHref={postgres ? "/billing" : "/reports"} />}
+          {slug === "reports" && actorRole && (postgres ? <AdminReports /> : <AdminOverview billingHref="/reports" />)}
+          {slug === "audit" && actorRole && (postgres ? <AuditViewer /> : <AdminOperationsPanel />)}
           {slug === "customers" && actorRole && <AdminCustomerPanel details={postgres} />}
           {slug === "staff" && actorRole && <AdminStaffPanel actorRole={actorRole} />}
           {(slug === "admin" || (page.group === "staff" && slug !== "support-queue")) && actorRole && <StaffWorkflowPanel role={actorRole} />}
@@ -352,7 +296,7 @@ export default function PortalPreview({ slug, page: preview, actorRole, messageF
 
           {slug === "profile" && actorRole === "customer" && <ProfileForm onSaved={() => void fetchSavedItems("profile").then(setSavedItems)} />}
           {page.fields && !conversations && !ownPanel && slug !== "profile" && slug !== "documents" && slug !== "questionnaire" && slug !== "help" && (
-            <form onSubmit={handleSubmit} className="mt-7 rounded-xl border border-slate-200 bg-white p-5 md:p-6">
+            <form method="post" onSubmit={handleSubmit} className="mt-7 rounded-xl border border-slate-200 bg-white p-5 md:p-6">
               <h2 className="font-bold text-navy">{slug === "documents" ? "Document upload unavailable" : slug === "messages" ? "Write a secure message" : page.submitLabel ?? "Demo form"}</h2>
               <div className="mt-5 grid gap-4 sm:grid-cols-2">
                 {postgres && slug === "contact" && (
@@ -426,7 +370,7 @@ export default function PortalPreview({ slug, page: preview, actorRole, messageF
                   </label>
                 ))}
               </div>
-              <button disabled={submitting || slug === "documents" || (slug === "messages" && messageFilings.length === 0)} type="submit" className="mt-5 rounded-lg bg-brand-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-brand-700 disabled:cursor-not-allowed disabled:opacity-60">
+              <button disabled={!ready || submitting || slug === "documents" || (slug === "messages" && messageFilings.length === 0)} type="submit" className="mt-5 rounded-lg bg-brand-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-brand-700 disabled:cursor-not-allowed disabled:opacity-60">
                 {submitting ? "Saving…" : page.submitLabel ?? "Preview action"}
               </button>
               {confirmation && <p role="status" className="mt-4 rounded-lg bg-slate-50 p-3 text-sm text-slate-700">{confirmation}</p>}
@@ -488,8 +432,8 @@ export default function PortalPreview({ slug, page: preview, actorRole, messageF
   );
   const bannerImage = banner && <Image src={banner.image} alt={banner.alt} loading="eager" sizes="(min-width: 1024px) 520px, 100vw" placeholder="blur" className="h-auto w-full rounded-xl shadow-lift" />;
   const back = (
-    <Link href={returnHref} className="inline-flex items-center gap-2 text-sm font-semibold text-slate-600 hover:text-brand-700">
-      <ArrowLeft size={16} aria-hidden="true" /> {returnLabel}
+    <Link href="/" className="inline-flex items-center gap-2 text-sm font-semibold text-slate-600 hover:text-brand-700">
+      <ArrowLeft size={16} aria-hidden="true" /> Back to home
     </Link>
   );
 
@@ -512,21 +456,10 @@ export default function PortalPreview({ slug, page: preview, actorRole, messageF
   }
 
   return (
-    <div className="flex min-h-screen flex-col bg-ivory text-navy">
-      {header}
-      <main className="shell flex-1 py-8 lg:py-10">
-        {back}
-        <div className={`mt-6 grid items-center gap-8 ${banner ? "lg:grid-cols-[1.2fr_1fr]" : ""}`}><div>{heading}</div>{bannerImage}</div>
-        {content}
-        {actorRole && actorRole !== "customer" && <p className="mt-8 text-sm"><Link href="/mfa-setup" className="inline-flex items-center gap-2 font-bold text-brand-700 hover:underline"><ShieldCheck size={16} aria-hidden="true" /> Authenticator security</Link></p>}
-      </main>
-      <footer className="border-t border-navy/10 bg-white">
-        <div className="shell flex flex-wrap justify-between gap-3 py-6 text-xs text-slate-600">
-          <div><p>© <DynamicYear /> Protaxfiler · Local demo</p><p className="mt-1">Never enter real tax data; uploads are synthetic, scanned, and not production-approved.</p></div>
-          <div><p>CEO: Boddu Naga Malleswara Rao</p><p>Developer: Raviteja Vemulapelli</p></div>
-          <div className="flex gap-4"><Link href="/privacy" className="hover:text-brand-700">Privacy draft</Link><Link href="/terms" className="hover:text-brand-700">Terms draft</Link><Link href="/security" className="hover:text-brand-700">Security</Link></div>
-        </div>
-      </footer>
-    </div>
+    <PortalShell role={actorRole!} name={actorName} postgres={postgres} current={`/${slug}`} crumb={page.title}>
+      {heading}
+      {actorRole && actorRole !== "customer" && slug === "workspace" && <StaffOverview />}
+      {content}
+    </PortalShell>
   );
 }

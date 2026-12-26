@@ -23,8 +23,7 @@ export default function AuthShell({ image, alt, headline, blurb, wide = false, a
         <div className={`mx-auto flex w-full flex-1 flex-col justify-center py-10 ${wide ? "max-w-2xl" : "max-w-md"}`}>{children}</div>
         <footer className="border-t border-navy/10 pt-4 text-center text-xs leading-5 text-slate-600">
           <p>© <DynamicYear /> Protaxfiler · Local demo</p>
-          <p>CEO: Boddu Naga Malleswara Rao</p>
-          <p>Developer: Raviteja Vemulapelli</p>
+          <p>Teja&apos;s Development</p>
         </footer>
       </div>
     </main>

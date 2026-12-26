@@ -39,6 +39,12 @@ function localOnly(what: string) {
   if (!localEmailWorkflowsEnabled()) throw new Refusal(`${what} is disabled outside the local demo.`, 503);
 }
 
+/** First name and last initial. */
+function shortName(name: string) {
+  const [first = "New customer", ...rest] = name.trim().split(/\s+/).filter(Boolean);
+  return rest.length ? `${first} ${rest[rest.length - 1][0]}.` : first;
+}
+
 async function staffId(client: PoolClient, address: string): Promise<string | null> {
   if (!address) return null;
   const found = await client.query<{ id: string }>("SELECT id FROM users WHERE email=$1 AND role<>'customer' AND is_active", [address]);
@@ -398,7 +404,16 @@ async function read(client: PoolClient, actor: Actor, resource: string, query: (
       const ledger = await paginate(client, pageRequest((key) => (key === "page" ? query("ledgerPage") : ""), { created: "created_at" }, "created"),
         "SELECT id,kind,amount_cents::float8 AS amount_cents,note,created_at FROM referral_ledger");
       const balance = await rows("SELECT COALESCE(sum(amount_cents),0)::float8 AS cents FROM referral_ledger");
-      return { referralCode: own[0]?.referral_code ?? null, referrals: referrals.rows, pagination: referrals.pagination,
+      const totals = await rows(`SELECT
+          COALESCE(sum(amount_cents) FILTER (WHERE kind='award'),0)::float8 AS earned,
+          COALESCE(-sum(amount_cents) FILTER (WHERE kind IN ('redemption','redemption_reversal')),0)::float8 AS redeemed,
+          COALESCE(-sum(amount_cents) FILTER (WHERE kind='award_reversal'),0)::float8 AS reversed
+        FROM referral_ledger`);
+      const conditions = await rows("SELECT * FROM app_referral_conditions()");
+      return { referralCode: own[0]?.referral_code ?? null, pagination: referrals.pagination,
+        // The referrer only needs to recognise who signed up.
+        referrals: referrals.rows.map((item) => ({ ...item, referred_name: shortName(String(item.referred_name ?? "")) })),
+        totals: totals[0], conditions: conditions[0] ?? null,
         ledger: ledger.rows, ledgerPagination: ledger.pagination, balanceCents: balance[0].cents };
     }
     case "referral-admin": {

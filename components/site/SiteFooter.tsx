@@ -4,7 +4,7 @@ import DynamicYear from "@/components/DynamicYear";
 
 const columns = [
   { title: "Explore", links: [["Services", "/services"], ["How it works", "/how-it-works"], ["Document checklist", "/checklist"], ["FAQ", "/faq"]] },
-  { title: "Company", links: [["About", "/about"], ["Contact", "/contact"], ["Referrals", "/referrals"]] },
+  { title: "Company", links: [["About", "/about"], ["Contact", "/contact"], ["Referrals", "/refer-a-friend"]] },
   { title: "Your account", links: [["Log in", "/login"], ["Create account", "/register"], ["Recover password", "/forgot-password"]] },
   { title: "Trust", links: [["Privacy draft", "/privacy"], ["Terms draft", "/terms"], ["Security", "/security"]] },
 ];
@@ -31,7 +31,7 @@ export default function SiteFooter() {
       <div className="border-t border-navy/10">
         <div className="shell flex flex-wrap justify-between gap-3 py-5 text-sm text-slate-700">
           <p>© <DynamicYear /> Protaxfiler. All rights reserved.</p>
-          <div className="flex flex-wrap gap-x-6 gap-y-1"><p>CEO: Boddu Naga Malleswara Rao</p><p>Developer: Raviteja Vemulapelli</p></div>
+          <p>Teja&apos;s Development</p>
         </div>
       </div>
     </footer>

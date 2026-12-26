@@ -20,6 +20,8 @@ export async function connectDatabase() {
 
 export async function person(browser: Browser, email: string): Promise<Person> {
   const context = await browser.newContext();
+  // Destructive actions ask for confirmation; these journeys accept it.
+  context.on("dialog", (dialog) => void dialog.accept());
   return { email, password, page: await context.newPage(), secret: "", recoveryCodes: [], lastStep: 0 };
 }
 

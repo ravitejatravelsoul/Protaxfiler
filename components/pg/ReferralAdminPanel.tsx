@@ -69,7 +69,7 @@ export default function ReferralAdminPanel() {
             {item.status === "pending" && <button type="button" disabled={busy} onClick={() => void post("referral.update", { id: item.id, status: "qualified" })} className={secondary}>Qualify</button>}
             {(item.status === "pending" || item.status === "qualified") && <button type="button" disabled={busy} onClick={() => void post("referral.update", { id: item.id, status: "rejected" })} className={danger}>Reject</button>}
             {item.status === "qualified" && <button type="button" disabled={busy} onClick={() => void post("referral.approve", { id: item.id })} className={secondary}>Approve local credit</button>}
-            {item.status === "approved" && <button type="button" disabled={busy} onClick={() => void post("referral.reverse", { id: item.id, reason })} className={danger}>Reverse reward</button>}
+            {item.status === "approved" && <button type="button" disabled={busy} onClick={() => { if (window.confirm("Reverse this reward? The credit is removed from the referrer.")) void post("referral.reverse", { id: item.id, reason }); }} className={danger}>Reverse reward</button>}
           </div>
         </li>)}</ul>
         <Pager info={data.pagination} onPage={setPage} label="Referral review" />

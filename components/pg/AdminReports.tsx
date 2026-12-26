@@ -47,7 +47,7 @@ export default function AdminReports() {
   return (
     <div className="mt-7 space-y-5">
       <Feedback error={error} message="" />
-      <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{cards.map(([title, value, detail, href]) => <Link key={title} href={href} aria-label={title} className={`${card} hover:border-brand-300`}><p className="text-sm font-semibold text-slate-500">{title}</p><p className="mt-2 text-3xl font-bold text-navy">{value}</p><p className="mt-1 text-xs text-slate-600">{detail}</p></Link>)}</section>
+      <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{cards.map(([title, value, detail, href]) => <Link key={title} href={href} className={`${card} hover:border-brand-300`}><p className="text-sm font-semibold text-slate-500">{title}</p><p className="mt-2 text-3xl font-bold text-navy">{value}</p><p className="mt-1 text-xs text-slate-600">{detail}</p></Link>)}</section>
       <section className={card}>
         <h2 className={heading}>Filing report</h2>
         <div className="mt-3 grid gap-3 sm:grid-cols-2">

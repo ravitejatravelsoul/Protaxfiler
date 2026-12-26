@@ -91,3 +91,14 @@ button, input, textarea, select { font: inherit; }
   html { scroll-behavior: auto; }
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* Shared form, focus and state treatment. */
+:where(a, button, summary, input, select, textarea):focus-visible { outline: 3px solid #008d82; outline-offset: 2px; }
+/* Long emails, file names and IDs wrap instead of widening a phone screen. */
+.portal main { overflow-wrap: anywhere; }
+.portal main :where(form, fieldset, label) { min-width: 0; }
+.portal main :where(input, select, textarea):not([type="checkbox"], [type="radio"]) { min-width: 0; max-width: 100%; }
+.portal main :where(input, select, textarea):user-invalid { border-color: #b42318; }
+.portal main :where(button):disabled { cursor: not-allowed; opacity: 0.6; }
+.portal main [role="alert"]:not(:empty) { border-left: 4px solid #b42318; }
+.portal main [role="status"].rounded-lg { border-left: 4px solid #008d82; }

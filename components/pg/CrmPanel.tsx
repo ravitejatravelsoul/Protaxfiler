@@ -60,7 +60,7 @@ export default function CrmPanel() {
             )}
             <div className="mt-3 flex flex-wrap items-end gap-3">
               {current && (
-                <form onSubmit={(event) => void post("appointment.cancel", { appointmentId: current.id, ...values(event) })} className="flex flex-wrap items-end gap-2">
+                <form onSubmit={(event) => { if (window.confirm("Cancel this appointment?")) void post("appointment.cancel", { appointmentId: current.id, ...values(event) }); else event.preventDefault(); }} className="flex flex-wrap items-end gap-2">
                   <label className={label}>Cancellation reason<input name="reason" required maxLength={500} className={input} /></label>
                   <button disabled={busy} className={danger}>Cancel appointment</button>
                 </form>

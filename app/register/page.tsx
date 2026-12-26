@@ -2,10 +2,12 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import { useHydrated } from "@/lib/use-hydrated";
 import AuthShell from "@/components/auth/AuthShell";
 import hero from "@/public/images/protaxfiler/hero-tax-confidence.webp";
 
 export default function RegisterPage() {
+  const ready = useHydrated();
   const router = useRouter();
   const [submitted, setSubmitted] = useState(false);
   const [error, setError] = useState("");
@@ -69,7 +71,7 @@ export default function RegisterPage() {
               <button type="button" onClick={() => router.push("/login")} className="mt-5 block rounded-lg bg-brand-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-brand-700">Continue to login</button>
             </div>
           ) : (
-            <form onSubmit={submit} className="mt-8 grid gap-5 md:grid-cols-2">
+            <form method="post" onSubmit={submit} className="mt-8 grid gap-5 md:grid-cols-2">
               <label className="text-sm font-semibold text-slate-700">First name<input name="firstName" autoComplete="given-name" required maxLength={80} className="mt-2 h-12 w-full rounded-lg border border-slate-300 px-4"/></label>
               <label className="text-sm font-semibold text-slate-700">Last name<input name="lastName" autoComplete="family-name" required maxLength={80} className="mt-2 h-12 w-full rounded-lg border border-slate-300 px-4"/></label>
               <label className="text-sm font-semibold text-slate-700 md:col-span-2">Email address<input name="email" autoComplete="email" required type="email" className="mt-2 h-12 w-full rounded-lg border border-slate-300 px-4"/></label>
@@ -79,7 +81,7 @@ export default function RegisterPage() {
               <label className="flex gap-3 text-sm leading-6 text-slate-600 md:col-span-2"><input required type="checkbox" className="mt-1"/> I acknowledge this is a local demo and have read the draft terms and privacy notice.</label>
               {error && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800 md:col-span-2">{error}</p>}
               <p className="text-xs leading-5 text-slate-500 md:col-span-2">For local demo testing only. Do not enter real customer or tax data.</p>
-              <button disabled={loading} className="h-12 rounded-lg bg-brand-600 font-semibold text-white hover:bg-brand-700 disabled:opacity-60 md:col-span-2">{loading ? "Creating account…" : "Create account"}</button>
+              <button disabled={!ready || loading} className="h-12 rounded-lg bg-brand-600 font-semibold text-white hover:bg-brand-700 disabled:opacity-60 md:col-span-2">{loading ? "Creating account…" : "Create account"}</button>
             </form>
           )}
     </AuthShell>

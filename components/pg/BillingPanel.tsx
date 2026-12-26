@@ -100,7 +100,7 @@ export default function BillingPanel({ admin }: { admin: boolean }) {
                     <label className={label}>Test payment (USD)<input name="amount" inputMode="decimal" required className={input} /></label>
                     <button disabled={busy} className={secondary}>Record test payment</button>
                   </form>
-                  <form onSubmit={(event) => void submit(event, "invoice.cancel", { invoiceId: invoice.id })} className="flex flex-wrap items-end gap-2">
+                  <form onSubmit={(event) => { if (window.confirm("Cancel this invoice? Applied credit and test payments are reversed.")) void submit(event, "invoice.cancel", { invoiceId: invoice.id }); else event.preventDefault(); }} className="flex flex-wrap items-end gap-2">
                     <label className={label}>Cancellation reason<input name="reason" required maxLength={500} className={input} /></label>
                     <button disabled={busy} className={danger}>Cancel invoice</button>
                   </form>

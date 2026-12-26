@@ -30,10 +30,11 @@ export default function Journey() {
 
   return (
     <div ref={root} className="journey relative mt-12">
-      <div aria-hidden="true" className="journey-line absolute bottom-6 left-6 top-6 w-0.5 bg-teal md:bottom-auto md:left-6 md:right-6 md:h-0.5 md:w-auto" />
       <ol className="relative grid gap-8 md:grid-cols-4 md:gap-6">
         {steps.map(({ icon: Icon, title, body }, index) => (
-          <li key={title} className="journey-step flex gap-5 md:block" style={{ transitionDelay: `${index * 220}ms` }}>
+          <li key={title} className="journey-step relative flex gap-5 md:block" style={{ transitionDelay: `${index * 220}ms` }}>
+            {/* A connector runs from each step to the next, so none trails past the last. */}
+            {index < steps.length - 1 && <span aria-hidden="true" className="journey-line absolute -bottom-8 left-6 top-12 w-0.5 bg-teal md:-right-6 md:bottom-auto md:left-12 md:top-6 md:h-0.5 md:w-auto" style={{ transitionDelay: `${index * 220 + 200}ms` }} />}
             <span className="grid h-12 w-12 shrink-0 place-items-center rounded-full border-2 border-teal bg-white text-brand-700"><Icon size={21} aria-hidden="true" /></span>
             <div className="md:mt-5">
               <p className="text-xs font-extrabold uppercase tracking-[.16em] text-brand-700">Step {index + 1}</p>

@@ -412,8 +412,7 @@ test("E: notifications, preferences, reports, audit, directories and published c
   await publish(false);
 
   await visitor.page.goto("/");
-  await expect(visitor.page.getByText("CEO: Boddu Naga Malleswara Rao")).toBeVisible();
-  await expect(visitor.page.getByText("Developer: Raviteja Vemulapelli")).toBeVisible();
+  await expect(visitor.page.getByText("Teja's Development")).toBeVisible();
 });
 
 test("F: isolation, restricted access, MFA recovery and persistence", async ({ browser }) => {
@@ -483,7 +482,7 @@ test("F: isolation, restricted access, MFA recovery and persistence", async ({ b
   await signIn(customer);
   await enroll(customer);
   await customer.page.goto("/dashboard");
-  await expect(customer.page.getByText("Saved PostgreSQL applications")).toBeVisible();
+  await expect(customer.page.getByText("Your tax-year applications")).toBeVisible();
 
   // Records survive a restart, and local-only money and public features switch off.
   const before = await rows("SELECT (SELECT count(*) FROM invoices) AS i,(SELECT count(*) FROM support_messages) AS s,(SELECT count(*) FROM leads) AS l");

@@ -1,174 +1,121 @@
 import Link from "next/link";
-import { Bell, ChevronRight, CircleDollarSign, Upload, UserRound } from "lucide-react";
-import { customerNavigation } from "@/lib/demo-pages";
-import DynamicYear from "@/components/DynamicYear";
-import SignOutButton from "@/components/SignOutButton";
-import { getActor } from "@/lib/auth";
 import { redirect } from "next/navigation";
-import Logo from "@/components/brand/Logo";
 import { connection } from "next/server";
-import { db } from "@/lib/db";
-import { isPostgresRuntime, withPgActor } from "@/lib/postgres";
-import { conversationSummaries } from "@/lib/pg-filings";
+import { ArrowRight, Check, Circle } from "lucide-react";
+import PortalShell from "@/components/portal/PortalShell";
+import { Empty, Figures, Section, StatusBadge, panel } from "@/components/portal/widgets";
+import { getActor } from "@/lib/auth";
+import { loadCustomerDashboard, type DashboardData } from "@/lib/customer-dashboard";
+import { formatTime } from "@/lib/format-time";
+import { isPostgresRuntime } from "@/lib/postgres";
+import { homeFor } from "@/lib/portal-navigation";
 
 export const instant = false;
+
+const money = (cents: number) => `$${(cents / 100).toFixed(2)}`;
+const submitted = ["Submitted", "In Preparation", "Awaiting Customer Documents", "Ready for Quality Review", "In Quality Review", "Needs Preparation Changes", "Ready for Customer Review", "Customer Acknowledged Review", "Completed"];
+const prepared = ["Ready for Customer Review", "Customer Acknowledged Review", "Completed"];
+
+function requirementsFor(data: DashboardData) {
+  const status = data.filings[0]?.status ?? "";
+  return [
+    { label: "Profile details saved", done: data.profileComplete, href: "/profile", action: "Complete your profile" },
+    { label: "Tax-year application created", done: data.filings.length > 0, href: "/new-filing", action: "Start a filing" },
+    { label: "Questionnaire answered", done: data.questionnaireComplete, href: "/questionnaire", action: "Finish your questionnaire" },
+    { label: "Supporting documents provided", done: data.documents.uploaded > 0 && data.requests.length === 0 && data.documents.rejected === 0, href: "/documents", action: "Add your documents" },
+    { label: "With your tax professional", done: submitted.includes(status), href: "/questionnaire", action: "Check your application" },
+    { label: "Return reviewed by you", done: ["Customer Acknowledged Review", "Completed"].includes(status), href: "/filing-review", action: prepared.includes(status) ? "Review your prepared return" : "See return review" },
+  ];
+}
 
 export default async function DashboardPage() {
   await connection();
   const actor = await getActor();
   if (!actor) redirect("/login?next=%2Fdashboard");
-  if (actor.role !== "customer") {
-    redirect(actor.role === "tax_preparer" || actor.role === "tax_reviewer" ? "/workspace" : "/admin");
-  }
-  if (isPostgresRuntime) {
-    const data = await withPgActor(actor.id, async (client) => {
-      const [profile, filings] = await Promise.all([
-        client.query<{ data_json: Record<string, unknown> }>("SELECT data_json FROM profiles WHERE user_id=$1", [actor.id]),
-        client.query<{ id: string; tax_year: number; filing_type: string; status: string; progress: number }>(
-          "SELECT id,tax_year,filing_type,status,progress FROM applications WHERE customer_id=$1 ORDER BY tax_year DESC,created_at DESC",
-          [actor.id],
-        ),
-      ]);
-      const conversations = await conversationSummaries(client, actor);
-      const requests = await client.query<{ count: number }>(
-        "SELECT count(*)::int AS count FROM document_requests r JOIN applications a ON a.id=r.application_id WHERE a.customer_id=$1 AND r.status='open'",
-        [actor.id],
-      );
-      return {
-        profile: profile.rows[0]?.data_json ?? {}, filings: filings.rows,
-        unread: conversations.reduce((total, item) => total + item.unread, 0), requests: requests.rows[0].count,
-      };
-    });
-    return (
-      <main className="min-h-screen bg-ivory">
-        <header className="border-b border-slate-200 bg-white px-6 py-5">
-          <div className="mx-auto flex max-w-5xl items-center justify-between">
-            <div className="flex items-center gap-3"><Logo className="w-36" eager /><span className="hidden rounded-md bg-mint px-2.5 py-1 text-xs font-extrabold text-brand-900 sm:inline">PostgreSQL local</span></div>
-            <SignOutButton />
-          </div>
-        </header>
-        <section className="mx-auto max-w-5xl px-5 py-10">
-          <p className="text-sm font-semibold uppercase tracking-wide text-brand-700">PostgreSQL-backed local workflow</p>
-          <h1 className="mt-2 text-3xl font-semibold text-navy">Welcome back, {actor.name}</h1>
-          <p className="mt-3 text-slate-600">Synthetic data only. Your profile and tax-year records are stored in the local PostgreSQL database.</p>
-          <div className="mt-7 grid gap-4 sm:grid-cols-2">
-            <Link href="/profile" className="rounded-xl border border-slate-200 bg-white p-5 font-semibold text-brand-800">Update profile</Link>
-            <Link href="/new-filing" className="rounded-xl border border-slate-200 bg-white p-5 font-semibold text-brand-800">Create a tax-year application</Link>
-            <Link href="/questionnaire" className="rounded-xl border border-slate-200 bg-white p-5 font-semibold text-brand-800">Save and resume questionnaire</Link>
-            <Link href="/filings" className="rounded-xl border border-slate-200 bg-white p-5 font-semibold text-brand-800">View tax-year applications</Link>
-            <Link href="/documents" className="rounded-xl border border-slate-200 bg-white p-5 font-semibold text-brand-800">Upload and track documents{data.requests ? ` · ${data.requests} requested` : ""}</Link>
-            <Link href="/messages" className="rounded-xl border border-slate-200 bg-white p-5 font-semibold text-brand-800">Secure messages{data.unread ? ` · ${data.unread} unread` : ""}</Link>
-            <Link href="/filing-review" className="rounded-xl border border-slate-200 bg-white p-5 font-semibold text-brand-800">Review your prepared return</Link>
-            {[["/payments", "Invoices and balances"], ["/referrals", "Referrals"], ["/help", "Help and support"], ["/notifications", "Notifications"], ["/account-settings", "Account security"]].map(([href, text]) => <Link key={href} href={href} className="rounded-xl border border-slate-200 bg-white p-5 font-semibold text-brand-800">{text}</Link>)}
-          </div>
-          <section className="mt-8 rounded-xl border border-slate-200 bg-white p-5">
-            <h2 className="font-bold text-navy">Saved PostgreSQL applications</h2>
-            {!data.filings.length && <p className="mt-3 text-sm text-slate-600">No applications saved yet.</p>}
-            <ul className="mt-3 divide-y divide-slate-100">
-              {data.filings.map((item) => <li key={item.id} className="py-3"><p className="font-semibold">{item.tax_year} {item.filing_type}</p><p className="text-sm text-slate-600">{item.status} · {item.progress}% complete</p></li>)}
-            </ul>
-            <p className="mt-3 text-xs text-slate-500">Profile contact fields: {Object.keys(data.profile).length}</p>
-          </section>
-        </section>
-      </main>
-    );
-  }
-  const filings = db.prepare("SELECT id,tax_year,filing_type,status,progress,assigned_preparer_id,updated_at FROM applications WHERE customer_id=? ORDER BY tax_year DESC,created_at DESC")
-    .all(actor.id) as Array<{ id: string; tax_year: number; filing_type: string; status: string; progress: number; assigned_preparer_id: string | null; updated_at: string }>;
-  const filing = filings[0];
-  const profileRow = db.prepare("SELECT data_json FROM profiles WHERE user_id=?").get(actor.id) as { data_json: string } | undefined;
-  const profile = JSON.parse(profileRow?.data_json ?? "{}") as Record<string, unknown>;
-  const profileComplete = Boolean(profile.firstName && profile.lastName && profile.email);
-  let questionnaireComplete = false;
-  if (filing) {
-    const answers = JSON.parse((db.prepare("SELECT questionnaire_json FROM applications WHERE id=?").get(filing.id) as { questionnaire_json: string }).questionnaire_json) as { filingStatus?: string; incomeSources?: string[] };
-    questionnaireComplete = Boolean(answers.filingStatus && Array.isArray(answers.incomeSources));
-  }
-  const documentCount = filing
-    ? (db.prepare("SELECT COUNT(*) AS count FROM documents WHERE application_id=? AND deleted_at IS NULL AND status<>'superseded'").get(filing.id) as { count: number }).count
-    : 0;
-  const messageCount = filing
-    ? (db.prepare("SELECT COUNT(*) AS count FROM messages WHERE application_id=? AND recipient_id=?").get(filing.id, actor.id) as { count: number }).count
-    : 0;
-  const requestedDocuments = filing
-    ? (db.prepare("SELECT COUNT(*) AS count FROM document_requests WHERE application_id=? AND status='open'").get(filing.id) as { count: number }).count
-    : 0;
-  const rejectedDocuments = filing
-    ? (db.prepare("SELECT COUNT(*) AS count FROM documents WHERE application_id=? AND customer_id=? AND status='rejected' AND deleted_at IS NULL").get(filing.id, actor.id) as { count: number }).count
-    : 0;
-  const unreadNotifications = (db.prepare("SELECT COUNT(*) AS count FROM user_notifications WHERE user_id=? AND read_at IS NULL").get(actor.id) as { count: number }).count;
-  const outstandingInvoices = (db.prepare("SELECT COUNT(*) AS count FROM invoices WHERE customer_id=? AND status='outstanding'").get(actor.id) as { count: number }).count;
-  const applicationProgress = filing
-    ? Math.round(([true, profileComplete, questionnaireComplete, ["Submitted", "In Preparation", "Awaiting Customer Documents", "Ready for Quality Review", "In Quality Review", "Needs Preparation Changes", "Ready for Customer Review", "Customer Acknowledged Review", "Completed"].includes(filing.status)]
-      .filter(Boolean).length / 4) * 100)
-    : 0;
-  const actionItems = [
-    !profileComplete ? { title: "Complete your personal profile", href: "/profile", detail: "Add the remaining basic contact details." } : null,
-    filing && !questionnaireComplete ? { title: "Finish your tax questionnaire", href: "/questionnaire", detail: "Save the filing-status and income-source questions." } : null,
-    requestedDocuments ? { title: `${requestedDocuments} additional document request${requestedDocuments === 1 ? "" : "s"}`, href: "/documents", detail: "Open your document checklist and respond." } : null,
-    rejectedDocuments ? { title: `${rejectedDocuments} document${rejectedDocuments === 1 ? "" : "s"} need attention`, href: "/documents", detail: "Review the staff note and replace the requested file." } : null,
-    messageCount ? { title: `${messageCount} new secure message${messageCount === 1 ? "" : "s"}`, href: "/messages", detail: "Read your tax professional's message." } : null,
-    filing?.status === "Ready for Customer Review" ? { title: "Review your prepared return", href: "/filing-review", detail: "A staff-reviewed copy is ready. Acknowledgement is not filing authorization." } : null,
-    outstandingInvoices ? { title: `${outstandingInvoices} outstanding invoice${outstandingInvoices === 1 ? "" : "s"}`, href: "/payments", detail: "Review invoice records; payments are not enabled." } : null,
-    unreadNotifications ? { title: `${unreadNotifications} unread notification${unreadNotifications === 1 ? "" : "s"}`, href: "/notifications", detail: "Review your private in-app updates." } : null,
-  ].filter((item): item is { title: string; href: string; detail: string } => Boolean(item));
-  const recentEvents = filing
-    ? db.prepare("SELECT event_type,to_status,created_at FROM application_events WHERE application_id=? ORDER BY created_at DESC LIMIT 5").all(filing.id) as Array<{ event_type: string; to_status: string | null; created_at: string }>
-    : [];
-  const preparer = filing?.assigned_preparer_id
-    ? db.prepare("SELECT name,role FROM users WHERE id=?").get(filing.assigned_preparer_id) as { name: string; role: string } | undefined
-    : undefined;
-  const invoice = db.prepare("SELECT amount_cents,status FROM invoices WHERE customer_id=? ORDER BY created_at DESC LIMIT 1").get(actor.id) as { amount_cents: number; status: string } | undefined;
+  if (actor.role !== "customer") redirect(homeFor(actor.role));
+  const data = await loadCustomerDashboard(actor);
+  const filing = data.filings[0];
+  const requirements = requirementsFor(data);
+  const done = requirements.filter((item) => item.done).length;
+  const progress = Math.round((done / requirements.length) * 100);
+
+  // The most urgent thing first; otherwise the first requirement the customer can act on.
+  const unmet = requirements.slice(0, 4).find((item) => !item.done);
+  const next = filing?.status === "Ready for Customer Review" ? { title: "Review your prepared return", href: "/filing-review", detail: "A reviewed copy is ready. Acknowledging it is not filing authorization." }
+    : data.documents.rejected ? { title: "Replace a returned document", href: "/documents", detail: "Read the reviewer's note and upload a clearer or corrected copy." }
+    : data.requests.length ? { title: "Send the requested documents", href: "/documents", detail: `${data.requests[0].category}: ${data.requests[0].instructions}` }
+    : data.unreadMessages ? { title: "Read your new message", href: "/messages", detail: "Your tax professional has written to you." }
+    : unmet ? { title: unmet.action, href: unmet.href, detail: `Still needed: ${unmet.label.toLowerCase()}.` }
+    : { title: "Nothing needs your action", href: "/filings", detail: "We will notify you when your tax professional needs something." };
 
   return (
-    <main className="min-h-screen bg-ivory">
-      <aside className="fixed inset-y-0 left-0 z-20 hidden w-64 border-r border-slate-200 bg-white px-4 py-5 lg:block">
-        <Logo className="mx-2 w-40" eager />
-        <nav className="mt-8 space-y-1" aria-label="Customer navigation">
-          {customerNavigation.map((item) => <Link key={item.href} href={item.href} className={`flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-semibold ${item.href === "/dashboard" ? "bg-brand-50 text-brand-700" : "text-slate-600 hover:bg-slate-50"}`}><span>{item.label}</span></Link>)}
-        </nav>
-        <div className="absolute bottom-5 left-4 right-4"><SignOutButton /></div>
-      </aside>
+    <PortalShell role={actor.role} name={actor.name} postgres={isPostgresRuntime} current="/dashboard" crumb="Overview">
+      <p className="eyebrow">{filing ? `${filing.tax_year} tax year` : "Your customer portal"}</p>
+      <h1 className="mt-2 text-3xl font-semibold text-navy md:text-4xl">Welcome back, {actor.name}</h1>
+      <p className="mt-2 text-sm text-slate-600">Local demo: use synthetic information only.</p>
 
-      <section className="lg:ml-64">
-        <header className="flex h-16 items-center justify-between border-b border-slate-200 bg-white px-5 md:px-8"><div className="flex items-center gap-3"><Logo className="w-28 lg:hidden" eager /><div><p className="text-xs font-semibold text-slate-400">{filing ? `${filing.tax_year} TAX YEAR` : "LOCAL DEMO"}</p><p className="font-bold text-navy">Customer portal</p></div></div><div className="flex items-center gap-3"><Link href="/notifications" aria-label="Notifications" className="grid h-10 w-10 place-items-center rounded-full border border-slate-200 text-slate-600"><Bell size={18}/></Link><div className="grid h-10 w-10 place-items-center rounded-full bg-brand-100 text-sm font-bold text-brand-700">{actor.name.split(/\s+/).map((part) => part[0]).join("").slice(0, 2).toUpperCase()}</div></div></header>
-        <nav className="flex flex-wrap gap-2 border-b border-slate-200 bg-white px-5 py-3 lg:hidden" aria-label="Customer navigation">
-          {customerNavigation.map((item) => <Link key={item.href} href={item.href} className="shrink-0 rounded-lg bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700">{item.label}</Link>)}
-          <span className="w-24"><SignOutButton /></span>
-        </nav>
-        <div className="mx-auto max-w-6xl px-5 py-8 md:px-8">
-          <div className="flex flex-col justify-between gap-4 md:flex-row md:items-end"><div><p className="text-sm font-semibold text-brand-600">{filing ? `Your ${filing.tax_year} tax filing` : "Your customer workspace"}</p><h1 className="mt-1 text-3xl font-semibold text-navy">Welcome back, {actor.name}</h1></div><Link href={filing ? "/questionnaire" : "/new-filing"} className="inline-flex items-center gap-2 rounded-lg bg-brand-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-brand-700">{filing ? "Continue filing" : "Start a filing"} <ChevronRight size={17}/></Link></div>
-
-          <div className="mt-8 grid gap-5 xl:grid-cols-[1.55fr_.75fr]">
-            <section className="rounded-xl border border-slate-200 bg-white p-6"><div className="flex items-start justify-between"><div><p className="text-sm font-semibold text-slate-500">{filing ? `${filing.tax_year} ${filing.filing_type ?? "Tax"} filing` : "No filing yet"}</p><h2 className="mt-1 text-xl font-bold text-navy">Tax filing progress</h2></div><span className="rounded-full bg-brand-50 px-3 py-1 text-xs font-bold text-brand-800">{filing?.status ?? "NOT STARTED"}</span></div><div className="mt-7"><div className="mb-2 flex justify-between text-sm"><span className="font-semibold text-slate-700">Completed workflow steps</span><span className="font-bold text-brand-600">{applicationProgress}%</span></div><div className="h-2.5 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-brand-600" style={{ width: `${applicationProgress}%` }}/></div></div><div className="mt-7 grid gap-3 sm:grid-cols-3"><div className="rounded-lg bg-ivory p-4"><p className="text-xs font-semibold text-slate-400">PROFILE</p><p className="mt-2 text-sm font-bold text-navy">{profileComplete ? "Basic details saved" : "Needs completion"}</p></div><div className="rounded-lg bg-ivory p-4"><p className="text-xs font-semibold text-slate-400">DOCUMENTS</p><p className="mt-2 text-lg font-bold text-navy">{documentCount} uploaded{requestedDocuments ? ` · ${requestedDocuments} requested` : ""}</p></div><div className="rounded-lg bg-ivory p-4"><p className="text-xs font-semibold text-slate-400">MESSAGES</p><p className="mt-2 text-lg font-bold text-navy">{messageCount} received</p></div></div></section>
-
-            <section className="rounded-xl border border-slate-200 bg-white p-6"><p className="text-sm font-semibold text-slate-500">Next step</p><h2 className="mt-2 text-lg font-bold text-navy">{filing ? "Continue your questionnaire" : "Start a filing"}</h2><p className="mt-2 text-sm leading-6 text-slate-600">{filing ? "Continue adding information for your tax professional to review." : "Create a filing workspace to organize information for professional review."}</p><Link href={filing ? "/questionnaire" : "/new-filing"} className="mt-5 inline-flex w-full justify-center rounded-lg border border-slate-300 py-2.5 text-sm font-bold text-navy">{filing ? "Continue" : "Create filing"}</Link></section>
-          </div>
-
-          <section className="mt-5 rounded-xl border border-slate-200 bg-white p-5 md:p-6">
-            <div className="flex flex-wrap items-end justify-between gap-3"><div><p className="text-xs font-bold uppercase tracking-wide text-brand-700">Your next steps</p><h2 className="mt-1 text-xl font-bold text-navy">Personal action center</h2></div><Link href="/filings" className="text-sm font-semibold text-brand-800 underline">View all tax years ({filings.length})</Link></div>
-            {!actionItems.length ? <p className="mt-4 rounded-lg bg-emerald-50 p-4 text-sm text-emerald-900">No customer actions are currently due. Check your notifications for updates.</p> : <ul className="mt-4 divide-y divide-slate-100">{actionItems.map((item) => <li key={item.title} className="flex flex-wrap items-center justify-between gap-3 py-3"><div><p className="font-semibold text-slate-800">{item.title}</p><p className="mt-1 text-sm text-slate-600">{item.detail}</p></div><Link href={item.href} className="rounded-lg border border-brand-200 px-3 py-2 text-sm font-semibold text-brand-800">Open</Link></li>)}</ul>}
-          </section>
-
-          {filings.length > 1 && <section className="mt-5 rounded-xl border border-slate-200 bg-white p-5"><h2 className="font-bold text-navy">Previous tax-year records</h2><ul className="mt-3 divide-y divide-slate-100">{filings.slice(1).map((item) => <li key={item.id} className="flex flex-wrap items-center justify-between gap-3 py-3"><div><p className="font-semibold text-slate-800">{item.tax_year} · {item.filing_type}</p><p className="text-sm text-slate-600">{item.status}</p></div><Link href="/filings" className="text-sm font-semibold text-brand-800 underline">Open filing history</Link></li>)}</ul></section>}
-
-          {recentEvents.length > 0 && <section className="mt-5 rounded-xl border border-slate-200 bg-white p-5"><h2 className="font-bold text-navy">Recent filing activity · {filing?.tax_year}</h2><ul className="mt-3 divide-y divide-slate-100">{recentEvents.map((event, index) => <li key={`${event.event_type}-${index}`} className="flex flex-wrap justify-between gap-2 py-2 text-sm"><span className="text-slate-700">{event.to_status ?? event.event_type.replaceAll(".", " ")}</span><time className="text-xs text-slate-500">{new Date(`${event.created_at.replace(" ", "T")}Z`).toLocaleString()}</time></li>)}</ul></section>}
-
-          <div className="mt-5 grid gap-5 md:grid-cols-2 xl:grid-cols-3">
-            <Link href="/documents" className="rounded-xl border border-slate-200 bg-white p-5 hover:border-brand-200"><div className="flex items-center justify-between"><h2 className="font-bold text-navy">Documents</h2><Upload size={18} className="text-slate-400"/></div><p className="mt-4 text-sm leading-6 text-slate-600">Upload synthetic documents for local antivirus scanning and professional review.</p><span className="mt-3 inline-flex text-sm font-bold text-brand-700">Open document center</span></Link>
-            <section className="rounded-xl border border-slate-200 bg-white p-5"><div className="flex items-center justify-between"><h2 className="font-bold text-navy">Assigned professional</h2><UserRound size={18} className="text-slate-400"/></div>{preparer ? <><div className="mt-5 flex items-center gap-3"><div className="grid h-12 w-12 place-items-center rounded-full bg-navy font-bold text-white">{preparer.name.split(/\s+/).map((part) => part[0]).join("").slice(0, 2).toUpperCase()}</div><div><p className="font-bold text-slate-800">{preparer.name}</p><p className="text-sm text-slate-500">Tax professional</p></div></div><Link href="/messages" className="mt-5 block w-full rounded-lg border border-slate-300 py-2.5 text-center text-sm font-bold text-navy">Send a secure message</Link></> : <p className="mt-5 text-sm text-slate-500">No tax professional has been assigned yet.</p>}</section>
-            <section className="rounded-xl border border-slate-200 bg-white p-5"><div className="flex items-center justify-between"><h2 className="font-bold text-navy">Invoice status</h2><CircleDollarSign size={18} className="text-slate-400"/></div><div className="mt-5"><p className="text-xs font-semibold text-slate-400">{invoice?.status.toUpperCase() ?? "NO INVOICE"}</p><p className="mt-1 text-2xl font-bold text-navy">{invoice ? `$${(invoice.amount_cents / 100).toFixed(2)}` : "—"}</p></div><Link href="/payments" className="mt-5 block w-full rounded-lg bg-brand-600 py-2.5 text-center text-sm font-bold text-white hover:bg-brand-700">View invoices</Link></section>
-          </div>
-          <section className="mt-5 rounded-xl border border-slate-200 bg-white p-5 md:p-6">
-            <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-bold text-navy">Your tax applications</h2><p className="mt-1 text-sm text-slate-600">Each year and return type has a separate saved workspace.</p></div><Link href="/new-filing" className="rounded-lg border border-brand-200 px-3 py-2 text-sm font-semibold text-brand-800">Start another filing</Link></div>
-            {filings.length === 0 ? <p className="mt-4 text-sm text-slate-600">No applications yet.</p> : <ul className="mt-4 divide-y divide-slate-100">{filings.map((item) => <li key={item.id} className="flex flex-wrap items-center justify-between gap-3 py-3"><div><p className="font-semibold text-slate-800">{item.tax_year} · {item.filing_type}</p><p className="text-sm text-slate-600">{item.status} · Updated {new Date(item.updated_at).toLocaleDateString()}</p></div><Link href={item.status === "Ready for Customer Review" ? "/filing-review" : item.status === "Awaiting Customer Documents" ? "/documents" : "/questionnaire"} className="text-sm font-semibold text-brand-800 underline">{item.status === "Ready for Customer Review" ? "Review return" : item.status === "Awaiting Customer Documents" ? "Provide requested documents" : "Open application"}</Link></li>)}</ul>}
-          </section>
-          <footer className="mt-10 border-t border-slate-200 py-6 text-xs text-slate-500">
-            <p>© <DynamicYear /> Protaxfiler. All rights reserved.</p>
-            <p className="mt-1">CEO: Boddu Naga Malleswara Rao · Developer: Raviteja Vemulapelli</p>
-          </footer>
-        </div>
+      <section aria-label="Next recommended action" className="mt-6 flex flex-wrap items-center justify-between gap-4 rounded-xl bg-navy p-5 text-white md:p-6">
+        <div className="min-w-0"><p className="text-xs font-extrabold uppercase tracking-[0.14em] text-mint">Next recommended action</p><h2 className="mt-1 text-xl font-semibold">{next.title}</h2><p className="mt-1 max-w-xl break-words text-sm text-white/85">{next.detail}</p></div>
+        <Link href={next.href} className="inline-flex items-center gap-2 rounded-lg bg-white px-4 py-2.5 text-sm font-extrabold text-navy hover:bg-mint">Go <ArrowRight size={15} aria-hidden="true" /></Link>
       </section>
-    </main>
+
+      <div className="mt-5 grid gap-5 xl:grid-cols-[1.4fr_1fr]">
+        <Section title="Filing progress" href="/filings" linkText="All applications">
+          {!filing ? <Empty>No application yet. <Link href="/new-filing" className="font-bold text-brand-800 underline">Start your first filing</Link>.</Empty> : <>
+            <p className="flex flex-wrap items-center gap-2 text-sm font-semibold">{filing.tax_year} {filing.filing_type} <StatusBadge status={filing.status} /></p>
+            <div className="mt-3 flex justify-between text-sm"><span>{done} of {requirements.length} requirements complete</span><strong>{progress}%</strong></div>
+            <div role="progressbar" aria-label="Filing progress" aria-valuenow={progress} aria-valuemin={0} aria-valuemax={100} className="mt-1 h-2.5 rounded-sm bg-slate-100"><div className="h-2.5 rounded-sm bg-brand-600" style={{ width: `${progress}%` }} /></div>
+          </>}
+          <ul className="mt-4 divide-y divide-navy/5">
+            {requirements.map((item) => <li key={item.label} className="flex items-center gap-3 py-2 text-sm">
+              {item.done ? <Check size={16} className="shrink-0 text-emerald-700" aria-hidden="true" /> : <Circle size={16} className="shrink-0 text-slate-400" aria-hidden="true" />}
+              <span className="min-w-0 flex-1">{item.label}<span className="sr-only">{item.done ? " (complete)" : " (not complete)"}</span></span>
+              {!item.done && <Link href={item.href} className="text-xs font-bold text-brand-800 underline">{item.action}</Link>}
+            </li>)}
+          </ul>
+        </Section>
+
+        <div className="grid content-start gap-5">
+          <Section title="Outstanding requests">
+            {!data.requests.length && !data.documents.rejected ? <Empty>No outstanding document requests.</Empty> : <ul className="space-y-2 text-sm">
+              {data.documents.rejected > 0 && <li><Link href="/documents" className="font-bold text-brand-800 underline">{data.documents.rejected} returned document{data.documents.rejected === 1 ? "" : "s"} to replace</Link></li>}
+              {data.requests.map((item, index) => <li key={index} className="break-words border-l-[3px] border-amber-500 pl-3"><strong>{item.category}</strong> · {item.instructions}</li>)}
+            </ul>}
+          </Section>
+          <Section title="Your tax professional">
+            {filing?.professional ? <p className="text-sm"><strong className="block text-base">{filing.professional}</strong>Assigned to your {filing.tax_year} application.</p>
+              : <Empty>{filing?.assigned ? "A tax professional is assigned to your application." : "No tax professional has been assigned yet."}</Empty>}
+            <Link href="/messages" className="mt-3 inline-block text-sm font-bold text-brand-700 underline">{data.unreadMessages ? `Secure messages · ${data.unreadMessages} unread` : "Secure messages"}</Link>
+          </Section>
+        </div>
+      </div>
+
+      <div className="mt-5">
+        <Figures items={[
+          { title: "Documents uploaded", value: data.documents.uploaded, detail: data.requests.length ? `${data.requests.length} requested` : "For the active year", href: "/documents" },
+          { title: "Invoice balance", value: money(data.invoices.outstandingCents), detail: data.invoices.count ? `${data.invoices.count} invoice${data.invoices.count === 1 ? "" : "s"}; payments are not enabled` : "No invoices", href: "/payments" },
+          { title: "Referral credit", value: money(data.referrals.availableCents), detail: `${data.referrals.signups} referred sign-up${data.referrals.signups === 1 ? "" : "s"}; not cash`, href: "/referrals" },
+          { title: "Unread notifications", value: data.unreadNotifications, detail: "Private in-app updates", href: "/notifications" },
+        ]} />
+      </div>
+
+      <div className="mt-5 grid gap-5 lg:grid-cols-2">
+        <Section title="Recent messages">
+          {!data.messages.length ? <Empty>No messages yet.</Empty> : <ul className="divide-y divide-navy/5">{data.messages.map((item) => <li key={item.id} className="py-2 text-sm">
+            <p className="flex flex-wrap justify-between gap-2"><strong>{item.from}{item.unread ? " · New" : ""}</strong><span className="text-xs text-slate-600">{formatTime(item.at)}</span></p>
+            <p className="line-clamp-2 break-words text-slate-700">{item.body}</p></li>)}</ul>}
+        </Section>
+        <Section title="Recent notifications" href="/notifications" linkText="Open inbox">
+          {!data.notifications.length ? <Empty>No notifications yet.</Empty> : <ul className="divide-y divide-navy/5">{data.notifications.map((item) => <li key={item.id} className="py-2 text-sm">
+            <p className="font-bold">{item.title}{item.unread ? " · New" : ""}</p><p className="break-words text-slate-700">{item.message}</p></li>)}</ul>}
+        </Section>
+      </div>
+
+      <section aria-label="Tax-year history" className={`mt-5 ${panel}`}>
+        <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="font-extrabold">Your tax-year applications</h2><Link href="/new-filing" className="text-sm font-bold text-brand-700 underline">Start another filing</Link></div>
+        {!data.filings.length ? <p className="mt-3 text-sm text-slate-600">No applications saved yet.</p> : <ul className="mt-3 divide-y divide-navy/5">{data.filings.map((item, index) => <li key={item.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
+          <p className="text-sm font-semibold">{item.tax_year} · {item.filing_type} {index > 0 && <span className="font-normal text-slate-600">(previous)</span>}</p><StatusBadge status={item.status} /></li>)}</ul>}
+      </section>
+    </PortalShell>
   );
 }

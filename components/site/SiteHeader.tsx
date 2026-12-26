@@ -4,12 +4,14 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { Menu, X } from "lucide-react";
 import Logo from "@/components/brand/Logo";
+import { useHydrated } from "@/lib/use-hydrated";
 
 export type HeaderLink = { label: string; href: string };
 
 /** Public navigation. `current` marks the active page. */
 export default function SiteHeader({ links, current = "", account }: { links: HeaderLink[]; current?: string; account?: React.ReactNode }) {
   const [open, setOpen] = useState(false);
+  const ready = useHydrated();
 
   useEffect(() => {
     if (!open) return;
@@ -37,7 +39,7 @@ export default function SiteHeader({ links, current = "", account }: { links: He
               <Link href="/register" className="btn btn-primary hidden !min-h-10 !px-4 !py-2 text-sm sm:inline-flex">Start my tax journey</Link>
             </>
           )}
-          <button type="button" onClick={() => setOpen((value) => !value)} aria-expanded={open} aria-controls="site-menu" aria-label={open ? "Close menu" : "Open menu"}
+          <button type="button" disabled={!ready} onClick={() => setOpen((value) => !value)} aria-expanded={open} aria-controls="site-menu" aria-label={open ? "Close menu" : "Open menu"}
             className="grid h-10 w-10 place-items-center rounded-lg border border-navy/15 text-navy lg:hidden">
             {open ? <X size={20} /> : <Menu size={20} />}
           </button>

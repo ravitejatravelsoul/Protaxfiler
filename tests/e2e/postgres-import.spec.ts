@@ -160,8 +160,11 @@ test("an imported customer sees their profile, filings, documents, messages, ref
   await expect(main(maria)).not.toContainText("Legacy internal staff remark.");
 
   await maria.page.goto("/referrals");
-  await expect(main(maria)).toContainText("Noah Legacy");
-  await expect(main(maria)).toContainText("Liam Legacy");
+  // Referrers see only a first name and last initial.
+  await expect(main(maria)).toContainText("Noah L.");
+  await expect(main(maria)).toContainText("Liam L.");
+  await expect(main(maria)).not.toContainText("Noah Legacy");
+  await expect(main(maria)).not.toContainText("Liam Legacy");
   await expect(maria.page.getByTestId("credit-balance")).toHaveText("$25.00");
 
   await maria.page.goto("/payments");
@@ -233,7 +236,7 @@ test("an imported administrator browses customers, CRM, support, billing, report
   await expect(main(admin)).toContainText("Imported legacy milestone");
 
   await admin.page.goto("/reports");
-  await expect(main(admin).getByRole("link", { name: "Customers", exact: true }).filter({ hasText: "new in 30 days" })).toContainText(String(bulk + 6));
+  await expect(main(admin).getByRole("link", { name: /^Customers/ }).filter({ hasText: "new in 30 days" })).toContainText(String(bulk + 6));
   await admin.page.screenshot({ path: screenshot("import-reports"), fullPage: true });
 
   await admin.page.goto("/audit");

@@ -7,6 +7,7 @@ import { createNotification } from "@/lib/notifications";
 import { isPostgresRuntime } from "@/lib/postgres";
 import { mergeProfile } from "@/lib/profile";
 import { createPostgresLead } from "@/lib/pg-business";
+import { getPortalSummary } from "@/lib/portal-summaries";
 import { getPostgresWorkflow, postPostgresWorkflow } from "@/lib/pg-workflows";
 
 const requestSchema = z.object({
@@ -19,6 +20,12 @@ const staffRoles = ["tax_preparer", "tax_reviewer", "administrator", "super_admi
 const adminRoles = ["administrator", "super_administrator"] as const;
 
 export async function GET(request: NextRequest) {
+  const summary = request.nextUrl.searchParams.get("resource");
+  if (summary === "staff-summary" || summary === "admin-overview") {
+    const signedIn = await getActor();
+    if (!signedIn) return NextResponse.json({ error: "Sign in to continue." }, { status: 401 });
+    return getPortalSummary(signedIn, summary);
+  }
   if (isPostgresRuntime) {
     const actor = await getActor();
     if (!actor) return NextResponse.json({ error: "Sign in to continue." }, { status: 401 });
