@@ -1,5 +1,9 @@
-// Phase 5A.6: imported legacy records, seen through the browser after account activation.
+// Imported legacy records, seen through the browser after account activation. Their files are
+// imported to local storage and then moved to object storage by the transfer command.
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
+import path from "node:path";
 import { expect, test, type Browser } from "@playwright/test";
 import { api, enroll, person, screenshot, signIn, type Person } from "./postgres-helpers";
 import { startApplication, stopApplication, type ApplicationServer } from "./postgres-server";
@@ -18,6 +22,10 @@ let server: ApplicationServer;
 let operator: Person;
 const people = {} as Record<"maria" | "noah" | "preparer" | "reviewer" | "admin", Person>;
 let fingerprint = "";
+let movedSource = "";
+let sourceHashes: string[] = [];
+const hashes = (directory: string) => fs.readdirSync(path.join(directory, "objects")).sort()
+  .map((name) => createHash("sha256").update(fs.readFileSync(path.join(directory, "objects", name))).digest("hex"));
 const installation = async () => (await rows("SELECT id FROM storage_installation"))[0].id as string;
 
 const start = () => startApplication({ DATABASE_URL: target.appUrl, PROTAXFILER_DATA_DIR: target.dataDirectory });
@@ -78,8 +86,16 @@ test.beforeAll(async ({ browser }) => {
   address = emails(target.run);
   fixture = buildLegacyDataset({ directory: target.directory, run: target.run, operatorEmail: target.operatorEmail, bulk });
   fingerprint = datasetFingerprint(fixture);
+  Object.assign(target.env, { DOCUMENT_STORAGE: "filesystem" });
   const imported = target.importData("browser", fixture, ["--accept-legacy-paid-status"]);
   expect(imported.status, imported.stderr).toBe(0);
+  Object.assign(target.env, { DOCUMENT_STORAGE: "s3" });
+  execFileSync(process.execPath, ["scripts/transfer-documents.mjs", "--test"], { env: target.env, stdio: "pipe" });
+  // The source files are moved out of the application's reach, so downloads can only come from object storage.
+  const source = path.join(target.dataDirectory, "private-documents-postgres");
+  movedSource = path.join(target.directory, "transferred-source");
+  sourceHashes = hashes(source);
+  fs.renameSync(source, movedSource);
   server = await start();
   operator = await person(browser, target.operatorEmail);
   operator.password = target.operatorPassword;
@@ -272,9 +288,10 @@ test("imported records persist across an application restart, and no SQLite data
   const stored = fs.readdirSync(target.dataDirectory, { recursive: true }).map(String);
   expect(stored.filter((name) => /\.(sqlite|db)(-wal|-shm)?$/.test(name))).toEqual([]);
   expect(datasetFingerprint(fixture)).toBe(fingerprint);
-  // The imported files are in object storage, not on the local disk.
+  // The transferred files are served from object storage; the source files are unchanged.
   const documents = await rows("SELECT object_name,storage_backend FROM documents ORDER BY object_name");
   expect(documents.every((item) => item.storage_backend === "s3")).toBe(true);
   expect(await storedObjects(await installation())).toEqual(documents.map((item) => item.object_name));
   expect(stored.filter((name) => name.includes("private-documents"))).toEqual([]);
+  expect(hashes(movedSource)).toEqual(sourceHashes);
 });

@@ -124,6 +124,8 @@ Test results with five imported documents:
 | Rerun | 1 transferred, 4 already done; third run changed nothing |
 | Source files | Unchanged |
 
+The PostgreSQL browser test transfers imported documents, moves the source files away, then downloads them through the application.
+
 `npm run db:import-sqlite` writes to whichever storage is configured; a failed import removes the objects it created.
 
 ## Profile data-loss defect

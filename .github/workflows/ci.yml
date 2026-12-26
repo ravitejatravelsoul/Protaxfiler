@@ -101,6 +101,10 @@ jobs:
           npm run storage:up
           npm run storage:init
           echo "PROTAXFILER_CLAMD_ADDRESS=127.0.0.1:54391" >> "$GITHUB_ENV"
+          # Load the signatures freshclam downloaded at startup rather than the bundled ones.
+          sleep 30
+          docker exec protaxfiler-clamav clamdscan --reload
+          sleep 45
           docker exec protaxfiler-clamav clamdscan --version
       - run: npm run db:pg:migrate
       - run: npm run db:pg:migrate:test
