@@ -9,7 +9,8 @@ import {
   accept, address, api, assign, connectDatabase, database, enroll, invite, password, person,
   screenshot, signIn, totp, workflow, type Person,
 } from "./postgres-helpers";
-import { objectUrl, overwriteObject, readObject, storedObjects } from "../support/object-inspect.mjs";
+import { testStorageEnvironment } from "../../lib/object-store.mjs";
+import { deleteObject, objectUrl, overwriteObject, readObject, storedObjects } from "../support/object-inspect.mjs";
 import { startApplication, stopApplication, testDataDirectory, type ApplicationServer } from "./postgres-server";
 
 let server: ApplicationServer;
@@ -549,6 +550,31 @@ test("PostgreSQL customer, preparer and reviewer complete a tax-year application
       expect(await storedFiles("documents")).toEqual(files);
       expect(await storedFiles("quarantine")).toEqual([]);
       expect((await documents(current)).length).toBe(rows);
+    });
+
+    await test.step("a connection lost during the database write keeps the object for reconciliation", async () => {
+      const files = await storedFiles("documents");
+      const rows = (await documents(current)).length;
+      // Ends the application's own database session mid-insert, so it cannot know the outcome.
+      await database.query("CREATE OR REPLACE FUNCTION e2e_drop_session() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_terminate_backend(pg_backend_pid()); RETURN NEW; END $$");
+      await database.query("CREATE TRIGGER e2e_drop_session BEFORE INSERT ON documents FOR EACH ROW EXECUTE FUNCTION e2e_drop_session()");
+      try {
+        expect((await upload(otherCustomer, { applicationId: current, category: "1099" }, pdf("lost connection"))).status).toBe(503);
+      } finally {
+        await database.query("DROP TRIGGER e2e_drop_session ON documents");
+        await database.query("DROP FUNCTION e2e_drop_session()");
+      }
+      expect((await documents(current)).length).toBe(rows);
+      const kept = (await storedFiles("documents")).filter((name) => !files.includes(name));
+      expect(kept).toHaveLength(1);
+      // The application is still serving, and the dry-run report names the retained object.
+      expect((await download(otherCustomer, own)).status).toBe(200);
+      const report = JSON.parse(execFileSync(process.execPath, ["scripts/reconcile-documents.mjs", "--test", "--min-age-minutes", "0"], {
+        encoding: "utf8", env: { ...process.env, ...testStorageEnvironment(process.env), ENABLE_LOCAL_WORKFLOWS: "true" },
+      })) as { unreferenced: string[]; removed: string[] };
+      expect(report.unreferenced).toContain(`documents/${kept[0]}`);
+      expect(report.removed).toEqual([]);
+      await deleteObject(kept[0]);
     });
 
     // Fixtures, not antivirus results: they stand in for a broken scanner and for a detection.

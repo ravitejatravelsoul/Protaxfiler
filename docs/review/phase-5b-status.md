@@ -92,7 +92,7 @@ The EICAR string is assembled at run time and exists in no source file.
 |---|---|
 | Storage write fails | No record. |
 | Database insert fails after the upload | A definite rollback removes the object. |
-| Commit outcome unknown (lost connection, shutdown) | The object is kept and reconciliation reports it. |
+| Commit outcome unknown (lost connection, shutdown) | The object is kept and reconciliation reports it. Tested by ending the application's database session during the insert. |
 | Duplicate or concurrent replacement | One succeeds, the other gets 409 and leaves no object. |
 | Object missing or modified | Download refused with 409; reconciliation lists it. |
 | Process interrupted | Leaves at most an unreferenced quarantine or approved object. |
@@ -156,7 +156,7 @@ The first SQLite browser run had one failure: the test data directory was named 
 
 The PostgreSQL browser workflow covers upload, preview, download, submission, replacement, preparation, independent review, customer acknowledgement, reopening and correction, outage, and persistence across application and storage-service restarts, and inspects the storage service directly.
 
-Hosted CI results are shown on the commit in GitHub Actions.
+[Hosted run 51904653912](https://github.com/ravitejatravelsoul/Protaxfiler/actions/runs/51904653912) on `c2bc7b6` passed both jobs with the same counts, using ClamAV 1.5.5 with signatures 28221. Runs for later commits are listed in GitHub Actions.
 
 ## Screenshots
 
