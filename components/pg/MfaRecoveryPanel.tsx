@@ -37,7 +37,7 @@ export default function MfaRecoveryPanel() {
         <h2 className={heading}>Recovery requests</h2>
         {!data.requests.length && <p className="mt-3 text-sm text-slate-600">No recovery requests.</p>}
         <ul className="mt-3 space-y-3">{data.requests.map((item) => <li key={item.id} className="rounded-lg border border-slate-100 p-3 text-sm">
-          <p><strong>{item.customer_name}</strong> · {item.method} · {item.evidence_reference} · <span className="font-semibold text-blue-800">{item.status}</span></p>
+          <p><strong>{item.customer_name}</strong> · {item.method} · {item.evidence_reference} · <span className="font-semibold text-brand-800">{item.status}</span></p>
           <p className="mt-1 text-xs text-slate-500">Requested by {item.requested_by_name} · {formatTime(item.requested_at)}{item.decided_by_name ? ` · Decided by ${item.decided_by_name}` : ""}</p>
           {item.status === "pending" && <div className="mt-2 flex flex-wrap gap-2">
             {data.canApprove && item.requested_by !== data.actorId

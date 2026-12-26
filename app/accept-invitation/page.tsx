@@ -1,8 +1,9 @@
 "use client";
 
-import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
+import AuthShell from "@/components/auth/AuthShell";
+import consultation from "@/public/images/protaxfiler/consultation.webp";
 
 function AcceptForm() {
   const router = useRouter();
@@ -36,23 +37,20 @@ function AcceptForm() {
   }
 
   return (
-    <main className="min-h-screen bg-[#f4f7f9] px-5 py-12">
-      <section className="mx-auto max-w-lg rounded-2xl border border-slate-200 bg-white p-6 shadow-sm md:p-9">
-        <Link href="/" className="font-bold text-[#102a43]">Protaxfiler</Link>
-        <h1 className="mt-7 text-3xl font-bold text-[#102a43]">Accept your staff invitation</h1>
+    <AuthShell image={consultation} alt="A tax professional talking through documents with a client" headline="Access stays with you." blurb="Recovery and invitation links work once and expire. Staff access stays locked until an authenticator is verified.">
+        <h1 className="text-4xl font-semibold text-navy">Accept your staff invitation</h1>
         <p className="mt-3 text-sm leading-6 text-slate-600">Create your account, then set up an authenticator. Staff access stays locked until authenticator setup is verified.</p>
         <form onSubmit={submit} className="mt-6 space-y-4">
           <label className="block text-sm font-semibold text-slate-700">Your name<input name="name" autoComplete="name" maxLength={160} required className="mt-2 h-12 w-full rounded-lg border border-slate-300 px-4"/></label>
           <label className="block text-sm font-semibold text-slate-700">New password<input name="password" type="password" autoComplete="new-password" minLength={12} maxLength={128} required className="mt-2 h-12 w-full rounded-lg border border-slate-300 px-4"/></label>
           <label className="block text-sm font-semibold text-slate-700">Confirm password<input name="confirmPassword" type="password" autoComplete="new-password" minLength={12} maxLength={128} required className="mt-2 h-12 w-full rounded-lg border border-slate-300 px-4"/></label>
           {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">{error}</p>}
-          <button disabled={loading || token.length < 32} className="h-12 w-full rounded-lg bg-[#2563eb] font-semibold text-white disabled:opacity-60">{loading ? "Creating account…" : "Create staff account"}</button>
+          <button disabled={loading || token.length < 32} className="h-12 w-full rounded-lg bg-brand-600 font-semibold text-white disabled:opacity-60">{loading ? "Creating account…" : "Create staff account"}</button>
         </form>
-      </section>
-    </main>
+    </AuthShell>
   );
 }
 
 export default function AcceptInvitationPage() {
-  return <Suspense fallback={<main className="grid min-h-screen place-items-center bg-[#f4f7f9] text-slate-600">Loading invitation…</main>}><AcceptForm /></Suspense>;
+  return <Suspense fallback={<main className="grid min-h-screen place-items-center bg-ivory text-slate-600">Loading invitation…</main>}><AcceptForm /></Suspense>;
 }

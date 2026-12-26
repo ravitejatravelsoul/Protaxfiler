@@ -65,8 +65,8 @@ export default function NotificationCenter() {
     <div className="mt-7 space-y-6">
       <section className="rounded-xl border border-slate-200 bg-white p-5 md:p-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div><h2 className="font-bold text-[#102a43]">Notification inbox</h2><p className="mt-1 text-sm text-slate-600">Private, in-app updates only. No email is sent.</p></div>
-          <button type="button" onClick={() => void mutate("notification.read-all", {})} className="rounded-lg border border-blue-200 px-3 py-2 text-sm font-semibold text-blue-800">Mark all read</button>
+          <div><h2 className="font-bold text-navy">Notification inbox</h2><p className="mt-1 text-sm text-slate-600">Private, in-app updates only. No email is sent.</p></div>
+          <button type="button" onClick={() => void mutate("notification.read-all", {})} className="rounded-lg border border-brand-200 px-3 py-2 text-sm font-semibold text-brand-800">Mark all read</button>
         </div>
         {info && <label className="mt-3 block text-sm font-semibold text-slate-700">Category<select value={filter} onChange={(event) => { setFilter(event.target.value); setPage(1); }} className="ml-2 h-10 rounded-lg border border-slate-300 bg-white px-2 font-normal"><option value="">All categories</option>{[...categories, ...extra].map((item) => <option key={item}>{item}</option>)}</select></label>}
         {!notifications.length && <p className="mt-5 rounded-lg bg-slate-50 p-4 text-sm text-slate-600">You are all caught up. New application, document, message, support, billing, or referral updates will appear here.</p>}
@@ -75,13 +75,13 @@ export default function NotificationCenter() {
             <li key={item.id} className={`py-4 ${item.read_at ? "opacity-70" : ""}`}>
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="min-w-0 flex-1">
-                  <p className="text-xs font-bold uppercase tracking-wide text-blue-700">{item.category} · {item.read_at ? "Read" : "Unread"}</p>
-                  <h3 className="mt-1 font-semibold text-[#102a43]">{item.title}</h3>
+                  <p className="text-xs font-bold uppercase tracking-wide text-brand-700">{item.category} · {item.read_at ? "Read" : "Unread"}</p>
+                  <h3 className="mt-1 font-semibold text-navy">{item.title}</h3>
                   <p className="mt-1 text-sm leading-6 text-slate-600">{item.message}</p>
                   <p className="mt-1 text-xs text-slate-500">{formatTime(item.created_at)}</p>
                 </div>
                 <div className="flex shrink-0 gap-3">
-                  <Link href={item.href} onClick={() => { if (!item.read_at) void mutate("notification.read", { id: item.id }); }} className="text-sm font-semibold text-blue-800 underline">Open</Link>
+                  <Link href={item.href} onClick={() => { if (!item.read_at) void mutate("notification.read", { id: item.id }); }} className="text-sm font-semibold text-brand-800 underline">Open</Link>
                   {!item.read_at && <button type="button" onClick={() => void mutate("notification.read", { id: item.id })} className="text-sm font-semibold text-slate-600 underline">Mark read</button>}
                 </div>
               </div>
@@ -91,7 +91,7 @@ export default function NotificationCenter() {
         <Pager info={info} onPage={setPage} label="Notification" />
       </section>
       <section className="rounded-xl border border-slate-200 bg-white p-5 md:p-6">
-        <h2 className="font-bold text-[#102a43]">In-app notification preferences</h2>
+        <h2 className="font-bold text-navy">In-app notification preferences</h2>
         <p className="mt-1 text-sm text-slate-600">Preferences affect future inbox alerts. Security and account notices may still be required.</p>
         <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {[...categories, ...extra].map((category) => (
@@ -107,7 +107,7 @@ export default function NotificationCenter() {
         </div>
       </section>
       {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">{error}</p>}
-      {message && <p role="status" className="rounded-lg bg-blue-50 p-3 text-sm text-blue-900">{message}</p>}
+      {message && <p role="status" className="rounded-lg bg-brand-50 p-3 text-sm text-brand-900">{message}</p>}
     </div>
   );
 }

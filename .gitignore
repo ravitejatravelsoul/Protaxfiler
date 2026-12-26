@@ -19,6 +19,7 @@
 /.next/
 /.next-e2e/
 /.next-e2e-postgres/
+/.next-shots/
 /out/
 
 # production

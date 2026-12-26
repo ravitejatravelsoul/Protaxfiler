@@ -76,10 +76,10 @@ export default function BillingPanel({ admin }: { admin: boolean }) {
             <li key={invoice.id} className="rounded-lg border border-slate-200 p-4" aria-label={`Invoice ${invoice.description}`}>
               <div className="flex flex-wrap justify-between gap-3">
                 <div><h3 className="font-semibold text-slate-800">{invoice.description}</h3><p className="text-xs text-slate-500">{admin ? `${invoice.customer_name} · ` : ""}{formatTime(invoice.created_at)}</p></div>
-                <div className="text-right"><p className="font-bold text-[#102a43]">Balance {money(invoice.balance_cents)}</p><p className="text-xs font-semibold uppercase text-blue-800">{invoice.status.replace("_", " ")}</p></div>
+                <div className="text-right"><p className="font-bold text-navy">Balance {money(invoice.balance_cents)}</p><p className="text-xs font-semibold uppercase text-brand-800">{invoice.status.replace("_", " ")}</p></div>
               </div>
               <p className="mt-2 text-sm text-slate-600">Charges {money(invoice.amount_cents)} · Test payments {money(invoice.paid_cents)} · Credit {money(invoice.credit_cents)}{invoice.cancel_reason ? ` · Cancelled: ${invoice.cancel_reason}` : ""}</p>
-              <details className="mt-2"><summary className="cursor-pointer text-sm font-semibold text-blue-800">Ledger entries</summary>
+              <details className="mt-2"><summary className="cursor-pointer text-sm font-semibold text-brand-800">Ledger entries</summary>
                 <ul className="mt-2 divide-y divide-slate-100 text-sm">{invoice.entries.map((entry) => <li key={entry.id} className="flex justify-between gap-3 py-1.5"><span>{entry.kind.replaceAll("_", " ")} · {entry.description}</span><span className="font-mono">{money(entry.amount_cents)}</span></li>)}</ul>
               </details>
               {open && invoice.balance_cents > 0 && credit > 0 && (

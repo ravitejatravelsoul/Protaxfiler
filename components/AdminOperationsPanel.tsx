@@ -44,8 +44,8 @@ export default function AdminOperationsPanel({ view, billingHref = "/reports" }:
   if (error) return <p role="alert" className="mt-7 rounded-lg bg-red-50 p-4 text-sm text-red-800">{error}</p>;
   if (view === "audit") return (
     <section className="mt-7 rounded-xl border border-slate-200 bg-white p-5 md:p-6">
-      <div><h2 className="font-bold text-[#102a43]">Append-only security and business events</h2><p className="mt-1 text-sm text-slate-600">Metadata only; sensitive event details are not displayed here.</p></div>
-      {!events.length ? <p className="mt-5 text-sm text-slate-600">No recorded events yet.</p> : <div className="mt-4 overflow-x-auto"><table className="w-full min-w-[600px] text-left text-sm"><thead><tr className="border-b text-xs uppercase tracking-wide text-slate-500"><th className="py-3 pr-4">Time</th><th className="py-3 pr-4">Actor</th><th className="py-3 pr-4">Event</th><th className="py-3">Record ID</th></tr></thead><tbody>{events.map((event) => <tr key={event.id} className="border-b border-slate-100"><td className="py-3 pr-4">{new Date(`${event.created_at.replace(" ", "T")}Z`).toLocaleString()}</td><td className="py-3 pr-4">{event.actor_name}</td><td className="py-3 pr-4">{event.action}</td><td className="py-3 font-mono text-xs">{event.target_id ?? "—"}</td></tr>)}</tbody></table></div>}
+      <div><h2 className="font-bold text-navy">Append-only security and business events</h2><p className="mt-1 text-sm text-slate-600">Metadata only; sensitive event details are not displayed here.</p></div>
+      {!events.length ? <p className="mt-5 text-sm text-slate-600">No recorded events yet.</p> : <div className="mt-4 overflow-x-auto"><table className="stack-table w-full sm:min-w-[600px] text-left text-sm"><thead><tr className="border-b text-xs uppercase tracking-wide text-slate-500"><th className="py-3 pr-4">Time</th><th className="py-3 pr-4">Actor</th><th className="py-3 pr-4">Event</th><th className="py-3">Record ID</th></tr></thead><tbody>{events.map((event) => <tr key={event.id} className="border-b border-slate-100"><td data-label="Time" className="py-3 pr-4">{new Date(`${event.created_at.replace(" ", "T")}Z`).toLocaleString()}</td><td data-label="Actor" className="py-3 pr-4">{event.actor_name}</td><td data-label="Event" className="py-3 pr-4">{event.action}</td><td data-label="Record ID" className="py-3 font-mono text-xs">{event.target_id ?? "—"}</td></tr>)}</tbody></table></div>}
     </section>
   );
 
@@ -65,16 +65,16 @@ export default function AdminOperationsPanel({ view, billingHref = "/reports" }:
   return (
     <div className="mt-7 space-y-5">
       <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        {cards.map(([title, value, detail, href]) => <Link key={title} href={href} className="rounded-xl border border-slate-200 bg-white p-5 transition hover:border-blue-300 hover:shadow-sm">
-          <p className="text-sm font-semibold text-slate-500">{title}</p><p className="mt-2 text-3xl font-bold tracking-tight text-[#102a43]">{value}</p><p className="mt-1 text-xs text-slate-600">{detail}</p>
+        {cards.map(([title, value, detail, href]) => <Link key={title} href={href} className="rounded-xl border border-slate-200 bg-white p-5 transition hover:border-brand-300 hover:shadow-sm">
+          <p className="text-sm font-semibold text-slate-500">{title}</p><p className="mt-2 text-3xl font-bold tracking-tight text-navy">{value}</p><p className="mt-1 text-xs text-slate-600">{detail}</p>
         </Link>)}
       </section>
       <section className="grid gap-5 lg:grid-cols-2">
-        <div className="rounded-xl border border-slate-200 bg-white p-5"><h2 className="font-bold text-[#102a43]">Applications by tax year and status</h2>
-          {!metrics.filingStatuses.length ? <p className="mt-4 text-sm text-slate-600">No application records.</p> : <ul className="mt-4 space-y-4">{metrics.filingStatuses.map((item) => <li key={`${item.tax_year}-${item.status}`}><div className="flex justify-between gap-3 text-sm"><span>{item.tax_year} · {item.status}</span><strong>{item.count}</strong></div><div className="mt-1 h-2 rounded bg-slate-100"><div className="h-2 rounded bg-blue-600" style={{ width: `${Math.max(8, (item.count / maximum) * 100)}%` }} /></div></li>)}</ul>}
+        <div className="rounded-xl border border-slate-200 bg-white p-5"><h2 className="font-bold text-navy">Applications by tax year and status</h2>
+          {!metrics.filingStatuses.length ? <p className="mt-4 text-sm text-slate-600">No application records.</p> : <ul className="mt-4 space-y-4">{metrics.filingStatuses.map((item) => <li key={`${item.tax_year}-${item.status}`}><div className="flex justify-between gap-3 text-sm"><span>{item.tax_year} · {item.status}</span><strong>{item.count}</strong></div><div className="mt-1 h-2 rounded bg-slate-100"><div className="h-2 rounded bg-brand-600" style={{ width: `${Math.max(8, (item.count / maximum) * 100)}%` }} /></div></li>)}</ul>}
         </div>
-        <div className="rounded-xl border border-slate-200 bg-white p-5"><h2 className="font-bold text-[#102a43]">Assigned staff workload</h2>
-          {!metrics.staffWorkload.length ? <p className="mt-4 text-sm text-slate-600">No active staff accounts.</p> : <ul className="mt-4 divide-y divide-slate-100">{metrics.staffWorkload.map((staff) => <li key={staff.id} className="flex items-center justify-between gap-3 py-3"><div><p className="font-semibold text-slate-800">{staff.name}</p><p className="text-xs capitalize text-slate-500">{staff.role.replaceAll("_", " ")}</p></div><span className="rounded-full bg-blue-50 px-3 py-1 text-sm font-bold text-blue-800">{staff.assigned_applications}</span></li>)}</ul>}
+        <div className="rounded-xl border border-slate-200 bg-white p-5"><h2 className="font-bold text-navy">Assigned staff workload</h2>
+          {!metrics.staffWorkload.length ? <p className="mt-4 text-sm text-slate-600">No active staff accounts.</p> : <ul className="mt-4 divide-y divide-slate-100">{metrics.staffWorkload.map((staff) => <li key={staff.id} className="flex items-center justify-between gap-3 py-3"><div><p className="font-semibold text-slate-800">{staff.name}</p><p className="text-xs capitalize text-slate-500">{staff.role.replaceAll("_", " ")}</p></div><span className="rounded-full bg-brand-50 px-3 py-1 text-sm font-bold text-brand-800">{staff.assigned_applications}</span></li>)}</ul>}
         </div>
       </section>
       <p className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm leading-6 text-amber-950">Local operational metrics only. Revenue reflects invoice records marked paid; no payment was processed. Customer satisfaction, staffing availability, and verified filing acceptance are not collected or inferred.</p>

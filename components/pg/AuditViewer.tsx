@@ -30,8 +30,8 @@ export default function AuditViewer() {
       </form>
       <Feedback error={error} message="" />
       {data && !data.events.length ? <p className="mt-4 text-sm text-slate-600">No events match.</p> : (
-        <div className="mt-4 overflow-x-auto"><table className="w-full min-w-[600px] text-left text-sm"><thead><tr className="border-b text-xs uppercase text-slate-500"><th className="py-2 pr-3">Time</th><th className="py-2 pr-3">Actor</th><th className="py-2 pr-3">Event</th><th className="py-2">Record ID</th></tr></thead>
-          <tbody>{data?.events.map((event) => <tr key={event.id} className="border-b border-slate-100"><td className="py-2 pr-3">{formatTime(event.created_at)}</td><td className="py-2 pr-3">{event.actor_name}</td><td className="py-2 pr-3">{event.action}</td><td className="py-2 font-mono text-xs">{event.target_id ?? "—"}</td></tr>)}</tbody></table></div>
+        <div className="mt-4 overflow-x-auto"><table className="stack-table w-full sm:min-w-[600px] text-left text-sm"><thead><tr className="border-b text-xs uppercase text-slate-500"><th className="py-2 pr-3">Time</th><th className="py-2 pr-3">Actor</th><th className="py-2 pr-3">Event</th><th className="py-2">Record ID</th></tr></thead>
+          <tbody>{data?.events.map((event) => <tr key={event.id} className="border-b border-slate-100"><td data-label="Time" className="py-2 pr-3">{formatTime(event.created_at)}</td><td data-label="Actor" className="py-2 pr-3">{event.actor_name}</td><td data-label="Event" className="py-2 pr-3">{event.action}</td><td data-label="Record ID" className="py-2 font-mono text-xs">{event.target_id ?? "—"}</td></tr>)}</tbody></table></div>
       )}
       <Pager info={data?.pagination} onPage={setPage} label="Audit" />
     </section>

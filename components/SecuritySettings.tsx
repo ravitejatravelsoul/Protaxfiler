@@ -72,7 +72,7 @@ export default function SecuritySettings() {
 
   return (
     <section className="mt-7 rounded-xl border border-slate-200 bg-white p-5 md:p-6">
-      <h2 className="font-bold text-[#102a43]">Authenticator security</h2>
+      <h2 className="font-bold text-navy">Authenticator security</h2>
       {state === null ? <p className="mt-3 text-sm text-slate-600">Loading security settings…</p> : state.mfaEnabled ? (
         <>
         {state.canDisable === false ? <p className="mt-4 text-sm text-emerald-800">Authenticator MFA is enabled and required for staff accounts.</p> : <form onSubmit={(event) => void submit(event, "disable-mfa")} className="mt-4 grid gap-4 sm:grid-cols-2">
@@ -83,29 +83,29 @@ export default function SecuritySettings() {
         </form>}
         {state.canRegenerate && <form onSubmit={(event) => void submit(event, "regenerate-codes")} className="mt-4 flex flex-wrap items-end gap-3">
           <label className="text-sm font-semibold text-slate-700">New authenticator code<input name="code" inputMode="numeric" pattern="[0-9]{6}" minLength={6} maxLength={6} required autoComplete="one-time-code" className="mt-2 block h-11 rounded-lg border border-slate-300 px-3"/></label>
-          <button disabled={loading} className="h-11 rounded-lg border border-blue-200 px-4 text-sm font-semibold text-blue-800">Regenerate recovery codes</button>
+          <button disabled={loading} className="h-11 rounded-lg border border-brand-200 px-4 text-sm font-semibold text-brand-800">Regenerate recovery codes</button>
         </form>}
-        {state.role && state.role !== "customer" && <a href={state.role === "tax_preparer" || state.role === "tax_reviewer" ? "/workspace" : "/admin"} className="mt-4 inline-block text-sm font-semibold text-blue-800 underline">Continue to your workspace</a>}
+        {state.role && state.role !== "customer" && <a href={state.role === "tax_preparer" || state.role === "tax_reviewer" ? "/workspace" : "/admin"} className="mt-4 inline-block text-sm font-semibold text-brand-800 underline">Continue to your workspace</a>}
         </>
       ) : (
         <div className="mt-4">
           <p className="text-sm leading-6 text-slate-600">Set up TOTP with an authenticator app. One-time recovery codes are shown once after confirmation; store them securely outside this device.</p>
           {!secret ? (
             <form onSubmit={(event) => void submit(event, "begin-mfa")} className="mt-4">
-              <button disabled={loading} className="rounded-lg bg-[#2563eb] px-4 py-2.5 text-sm font-semibold text-white">{loading ? "Starting…" : "Set up authenticator MFA"}</button>
+              <button disabled={loading} className="rounded-lg bg-brand-600 px-4 py-2.5 text-sm font-semibold text-white">{loading ? "Starting…" : "Set up authenticator MFA"}</button>
             </form>
           ) : (
             <form onSubmit={(event) => void submit(event, "confirm-mfa")} className="mt-4 grid gap-4 sm:grid-cols-2">
               <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm leading-6 text-amber-950 sm:col-span-2">Enter this setup key manually in your authenticator app. Treat it as a password and do not share it: <code className="mt-2 block break-all font-bold">{secret}</code></p>
               <label className="text-sm font-semibold text-slate-700">Current authenticator code<input name="code" inputMode="numeric" pattern="[0-9]{6}" minLength={6} maxLength={6} required autoComplete="one-time-code" className="mt-2 h-11 w-full rounded-lg border border-slate-300 px-3"/></label>
-              <button disabled={loading} className="self-end rounded-lg bg-[#2563eb] px-4 py-2.5 text-sm font-semibold text-white">{loading ? "Confirming…" : "Confirm MFA setup"}</button>
+              <button disabled={loading} className="self-end rounded-lg bg-brand-600 px-4 py-2.5 text-sm font-semibold text-white">{loading ? "Confirming…" : "Confirm MFA setup"}</button>
             </form>
           )}
         </div>
       )}
       {recoveryCodes.length > 0 && <section aria-label="Recovery codes" className="mt-5 rounded-lg border border-amber-300 bg-amber-50 p-4" aria-live="polite"><h3 className="font-bold text-amber-950">Save your one-time recovery codes</h3><p className="mt-1 text-sm text-amber-900">Each code can be used once if your authenticator is unavailable. They are not recoverable from this screen.</p><ul className="mt-3 grid grid-cols-2 gap-2 font-mono text-sm">{recoveryCodes.map((code) => <li key={code} className="rounded bg-white px-3 py-2">{code}</li>)}</ul></section>}
       {error && <p role="alert" className="mt-4 rounded-lg bg-red-50 p-3 text-sm text-red-800">{error}</p>}
-      {message && <p role="status" className="mt-4 rounded-lg bg-blue-50 p-3 text-sm text-blue-900">{message}</p>}
+      {message && <p role="status" className="mt-4 rounded-lg bg-brand-50 p-3 text-sm text-brand-900">{message}</p>}
     </section>
   );
 }

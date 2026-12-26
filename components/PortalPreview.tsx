@@ -2,7 +2,16 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { ArrowLeft, Bell, ExternalLink, FileText, LayoutDashboard, LogIn, ShieldCheck } from "lucide-react";
+import Image, { type StaticImageData } from "next/image";
+import { ArrowLeft, ArrowRight, Bell, LayoutDashboard, ShieldCheck } from "lucide-react";
+import Logo from "@/components/brand/Logo";
+import SiteFooter from "@/components/site/SiteFooter";
+import SiteHeader from "@/components/site/SiteHeader";
+import consultation from "@/public/images/protaxfiler/consultation.webp";
+import hero from "@/public/images/protaxfiler/hero-tax-confidence.webp";
+import referral from "@/public/images/protaxfiler/referral-friends.webp";
+import business from "@/public/images/protaxfiler/service-business.webp";
+import individual from "@/public/images/protaxfiler/service-individual.webp";
 import DynamicYear from "@/components/DynamicYear";
 import SignOutButton from "@/components/SignOutButton";
 import SecuritySettings from "@/components/SecuritySettings";
@@ -44,6 +53,15 @@ type PortalPreviewProps = {
   actorRole?: UserRole;
   messageFilings?: Array<{ id: string; tax_year: number; filing_type: string }>;
   postgres?: boolean;
+};
+
+// Page photography. Pages without an entry use a plain text banner.
+const banners: Record<string, { image: StaticImageData; alt: string }> = {
+  about: { image: hero, alt: "Two people reviewing a document together at a desk" },
+  services: { image: business, alt: "A small business owner working through records" },
+  "how-it-works": { image: individual, alt: "A person reviewing tax paperwork at home" },
+  contact: { image: consultation, alt: "A tax professional talking through documents with a client" },
+  referrals: { image: referral, alt: "Three friends looking at a phone together in a café" },
 };
 
 type SavedAction = { action: string; label: string; data: Record<string, string> };
@@ -169,16 +187,10 @@ export default function PortalPreview({ slug, page: preview, actorRole, messageF
   const portalHome = actorRole === "customer" ? "/dashboard"
     : actorRole === "tax_preparer" || actorRole === "tax_reviewer" ? "/workspace"
       : actorRole === "administrator" || actorRole === "super_administrator" ? "/admin" : "/login";
-  const workspaceTitle = page.group === "customer" ? "Customer workspace"
-    : page.group === "staff" ? "Tax professional workspace"
-      : page.group === "admin" ? "Administrator workspace" : "Public information";
-  const workspaceDescription = page.group === "customer"
-    ? "Your local tax-year applications, documents, and support records."
-    : page.group === "staff"
-      ? "Assigned application work and review tasks for this role."
-      : page.group === "admin"
-        ? "Local staff assignment, CRM, and referral administration."
-        : "Explore the Protaxfiler local workflow preview.";
+  const isPublic = page.group === "public";
+  const banner = banners[slug];
+  // Staff pages and the admin overview have live panels; fictional sample cards would read as real records.
+  const sampleCards = page.group === "staff" || slug === "admin";
 
   const workflowAction: Record<string, string> = {
     contact: "lead.create",
@@ -263,59 +275,45 @@ export default function PortalPreview({ slug, page: preview, actorRole, messageF
     }
   }
 
-  return (
-    <main className="min-h-screen bg-[#f4f7f9] text-slate-900">
-      <header className="border-b border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-5 py-4">
-          <Link href="/" className="flex shrink-0 items-center gap-3 font-bold text-[#102a43]">
-            <span className="grid h-10 w-10 place-items-center rounded-xl bg-[#102a43] text-lg text-white">P</span>
-            <span>Protaxfiler</span>
-          </Link>
-          <div className="flex items-center gap-2">
-            <span className="hidden rounded-full bg-blue-50 px-3 py-1.5 text-xs font-bold text-blue-800 sm:inline-flex">LOCAL DEMO</span>
-            {actorRole
-              ? <><Link href="/notifications" aria-label="Notifications" className="grid h-10 w-10 place-items-center rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50"><Bell size={17} /></Link><Link href={portalHome} className="inline-flex items-center gap-2 rounded-lg bg-[#2563eb] px-3 py-2 text-sm font-semibold text-white hover:bg-[#1d4ed8]"><LayoutDashboard size={16} /> Portal</Link><SignOutButton /></>
-              : <Link href="/login" className="inline-flex items-center gap-2 rounded-lg bg-[#2563eb] px-3 py-2 text-sm font-semibold text-white hover:bg-[#1d4ed8]"><LogIn size={16} /> Demo sign in</Link>}
-          </div>
+  const header = (
+    <header className="border-b border-navy/10 bg-white">
+      <div className="shell flex h-[4.5rem] items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <Logo className="w-32 sm:w-40" eager />
+          <span className="hidden rounded-md bg-mint px-2.5 py-1 text-xs font-extrabold text-brand-900 md:inline-flex">{page.group === "staff" ? "Tax professional" : page.group === "admin" ? "Administrator" : "Customer"} · Local demo</span>
         </div>
-        <nav className="mx-auto hidden max-w-7xl flex-wrap gap-2 px-5 pb-4 lg:flex" aria-label={`${page.group} navigation`}>
+        <div className="flex items-center gap-2">
+          {actorRole && <Link href="/notifications" aria-label="Notifications" className="grid h-10 w-10 place-items-center rounded-lg border border-navy/15 text-navy hover:bg-ivory"><Bell size={17} /></Link>}
+          <Link href={portalHome} className="inline-flex h-10 items-center gap-2 rounded-lg bg-brand-600 px-3 text-sm font-bold text-white hover:bg-brand-700"><LayoutDashboard size={16} aria-hidden="true" /> <span className="max-sm:sr-only">Portal</span></Link>
+          {actorRole && <SignOutButton />}
+        </div>
+      </div>
+      <nav className="shell hidden flex-wrap gap-x-6 lg:flex" aria-label={`${page.group} navigation`}>
+        {navigation.map((item) => (
+          <Link key={item.href} href={item.href} aria-current={item.href === `/${slug}` ? "page" : undefined}
+            className={`border-b-[3px] py-3 text-sm font-bold ${item.href === `/${slug}` ? "border-teal text-navy" : "border-transparent text-slate-600 hover:border-navy/20 hover:text-navy"}`}>
+            {item.label}
+          </Link>
+        ))}
+      </nav>
+      <details className="border-t border-navy/10 lg:hidden">
+        <summary className="shell cursor-pointer py-3 text-sm font-bold text-navy">Open navigation</summary>
+        <nav className="shell grid grid-cols-2 gap-x-4 pb-3" aria-label={`${page.group} navigation`}>
           {navigation.map((item) => (
-            <Link
-              key={item.href}
-              href={item.href}
-              aria-current={item.href === `/${slug}` ? "page" : undefined}
-              className={`rounded-lg px-3 py-2 text-sm font-semibold ${item.href === `/${slug}` ? "bg-blue-50 text-blue-800" : "text-slate-600 hover:bg-slate-100"}`}
-            >
+            <Link key={item.href} href={item.href} aria-current={item.href === `/${slug}` ? "page" : undefined} className="border-b border-navy/5 py-2.5 text-sm font-semibold text-navy aria-[current=page]:text-brand-700">
               {item.label}
             </Link>
           ))}
         </nav>
-        <details className="border-t border-slate-100 px-5 py-3 lg:hidden">
-          <summary className="cursor-pointer text-sm font-semibold text-[#102a43]">Open navigation</summary>
-          <nav className="mx-auto mt-3 flex max-w-7xl flex-wrap gap-2" aria-label={`${page.group} navigation`}>
-            {navigation.map((item) => (
-              <Link key={item.href} href={item.href} className="rounded-lg bg-slate-50 px-3 py-2 text-sm font-semibold text-slate-700">
-                {item.label}
-              </Link>
-            ))}
-          </nav>
-        </details>
-      </header>
+      </details>
+    </header>
+  );
 
-      <div className="mx-auto grid max-w-7xl gap-8 px-5 py-8 lg:grid-cols-[minmax(0,1fr)_280px] lg:py-12">
-        <section>
-          <Link href={returnHref} className="inline-flex items-center gap-2 text-sm font-semibold text-slate-500 hover:text-blue-700">
-            <ArrowLeft size={16} /> {returnLabel}
-          </Link>
-          <div className="mt-6">
-            <p className="text-xs font-bold uppercase tracking-[.18em] text-blue-700">{page.eyebrow}</p>
-            <h1 className="mt-2 text-3xl font-bold tracking-tight text-[#102a43] md:text-4xl">{page.title}</h1>
-            <p className="mt-4 max-w-3xl leading-7 text-slate-600">{page.description}</p>
-          </div>
-
+  const content = (
+    <>
           {page.notice && (
-            <div className="mt-6 flex gap-3 rounded-xl border border-blue-200 bg-blue-50 p-4 text-sm leading-6 text-blue-950">
-              <ShieldCheck className="mt-0.5 shrink-0 text-blue-700" size={19} />
+            <div className="mt-6 flex gap-3 rounded-xl border border-brand-200 bg-brand-50 p-4 text-sm leading-6 text-brand-950">
+              <ShieldCheck className="mt-0.5 shrink-0 text-brand-700" size={19} />
               <p>{page.notice}</p>
             </div>
           )}
@@ -344,18 +342,18 @@ export default function PortalPreview({ slug, page: preview, actorRole, messageF
 
           {recordResource && (
             <section className="mt-7 rounded-xl border border-slate-200 bg-white p-5 md:p-6" aria-live="polite">
-              <h2 className="font-bold text-[#102a43]">Saved local records</h2>
+              <h2 className="font-bold text-navy">Saved local records</h2>
               {loadError ? <p role="alert" className="mt-3 text-sm text-red-700">{loadError}</p>
                 : savedItems === null ? <p className="mt-3 text-sm text-slate-500">Loading saved records…</p>
                   : savedItems.length === 0 ? <p className="mt-3 text-sm text-slate-500">No saved records yet.</p>
-                    : <ul className="mt-4 space-y-3">{savedItems.map((item, index) => <li key={`${item.title}-${index}`} className="rounded-lg border border-slate-100 p-3"><div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-semibold text-slate-800">{item.title}</h3>{item.status && <span className="text-xs font-semibold text-blue-800">{item.status}</span>}</div><p className="mt-1 break-words text-sm leading-6 text-slate-600">{item.body}</p>{item.actions && item.actions.length > 0 && <div className="mt-3 flex flex-wrap gap-2">{item.actions.map((action) => <button key={`${action.action}-${action.label}`} type="button" onClick={() => void handleSavedAction(action)} className="rounded-lg border border-blue-200 px-3 py-1.5 text-sm font-semibold text-blue-800 hover:bg-blue-50">{action.label}</button>)}</div>}</li>)}</ul>}
+                    : <ul className="mt-4 space-y-3">{savedItems.map((item, index) => <li key={`${item.title}-${index}`} className="rounded-lg border border-slate-100 p-3"><div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-semibold text-slate-800">{item.title}</h3>{item.status && <span className="text-xs font-semibold text-brand-800">{item.status}</span>}</div><p className="mt-1 break-words text-sm leading-6 text-slate-600">{item.body}</p>{item.actions && item.actions.length > 0 && <div className="mt-3 flex flex-wrap gap-2">{item.actions.map((action) => <button key={`${action.action}-${action.label}`} type="button" onClick={() => void handleSavedAction(action)} className="rounded-lg border border-brand-200 px-3 py-1.5 text-sm font-semibold text-brand-800 hover:bg-brand-50">{action.label}</button>)}</div>}</li>)}</ul>}
             </section>
           )}
 
           {slug === "profile" && actorRole === "customer" && <ProfileForm onSaved={() => void fetchSavedItems("profile").then(setSavedItems)} />}
           {page.fields && !conversations && !ownPanel && slug !== "profile" && slug !== "documents" && slug !== "questionnaire" && slug !== "help" && (
             <form onSubmit={handleSubmit} className="mt-7 rounded-xl border border-slate-200 bg-white p-5 md:p-6">
-              <h2 className="font-bold text-[#102a43]">{slug === "documents" ? "Document upload unavailable" : slug === "messages" ? "Write a secure message" : page.submitLabel ?? "Demo form"}</h2>
+              <h2 className="font-bold text-navy">{slug === "documents" ? "Document upload unavailable" : slug === "messages" ? "Write a secure message" : page.submitLabel ?? "Demo form"}</h2>
               <div className="mt-5 grid gap-4 sm:grid-cols-2">
                 {postgres && slug === "contact" && (
                   // Left empty by people; automated form fillers tend to complete it.
@@ -428,7 +426,7 @@ export default function PortalPreview({ slug, page: preview, actorRole, messageF
                   </label>
                 ))}
               </div>
-              <button disabled={submitting || slug === "documents" || (slug === "messages" && messageFilings.length === 0)} type="submit" className="mt-5 rounded-lg bg-[#2563eb] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#1d4ed8] disabled:cursor-not-allowed disabled:opacity-60">
+              <button disabled={submitting || slug === "documents" || (slug === "messages" && messageFilings.length === 0)} type="submit" className="mt-5 rounded-lg bg-brand-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-brand-700 disabled:cursor-not-allowed disabled:opacity-60">
                 {submitting ? "Saving…" : page.submitLabel ?? "Preview action"}
               </button>
               {confirmation && <p role="status" className="mt-4 rounded-lg bg-slate-50 p-3 text-sm text-slate-700">{confirmation}</p>}
@@ -438,28 +436,28 @@ export default function PortalPreview({ slug, page: preview, actorRole, messageF
             <button
               type="button"
               onClick={() => setActionStatus("Preview only — no action was processed or saved.")}
-              className="mt-7 rounded-lg bg-[#2563eb] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#1d4ed8]"
+              className="mt-7 rounded-lg bg-brand-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-brand-700"
             >
               {page.submitLabel}
             </button>
           )}
 
-          {page.cards.length > 0 && !hideCards && !["admin", "reports", "audit", "support", "support-queue", "notifications", "customers", "staff"].includes(slug) && (
-            <div className="mt-7 grid gap-4 md:grid-cols-2">
+          {page.cards.length > 0 && !hideCards && !sampleCards && !["admin", "reports", "audit", "support", "support-queue", "notifications", "customers", "staff"].includes(slug) && (
+            <div className="mt-10 grid gap-x-10 md:grid-cols-2">
               {page.cards.map((card) => (
-                <article key={card.title} className="flex min-h-40 flex-col rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+                <article key={card.title} className="flex flex-col border-t-2 border-navy/80 py-6">
                   <div className="flex items-start justify-between gap-3">
-                    <h2 className="font-bold text-[#102a43]">{card.title}</h2>
-                    {card.status && <span className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-bold ${card.status.toLowerCase().includes("accept") || card.status.toLowerCase().includes("complete") || card.status.toLowerCase().includes("active") ? "bg-emerald-50 text-emerald-800" : "bg-blue-50 text-blue-800"}`}>{card.status}</span>}
+                    <h2 className="display text-xl font-semibold text-navy">{card.title}</h2>
+                    {card.status && <span className={`shrink-0 rounded-md px-2.5 py-1 text-xs font-bold ${card.status.toLowerCase().includes("accept") || card.status.toLowerCase().includes("complete") || card.status.toLowerCase().includes("active") ? "bg-emerald-50 text-emerald-800" : "bg-mint text-brand-800"}`}>{card.status}</span>}
                   </div>
-                  <p className="mt-3 flex-1 text-sm leading-6 text-slate-600">{card.body}</p>
+                  <p className="mt-2 flex-1 leading-7 text-slate-700">{card.body}</p>
                   {card.href && card.action && (
-                    <Link href={card.href} className="mt-4 inline-flex items-center gap-2 text-sm font-bold text-blue-700 hover:text-blue-900">
-                      {card.action} <ExternalLink size={14} />
+                    <Link href={card.href} className="mt-4 inline-flex items-center gap-2 self-start text-sm font-extrabold text-brand-700 hover:underline">
+                      {card.action} <ArrowRight size={15} aria-hidden="true" />
                     </Link>
                   )}
                   {!card.href && card.action && (
-                    <button type="button" onClick={() => setActionStatus(`${card.action} — preview only, no changes were saved.`)} className="mt-4 self-start text-sm font-bold text-blue-700 hover:text-blue-900">
+                    <button type="button" onClick={() => setActionStatus(`${card.action} — preview only, no changes were saved.`)} className="mt-4 self-start text-sm font-bold text-brand-700 hover:underline">
                       {card.action}
                     </button>
                   )}
@@ -467,42 +465,68 @@ export default function PortalPreview({ slug, page: preview, actorRole, messageF
               ))}
             </div>
           )}
-          {actionStatus && <p role="status" className="mt-4 rounded-lg bg-blue-50 p-3 text-sm text-blue-900">{actionStatus}</p>}
+          {actionStatus && <p role="status" className="mt-4 rounded-lg bg-brand-50 p-3 text-sm text-brand-900">{actionStatus}</p>}
 
           {page.links && page.links.length > 0 && (
             <div className="mt-7 flex flex-wrap gap-3">
               {page.links.map((item) => (
-                <Link key={item.href} href={item.href} className="inline-flex items-center gap-2 rounded-lg border border-blue-200 bg-white px-4 py-2.5 text-sm font-bold text-blue-800 hover:bg-blue-50">
-                  {item.label} <ExternalLink size={15} />
+                <Link key={item.href} href={item.href} className="btn btn-secondary !min-h-11 text-sm">
+                  {item.label} <ArrowRight size={15} aria-hidden="true" />
                 </Link>
               ))}
             </div>
           )}
-        </section>
+    </>
+  );
 
-        <aside className="h-fit rounded-xl border border-slate-200 bg-white p-5 lg:sticky lg:top-6">
-          <div className="flex items-center gap-3">
-            <span className="grid h-10 w-10 place-items-center rounded-lg bg-blue-50 text-blue-800"><FileText size={19} /></span>
-            <div><h2 className="font-bold text-[#102a43]">{workspaceTitle}</h2><p className="text-xs text-slate-500">Quick navigation</p></div>
-          </div>
-          <p className="mt-4 text-sm leading-6 text-slate-600">{workspaceDescription}</p>
-          <div className="mt-5 space-y-2">
-            {actorRole === "customer" && <Link href="/dashboard" className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"><LayoutDashboard size={16} /> Customer portal</Link>}
-            {(actorRole === "tax_preparer" || actorRole === "tax_reviewer") && <Link href="/workspace" className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"><FileText size={16} /> Staff workspace</Link>}
-            {(actorRole === "administrator" || actorRole === "super_administrator") && <Link href="/admin" className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"><ShieldCheck size={16} /> Admin overview</Link>}
-            {actorRole && actorRole !== "customer" && <Link href="/mfa-setup" className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"><ShieldCheck size={16} /> Authenticator security</Link>}
-            <Link href="/security" className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"><ShieldCheck size={16} /> Demo security notes</Link>
-          </div>
-          <p className="mt-5 border-t border-slate-100 pt-4 text-xs leading-5 text-slate-500">Local demo only. Never enter real tax data; uploads are synthetic, scanned, and not production-approved.</p>
-        </aside>
+  const heading = (
+    <>
+      <p className="eyebrow">{page.eyebrow}</p>
+      <h1 className={`mt-3 font-semibold text-navy ${isPublic ? "text-4xl md:text-5xl" : "text-3xl md:text-4xl"}`}>{page.title}</h1>
+      <p className="mt-4 max-w-2xl leading-7 text-slate-700">{page.description}</p>
+    </>
+  );
+  const bannerImage = banner && <Image src={banner.image} alt={banner.alt} loading="eager" sizes="(min-width: 1024px) 520px, 100vw" placeholder="blur" className="h-auto w-full rounded-xl shadow-lift" />;
+  const back = (
+    <Link href={returnHref} className="inline-flex items-center gap-2 text-sm font-semibold text-slate-600 hover:text-brand-700">
+      <ArrowLeft size={16} aria-hidden="true" /> {returnLabel}
+    </Link>
+  );
+
+  if (isPublic) {
+    return (
+      <div className="min-h-screen bg-white text-navy">
+        <SiteHeader links={navigation} current={`/${slug}`} />
+        <main>
+          <section className="border-b border-navy/10 bg-ivory">
+            <div className={`shell grid items-center gap-10 py-12 lg:py-16 ${banner ? "lg:grid-cols-2" : ""}`}>
+              <div>{back}<div className="mt-6">{heading}</div></div>
+              {bannerImage}
+            </div>
+          </section>
+          <div className="shell max-w-[62rem] pb-20 pt-4">{content}</div>
+        </main>
+        <SiteFooter />
       </div>
+    );
+  }
 
-      <footer className="border-t border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-7xl flex-wrap justify-between gap-3 px-5 py-6 text-xs text-slate-500">
-          <div><p>© <DynamicYear /> Protaxfiler · Local demo</p><p className="mt-1">CEO: Boddu Naga Malleswara Rao</p><p>Developer: Raviteja Vemulapelli</p></div>
-          <div className="flex gap-4"><Link href="/privacy" className="hover:text-blue-700">Privacy draft</Link><Link href="/terms" className="hover:text-blue-700">Terms draft</Link><Link href="/security" className="hover:text-blue-700">Security</Link></div>
+  return (
+    <div className="flex min-h-screen flex-col bg-ivory text-navy">
+      {header}
+      <main className="shell flex-1 py-8 lg:py-10">
+        {back}
+        <div className={`mt-6 grid items-center gap-8 ${banner ? "lg:grid-cols-[1.2fr_1fr]" : ""}`}><div>{heading}</div>{bannerImage}</div>
+        {content}
+        {actorRole && actorRole !== "customer" && <p className="mt-8 text-sm"><Link href="/mfa-setup" className="inline-flex items-center gap-2 font-bold text-brand-700 hover:underline"><ShieldCheck size={16} aria-hidden="true" /> Authenticator security</Link></p>}
+      </main>
+      <footer className="border-t border-navy/10 bg-white">
+        <div className="shell flex flex-wrap justify-between gap-3 py-6 text-xs text-slate-600">
+          <div><p>© <DynamicYear /> Protaxfiler · Local demo</p><p className="mt-1">Never enter real tax data; uploads are synthetic, scanned, and not production-approved.</p></div>
+          <div><p>CEO: Boddu Naga Malleswara Rao</p><p>Developer: Raviteja Vemulapelli</p></div>
+          <div className="flex gap-4"><Link href="/privacy" className="hover:text-brand-700">Privacy draft</Link><Link href="/terms" className="hover:text-brand-700">Terms draft</Link><Link href="/security" className="hover:text-brand-700">Security</Link></div>
         </div>
       </footer>
-    </main>
+    </div>
   );
 }

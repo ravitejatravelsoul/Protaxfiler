@@ -215,7 +215,7 @@ export const demoPages: Record<string, DemoPageContent> = {
   },
   workspace: {
     group: "staff", eyebrow: "Tax professional workspace", title: "Preparer workspace",
-    description: "Sample assigned queue for a tax preparer. Customer records are fictional.",
+    description: "Filings assigned to you and the actions your role allows. All records are fictional.",
     cards: [
       { title: "Maria Thompson · 2025", body: "3 of 5 documents received · Information review in progress.", status: "Assigned", href: "/review", action: "Open review" },
       { title: "Taylor Morgan · 2025", body: "Questionnaire complete · Waiting on documents.", status: "Documents pending", href: "/queue", action: "View queue" },
@@ -224,7 +224,7 @@ export const demoPages: Record<string, DemoPageContent> = {
   },
   queue: {
     group: "staff", eyebrow: "Tax professional workspace", title: "Assigned customer queue",
-    description: "Fictional cases shown to preview sorting and review states.",
+    description: "Filings assigned to you and their current review state.",
     cards: [
       { title: "Maria Thompson", body: "2025 original federal and state · 3 documents to review.", status: "In preparation", href: "/review", action: "Review case" },
       { title: "Taylor Morgan", body: "2025 federal · Additional information requested.", status: "Waiting on customer", href: "/review", action: "Review case" },
@@ -233,39 +233,39 @@ export const demoPages: Record<string, DemoPageContent> = {
   },
   review: {
     group: "staff", eyebrow: "Tax professional workspace", title: "Customer and document review",
-    description: "Sample review workspace for fictional customer records.",
+    description: "Review documents for assigned filings. All records are fictional.",
     cards: [
       { title: "W-2 · TEST DATA", body: "Sample file record · Uploaded by customer · No actual file is attached.", status: "Pending review", action: "Accept sample" },
       { title: "1099-INT · TEST DATA", body: "Sample file record · Verify tax year and legibility.", status: "Pending review", action: "Request replacement" },
       { title: "1098-T · Requested", body: "Customer was asked to provide this if applicable.", status: "Awaiting customer", href: "/messages", action: "Message customer" },
     ],
     links: [{ label: "View customer message thread", href: "/messages" }, { label: "Go to checklist", href: "/checklist" }],
-    notice: "Actions update only the visible demo state and are not recorded as real professional decisions.",
+    notice: "Decisions are saved to the local demo database and are not real professional advice.",
   },
   preparation: {
     group: "staff", eyebrow: "Tax professional workspace", title: "Return preparation checklist",
-    description: "Sample preparation flow for a fictional tax application.",
+    description: "Prepare assigned filings and submit them for independent review.",
     cards: [
       { title: "Information collected", body: "Sample profile and questionnaire available for professional review.", status: "Ready", href: "/questionnaire", action: "View questionnaire" },
       { title: "Income documents", body: "Confirm that each sample income item is represented in the application record.", status: "Review", href: "/review", action: "Review documents" },
       { title: "Prepare customer copy", body: "Production return calculations must use approved tax preparation software.", status: "Not available in demo" },
     ],
     links: [{ label: "Route to quality review", href: "/quality-review" }],
-    notice: "No return is prepared, calculated, or stored by this preview.",
+    notice: "Return calculations are prepared outside this application.",
   },
   "quality-review": {
     group: "staff", eyebrow: "Independent review", title: "Quality review",
-    description: "Sample second-person review queue. Reviewer actions are not recorded.",
+    description: "Independent second-person review of prepared returns.",
     cards: [
       { title: "Sam Rivera · 2024", body: "Fictional prior-year return awaiting independent reviewer checks.", status: "Ready for review", href: "/preparation", action: "Open checklist" },
       { title: "Maria Thompson · 2025", body: "Sample return remains in preparation.", status: "Not ready", href: "/workspace", action: "Return to queue" },
     ],
     links: [{ label: "Preview filing confirmation record", href: "/file-confirmation" }],
-    notice: "This demo does not create a professional approval record.",
+    notice: "Demo approvals are not professional sign-off or filing authorization.",
   },
   "file-confirmation": {
     group: "staff", eyebrow: "Filing coordination", title: "Filing confirmation record",
-    description: "A sample filing coordination record for demonstration only.",
+    description: "No filing software is connected. Nothing is transmitted to or accepted by a tax authority.",
     cards: [
       { title: "External filing status", body: "No filing software is connected. No return has been transmitted or accepted by a tax authority.", status: "Not filed" },
       { title: "Evidence record", body: "A production filing confirmation must be supported by verified external evidence or authorized staff confirmation and an audit record.", status: "No evidence attached" },
@@ -275,7 +275,7 @@ export const demoPages: Record<string, DemoPageContent> = {
   },
   tasks: {
     group: "staff", eyebrow: "Tax professional workspace", title: "Tasks and checklists",
-    description: "A sample preparation checklist for the 2025 filing queue.",
+    description: "Preparation tasks for your assigned filings.",
     cards: [
       { title: "Confirm profile details", body: "Review the customer-provided contact and filing information.", status: "Open", action: "Mark demo complete" },
       { title: "Review income documents", body: "Compare submitted sample documents with the questionnaire.", status: "In progress", action: "Open review", href: "/review" },
@@ -284,7 +284,7 @@ export const demoPages: Record<string, DemoPageContent> = {
   },
   admin: {
     group: "admin", eyebrow: "Administration", title: "Administration overview",
-    description: "Sample business operations dashboard. Metrics and records are fictional.",
+    description: "Counts from local demo records, with filing assignment and review.",
     cards: [
       { title: "20", body: "Synthetic customers", href: "/customers", action: "Manage customers" },
       { title: "8", body: "Sample active filings", href: "/queue", action: "View filing queue" },

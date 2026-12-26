@@ -63,7 +63,7 @@ export default function ReferralAdminPanel() {
         <div className="mt-3"><SearchBox label="Search referrals" onSearch={(value) => { setSearch(value); setPage(1); }} /></div>
         <label className={`${label} mt-3`}>Reversal reason<input value={reason} onChange={(event) => setReason(event.target.value)} maxLength={500} className={input} /></label>
         <ul className="mt-3 space-y-3">{data.referrals.map((item) => <li key={item.id} className="rounded-lg border border-slate-100 p-3 text-sm" aria-label={`Referral of ${item.referred_name}`}>
-          <p><strong>{item.referrer_name}</strong> referred <strong>{item.referred_name}</strong> · {item.campaign_name} · <span className="font-semibold text-blue-800">{item.status}</span></p>
+          <p><strong>{item.referrer_name}</strong> referred <strong>{item.referred_name}</strong> · {item.campaign_name} · <span className="font-semibold text-brand-800">{item.status}</span></p>
           <p className="mt-1 text-xs text-slate-500">Milestone: {events[item.qualifying_event]}</p>
           <div className="mt-2 flex flex-wrap gap-2">
             {item.status === "pending" && <button type="button" disabled={busy} onClick={() => void post("referral.update", { id: item.id, status: "qualified" })} className={secondary}>Qualify</button>}

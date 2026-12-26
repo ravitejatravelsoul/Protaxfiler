@@ -209,7 +209,7 @@ export default function StaffWorkflowPanel({ role }: { role: UserRole }) {
   return (
     <div className="mt-7 space-y-5">
       <section className="rounded-xl border border-slate-200 bg-white p-5 md:p-6">
-        <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-bold text-[#102a43]">Assigned tax applications</h2><p className="mt-1 text-sm text-slate-600">Only your assigned preparer/reviewer applications are available here.</p></div><button type="button" onClick={() => void loadQueue()} className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold">Refresh queue</button></div>
+        <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-bold text-navy">Assigned tax applications</h2><p className="mt-1 text-sm text-slate-600">Only your assigned preparer/reviewer applications are available here.</p></div><button type="button" onClick={() => void loadQueue()} className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold">Refresh queue</button></div>
         {queueInfo && <div className="mt-4"><SearchBox label="Find an application (customer or tax year)" onSearch={(value) => { setQueueSearch(value); setQueuePage(1); }} /></div>}
         {applications.length === 0 ? <p className="mt-4 rounded-lg bg-slate-50 p-4 text-sm text-slate-600">No applications are currently assigned to this workspace.</p> : (
           <label className="mt-4 block text-sm font-semibold text-slate-700">Application
@@ -224,66 +224,66 @@ export default function StaffWorkflowPanel({ role }: { role: UserRole }) {
       {application && (
         <>
           <section className="rounded-xl border border-slate-200 bg-white p-5 md:p-6">
-            <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="font-bold text-[#102a43]">{application.customer_name} · {application.tax_year}</h2><p className="mt-1 text-sm text-slate-600">{application.customer_email} · {application.filing_type} · {application.status}</p></div><span className="rounded-full bg-blue-50 px-3 py-1 text-xs font-bold text-blue-800">{application.id}</span></div>
-            <h3 className="mt-5 font-semibold text-slate-800">Taxpayer profile snapshot</h3><pre className="mt-2 max-h-48 overflow-auto rounded-lg bg-slate-50 p-3 text-xs text-slate-700">{JSON.stringify(JSON.parse(application.taxpayer_json || "{}"), null, 2)}</pre>
-            <h3 className="mt-4 font-semibold text-slate-800">Questionnaire</h3><pre className="mt-2 max-h-56 overflow-auto rounded-lg bg-slate-50 p-3 text-xs text-slate-700">{JSON.stringify(JSON.parse(application.questionnaire_json || "{}"), null, 2)}</pre>
+            <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="font-bold text-navy">{application.customer_name} · {application.tax_year}</h2><p className="mt-1 text-sm text-slate-600">{application.customer_email} · {application.filing_type} · {application.status}</p></div><span className="rounded-full bg-brand-50 px-3 py-1 text-xs font-bold text-brand-800">{application.id}</span></div>
+            <h3 className="mt-5 font-semibold text-slate-800">Taxpayer profile snapshot</h3><pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-slate-50 p-3 text-xs text-slate-700">{JSON.stringify(JSON.parse(application.taxpayer_json || "{}"), null, 2)}</pre>
+            <h3 className="mt-4 font-semibold text-slate-800">Questionnaire</h3><pre className="mt-2 max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-slate-50 p-3 text-xs text-slate-700">{JSON.stringify(JSON.parse(application.questionnaire_json || "{}"), null, 2)}</pre>
             <h3 className="mt-4 font-semibold text-slate-800">Spouse and dependents</h3>
             {household.length ? <ul className="mt-2 space-y-2 text-sm text-slate-700">{household.map((member, index) => <li key={`${member.member_type}-${index}`} className="rounded-lg bg-slate-50 p-3">{member.member_type}: {member.first_name} {member.last_name} · {member.relationship}</li>)}</ul> : <p className="mt-2 text-sm text-slate-500">No spouse or dependent information saved.</p>}
           </section>
 
           {isAdmin && (
             <form onSubmit={(event) => { event.preventDefault(); void post("filing.assign", { filingId: applicationId, preparerEmail, reviewerEmail }); }} className="rounded-xl border border-slate-200 bg-white p-5">
-              <h2 className="font-bold text-[#102a43]">Assign staff</h2>
+              <h2 className="font-bold text-navy">Assign staff</h2>
               <div className="mt-3 grid gap-3 sm:grid-cols-2">
                 <label className="text-sm font-semibold text-slate-700">Preparer email<input type="email" required value={preparerEmail} onChange={(event) => setPreparerEmail(event.target.value)} className="mt-2 h-11 w-full rounded-lg border border-slate-300 px-3"/></label>
                 <label className="text-sm font-semibold text-slate-700">Reviewer email (optional)<input type="email" value={reviewerEmail} onChange={(event) => setReviewerEmail(event.target.value)} className="mt-2 h-11 w-full rounded-lg border border-slate-300 px-3"/></label>
               </div>
-              <button disabled={busy} className="mt-3 rounded-lg bg-[#2563eb] px-4 py-2.5 text-sm font-semibold text-white">Save assignment</button>
+              <button disabled={busy} className="mt-3 rounded-lg bg-brand-600 px-4 py-2.5 text-sm font-semibold text-white">Save assignment</button>
             </form>
           )}
 
           {possibleStatuses.length > 0 && (
             <section className="rounded-xl border border-slate-200 bg-white p-5">
-              <h2 className="font-bold text-[#102a43]">Workflow status</h2>
-              <div className="mt-3 flex flex-wrap gap-2">{possibleStatuses.map((status) => <button key={status} type="button" disabled={busy || status === application.status} onClick={() => void post("filing.status", { filingId: applicationId, status, reason }).then((saved) => { if (saved) setReason(""); })} className="rounded-lg border border-blue-200 px-3 py-2 text-sm font-semibold text-blue-800 disabled:opacity-50">{status}</button>)}</div>
+              <h2 className="font-bold text-navy">Workflow status</h2>
+              <div className="mt-3 flex flex-wrap gap-2">{possibleStatuses.map((status) => <button key={status} type="button" disabled={busy || status === application.status} onClick={() => void post("filing.status", { filingId: applicationId, status, reason }).then((saved) => { if (saved) setReason(""); })} className="rounded-lg border border-brand-200 px-3 py-2 text-sm font-semibold text-brand-800 disabled:opacity-50">{status}</button>)}</div>
               {postgres && <label className="mt-3 block text-sm font-semibold text-slate-700">Reason (required to pause, cancel, request documents or reopen)<input value={reason} onChange={(event) => setReason(event.target.value)} maxLength={1000} className="mt-2 h-11 w-full rounded-lg border border-slate-300 px-3 font-normal"/></label>}
             </section>
           )}
 
           <section className="rounded-xl border border-slate-200 bg-white p-5 md:p-6">
-            <h2 className="font-bold text-[#102a43]">Scanned documents</h2>
+            <h2 className="font-bold text-navy">Scanned documents</h2>
             {!documents.length ? <p className="mt-3 text-sm text-slate-600">No documents are attached to this filing.</p> : <ul className="mt-3 space-y-3">{documents.map((document) => {
               const canReviewDocument = document.category === "Prepared return"
                 ? role === "tax_reviewer" && application.assigned_reviewer_id !== null && (!postgres || application.status === "In Quality Review")
                 : role === "tax_reviewer" || isAdmin || role === "tax_preparer";
-              return <li key={document.id} className="rounded-lg border border-slate-100 p-3"><div className="flex flex-wrap justify-between gap-2"><h3 className="font-semibold">{document.safe_name}</h3><span className="text-xs font-bold text-blue-800">{document.status.replaceAll("_", " ")}</span></div><p className="mt-1 text-sm text-slate-600">{document.category} · Version {document.version_number}{document.review_note ? ` · ${document.review_note}` : ""}</p><div className="mt-2 flex flex-wrap gap-3 text-sm font-semibold"><a href={`/api/documents/${document.id}`} className="text-blue-800 underline">Download</a>{document.mime_type.startsWith("image/") && <a href={`/api/documents/${document.id}?preview=1`} target="_blank" rel="noreferrer" className="text-blue-800 underline">Preview</a>}</div>{document.status === "pending_review" && canReviewDocument && <div className="mt-3 flex gap-2"><button type="button" onClick={() => void post("document.review", { documentId: document.id, decision: "approved", checklistVerified: String(checklistVerified) })} className="rounded-lg bg-emerald-700 px-3 py-2 text-sm font-semibold text-white">Approve</button><button type="button" onClick={() => void post("document.review", { documentId: document.id, decision: "rejected", note }).then((saved) => { if (saved) setNote(""); })} className="rounded-lg border border-red-200 px-3 py-2 text-sm font-semibold text-red-800">Reject</button></div>}</li>;
+              return <li key={document.id} className="rounded-lg border border-slate-100 p-3"><div className="flex flex-wrap justify-between gap-2"><h3 className="font-semibold">{document.safe_name}</h3><span className="text-xs font-bold text-brand-800">{document.status.replaceAll("_", " ")}</span></div><p className="mt-1 text-sm text-slate-600">{document.category} · Version {document.version_number}{document.review_note ? ` · ${document.review_note}` : ""}</p><div className="mt-2 flex flex-wrap gap-3 text-sm font-semibold"><a href={`/api/documents/${document.id}`} className="text-brand-800 underline">Download</a>{document.mime_type.startsWith("image/") && <a href={`/api/documents/${document.id}?preview=1`} target="_blank" rel="noreferrer" className="text-brand-800 underline">Preview</a>}</div>{document.status === "pending_review" && canReviewDocument && <div className="mt-3 flex gap-2"><button type="button" onClick={() => void post("document.review", { documentId: document.id, decision: "approved", checklistVerified: String(checklistVerified) })} className="rounded-lg bg-emerald-700 px-3 py-2 text-sm font-semibold text-white">Approve</button><button type="button" onClick={() => void post("document.review", { documentId: document.id, decision: "rejected", note }).then((saved) => { if (saved) setNote(""); })} className="rounded-lg border border-red-200 px-3 py-2 text-sm font-semibold text-red-800">Reject</button></div>}</li>;
             })}</ul>}
             {postgres && role === "tax_reviewer" && application.status === "In Quality Review" && <label className="mt-4 flex items-start gap-2 rounded-lg bg-slate-50 p-3 text-sm text-slate-700"><input type="checkbox" checked={checklistVerified} onChange={(event) => setChecklistVerified(event.target.checked)} className="mt-1"/>I verified the customer documents and the completed preparation checklist against this return version.</label>}
             <label className="mt-4 block text-sm font-semibold text-slate-700">{postgres ? "Review note (required to reject)" : "Review note (optional)"}<textarea value={note} onChange={(event) => setNote(event.target.value)} maxLength={1000} rows={2} className="mt-2 w-full rounded-lg border border-slate-300 p-3 font-normal"/></label>
           </section>
 
           {postgres && reviews.length > 0 && <section className="rounded-xl border border-slate-200 bg-white p-5">
-            <h2 className="font-bold text-[#102a43]">Return review history</h2>
+            <h2 className="font-bold text-navy">Return review history</h2>
             <ul className="mt-3 space-y-2 text-sm text-slate-700">{reviews.map((item) => <li key={item.id} className="rounded-lg bg-slate-50 p-3"><p className="font-semibold">Version {item.version_number} · {item.stage === "quality" ? "Quality review" : "Customer review"} · {item.decision.replaceAll("_", " ")}</p><p className="text-xs text-slate-500">{new Date(item.created_at).toLocaleString()}</p>{item.note && <p className="mt-1">{item.note}</p>}</li>)}</ul>
           </section>}
 
           {canUploadReturn && <form onSubmit={(event) => void uploadPreparedReturn(event)} className="rounded-xl border border-slate-200 bg-white p-5">
-            <h2 className="font-bold text-[#102a43]">Upload prepared customer copy</h2><p className="mt-1 text-sm text-slate-600">The return must be scanned and independently reviewed before the customer can access it. No e-file is submitted.</p>
+            <h2 className="font-bold text-navy">Upload prepared customer copy</h2><p className="mt-1 text-sm text-slate-600">The return must be scanned and independently reviewed before the customer can access it. No e-file is submitted.</p>
             <input name="file" type="file" accept="application/pdf,image/jpeg,image/png,.pdf,.jpg,.jpeg,.png" required className="mt-3 block w-full rounded-lg border border-slate-300 p-3 text-sm"/>
-            <button disabled={busy} className="mt-3 rounded-lg bg-[#2563eb] px-4 py-2.5 text-sm font-semibold text-white">Upload prepared return</button>
+            <button disabled={busy} className="mt-3 rounded-lg bg-brand-600 px-4 py-2.5 text-sm font-semibold text-white">Upload prepared return</button>
           </form>}
 
           <div className="grid gap-5 md:grid-cols-2">
             <form onSubmit={(event) => { event.preventDefault(); void post("document.request", { filingId: applicationId, category: requestCategory, instructions: requestInstructions }); setRequestInstructions(""); }} className="rounded-xl border border-slate-200 bg-white p-5">
-              <h2 className="font-bold text-[#102a43]">Request additional document</h2><label className="mt-3 block text-sm font-semibold">Category<select value={requestCategory} onChange={(event) => setRequestCategory(event.target.value)} className="mt-2 h-11 w-full rounded-lg border border-slate-300 bg-white px-3">{["W-2", "1099", "1098", "Mortgage interest", "Charitable contributions", "Other supporting document"].map((item) => <option key={item}>{item}</option>)}</select></label><label className="mt-3 block text-sm font-semibold">Instructions<textarea value={requestInstructions} onChange={(event) => setRequestInstructions(event.target.value)} required maxLength={1000} rows={3} className="mt-2 w-full rounded-lg border border-slate-300 p-3 font-normal"/></label><button disabled={busy} className="mt-3 rounded-lg border border-blue-200 px-4 py-2 text-sm font-semibold text-blue-800">Save document request</button>
+              <h2 className="font-bold text-navy">Request additional document</h2><label className="mt-3 block text-sm font-semibold">Category<select value={requestCategory} onChange={(event) => setRequestCategory(event.target.value)} className="mt-2 h-11 w-full rounded-lg border border-slate-300 bg-white px-3">{["W-2", "1099", "1098", "Mortgage interest", "Charitable contributions", "Other supporting document"].map((item) => <option key={item}>{item}</option>)}</select></label><label className="mt-3 block text-sm font-semibold">Instructions<textarea value={requestInstructions} onChange={(event) => setRequestInstructions(event.target.value)} required maxLength={1000} rows={3} className="mt-2 w-full rounded-lg border border-slate-300 p-3 font-normal"/></label><button disabled={busy} className="mt-3 rounded-lg border border-brand-200 px-4 py-2 text-sm font-semibold text-brand-800">Save document request</button>
             </form>
             {canPrepare && <form onSubmit={(event) => { event.preventDefault(); void post("task.create", { filingId: applicationId, title: taskTitle, details: taskDetails }); setTaskTitle(""); setTaskDetails(""); }} className="rounded-xl border border-slate-200 bg-white p-5">
-              <h2 className="font-bold text-[#102a43]">Preparation task</h2><label className="mt-3 block text-sm font-semibold">Task title<input value={taskTitle} onChange={(event) => setTaskTitle(event.target.value)} required maxLength={160} className="mt-2 h-11 w-full rounded-lg border border-slate-300 px-3"/></label><label className="mt-3 block text-sm font-semibold">Details<textarea value={taskDetails} onChange={(event) => setTaskDetails(event.target.value)} maxLength={1000} rows={2} className="mt-2 w-full rounded-lg border border-slate-300 p-3 font-normal"/></label><button disabled={busy} className="mt-3 rounded-lg border border-blue-200 px-4 py-2 text-sm font-semibold text-blue-800">Create task</button>
+              <h2 className="font-bold text-navy">Preparation task</h2><label className="mt-3 block text-sm font-semibold">Task title<input value={taskTitle} onChange={(event) => setTaskTitle(event.target.value)} required maxLength={160} className="mt-2 h-11 w-full rounded-lg border border-slate-300 px-3"/></label><label className="mt-3 block text-sm font-semibold">Details<textarea value={taskDetails} onChange={(event) => setTaskDetails(event.target.value)} maxLength={1000} rows={2} className="mt-2 w-full rounded-lg border border-slate-300 p-3 font-normal"/></label><button disabled={busy} className="mt-3 rounded-lg border border-brand-200 px-4 py-2 text-sm font-semibold text-brand-800">Create task</button>
             </form>}
           </div>
 
           {postgres && requests.length > 0 && <section className="rounded-xl border border-slate-200 bg-white p-5" aria-label="Document requests">
-            <h2 className="font-bold text-[#102a43]">Document requests</h2>
+            <h2 className="font-bold text-navy">Document requests</h2>
             <label className="mt-3 block text-sm font-semibold text-slate-700">Cancellation reason (shown to the customer)<input value={cancelReason} onChange={(event) => setCancelReason(event.target.value)} maxLength={1000} className="mt-2 h-11 w-full rounded-lg border border-slate-300 px-3 font-normal"/></label>
             <ul className="mt-3 space-y-2">{requests.map((item) => <li key={item.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-slate-50 p-3 text-sm">
               <span><strong>{item.category}</strong> · {item.instructions} · {item.status}{item.cancel_reason ? ` · ${item.cancel_reason}` : ""}</span>
@@ -292,31 +292,31 @@ export default function StaffWorkflowPanel({ role }: { role: UserRole }) {
           </section>}
 
           {postgres && isAdmin && application.status === "Customer Acknowledged Review" && <form onSubmit={(event) => { event.preventDefault(); void post("filing.reopen", { filingId: applicationId, reason: reopenReason }).then((saved) => { if (saved) setReopenReason(""); }); }} className="rounded-xl border border-amber-200 bg-amber-50 p-5">
-            <h2 className="font-bold text-[#102a43]">Reopen for correction</h2>
+            <h2 className="font-bold text-navy">Reopen for correction</h2>
             <p className="mt-1 text-sm text-slate-700">Earlier versions, approvals and receipts are kept unchanged. The corrected version needs a new independent review and acknowledgement. This does not amend any filed return.</p>
             <label className="mt-3 block text-sm font-semibold text-slate-700">Reason for reopening<input value={reopenReason} onChange={(event) => setReopenReason(event.target.value)} required maxLength={1000} className="mt-2 h-11 w-full rounded-lg border border-slate-300 bg-white px-3 font-normal"/></label>
             <button disabled={busy} className="mt-3 rounded-lg border border-amber-400 bg-white px-4 py-2 text-sm font-semibold text-amber-900">Reopen return</button>
           </form>}
 
-          {postgres && isAdmin && <p className="rounded-xl border border-slate-200 bg-white p-5 text-sm"><Link href="/billing" className="font-semibold text-blue-800 underline">Create or manage invoices for this customer</Link></p>}
+          {postgres && isAdmin && <p className="rounded-xl border border-slate-200 bg-white p-5 text-sm"><Link href="/billing" className="font-semibold text-brand-800 underline">Create or manage invoices for this customer</Link></p>}
 
           {!postgres && isAdmin && <form onSubmit={(event) => { event.preventDefault(); void post("invoice.create", { customerId: application.customer_id, filingId: applicationId, description: invoiceDescription, amountCents: String(Math.round(Number(invoiceAmount) * 100)) }); }} className="rounded-xl border border-slate-200 bg-white p-5">
-            <h2 className="font-bold text-[#102a43]">Record a demo invoice</h2><p className="mt-1 text-sm text-slate-600">Ledger tracking only; this does not charge or collect payment.</p><div className="mt-3 grid gap-3 sm:grid-cols-2"><label className="text-sm font-semibold">Amount in dollars<input value={invoiceAmount} onChange={(event) => setInvoiceAmount(event.target.value)} type="number" min="0" step="0.01" required className="mt-2 h-11 w-full rounded-lg border border-slate-300 px-3"/></label><label className="text-sm font-semibold">Description<input value={invoiceDescription} onChange={(event) => setInvoiceDescription(event.target.value)} required maxLength={240} className="mt-2 h-11 w-full rounded-lg border border-slate-300 px-3"/></label></div><button disabled={busy} className="mt-3 rounded-lg border border-blue-200 px-4 py-2 text-sm font-semibold text-blue-800">Save local invoice</button>
+            <h2 className="font-bold text-navy">Record a demo invoice</h2><p className="mt-1 text-sm text-slate-600">Ledger tracking only; this does not charge or collect payment.</p><div className="mt-3 grid gap-3 sm:grid-cols-2"><label className="text-sm font-semibold">Amount in dollars<input value={invoiceAmount} onChange={(event) => setInvoiceAmount(event.target.value)} type="number" min="0" step="0.01" required className="mt-2 h-11 w-full rounded-lg border border-slate-300 px-3"/></label><label className="text-sm font-semibold">Description<input value={invoiceDescription} onChange={(event) => setInvoiceDescription(event.target.value)} required maxLength={240} className="mt-2 h-11 w-full rounded-lg border border-slate-300 px-3"/></label></div><button disabled={busy} className="mt-3 rounded-lg border border-brand-200 px-4 py-2 text-sm font-semibold text-brand-800">Save local invoice</button>
           </form>}
 
           <section className="rounded-xl border border-slate-200 bg-white p-5">
-            <h2 className="font-bold text-[#102a43]">Application status history</h2>
-            {history.length ? <ol className="mt-3 space-y-2">{history.map((event, index) => <li key={`${event.event_type}-${index}`} className="border-l-2 border-blue-200 pl-3 text-sm"><p className="font-semibold text-slate-800">{event.event_type.replaceAll(".", " ")}{event.from_status || event.to_status ? ` · ${event.from_status ?? "—"} → ${event.to_status ?? "—"}` : ""}</p><p className="text-xs text-slate-500">{new Date(event.created_at).toLocaleString()}</p></li>)}</ol> : <p className="mt-3 text-sm text-slate-600">No status events yet.</p>}
+            <h2 className="font-bold text-navy">Application status history</h2>
+            {history.length ? <ol className="mt-3 space-y-2">{history.map((event, index) => <li key={`${event.event_type}-${index}`} className="border-l-2 border-brand-200 pl-3 text-sm"><p className="font-semibold text-slate-800">{event.event_type.replaceAll(".", " ")}{event.from_status || event.to_status ? ` · ${event.from_status ?? "—"} → ${event.to_status ?? "—"}` : ""}</p><p className="text-xs text-slate-500">{new Date(event.created_at).toLocaleString()}</p></li>)}</ol> : <p className="mt-3 text-sm text-slate-600">No status events yet.</p>}
           </section>
         </>
       )}
       {postgres && applicationId && <MessageCenter key={applicationId} staff filingId={applicationId} />}
       <section aria-label="Preparation task list" className="rounded-xl border border-slate-200 bg-white p-5">
-        <h2 className="font-bold text-[#102a43]">Preparation tasks</h2>
-        {tasks.length ? <ul className="mt-3 space-y-2">{tasks.map((task) => <li key={task.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-slate-50 p-3"><div><p className="font-semibold">{task.title} · {task.tax_year}</p><p className="text-sm text-slate-600">{task.details} · {task.status}</p></div>{task.status !== "completed" && canPrepare && <button type="button" onClick={() => void post("task.update", { taskId: task.id, status: "completed" })} className="text-sm font-semibold text-blue-800 underline">Mark complete</button>}</li>)}</ul> : <p className="mt-3 text-sm text-slate-600">No preparation tasks assigned.</p>}
+        <h2 className="font-bold text-navy">Preparation tasks</h2>
+        {tasks.length ? <ul className="mt-3 space-y-2">{tasks.map((task) => <li key={task.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-slate-50 p-3"><div><p className="font-semibold">{task.title} · {task.tax_year}</p><p className="text-sm text-slate-600">{task.details} · {task.status}</p></div>{task.status !== "completed" && canPrepare && <button type="button" onClick={() => void post("task.update", { taskId: task.id, status: "completed" })} className="text-sm font-semibold text-brand-800 underline">Mark complete</button>}</li>)}</ul> : <p className="mt-3 text-sm text-slate-600">No preparation tasks assigned.</p>}
       </section>
       {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">{error}</p>}
-      {message && <p role="status" className="rounded-lg bg-blue-50 p-3 text-sm text-blue-900">{message}</p>}
+      {message && <p role="status" className="rounded-lg bg-brand-50 p-3 text-sm text-brand-900">{message}</p>}
     </div>
   );
 }

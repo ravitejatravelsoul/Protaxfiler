@@ -167,7 +167,7 @@ export default function TaxQuestionnaire() {
       </section>
       {filingId && (
         <form onSubmit={save} className="rounded-xl border border-slate-200 bg-white p-5 md:p-6">
-          <h2 className="font-bold text-[#102a43]">Tax-year questionnaire</h2>
+          <h2 className="font-bold text-navy">Tax-year questionnaire</h2>
           <div className="mt-5 grid gap-4 sm:grid-cols-2">
             <label className="block text-sm font-semibold text-slate-700">Filing status
               <select value={answers.filingStatus ?? ""} onChange={(event) => setAnswers({ ...answers, filingStatus: event.target.value })} required className="mt-2 h-11 w-full rounded-lg border border-slate-300 bg-white px-3">
@@ -186,7 +186,7 @@ export default function TaxQuestionnaire() {
           </div>
 
           <section className="mt-6 border-t border-slate-100 pt-5">
-            <h3 className="font-semibold text-[#102a43]">Spouse information</h3>
+            <h3 className="font-semibold text-navy">Spouse information</h3>
             <p className="mt-1 text-xs text-slate-500">Local synthetic testing only; do not enter real taxpayer information.</p>
             <div className="mt-3 grid gap-3 sm:grid-cols-2">
               <label className="text-sm font-semibold text-slate-700">First name<input value={spouseFirstName} onChange={(event) => setSpouseFirstName(event.target.value)} maxLength={80} className="mt-2 h-11 w-full rounded-lg border border-slate-300 px-3"/></label>
@@ -195,7 +195,7 @@ export default function TaxQuestionnaire() {
           </section>
 
           <section className="mt-6 border-t border-slate-100 pt-5">
-            <div className="flex flex-wrap items-center justify-between gap-3"><h3 className="font-semibold text-[#102a43]">Dependents</h3><button type="button" disabled={dependents.length >= 20} onClick={() => setDependents([...dependents, { firstName: "", lastName: "", relationship: "child", details: "" }])} className="rounded-lg border border-blue-200 px-3 py-2 text-sm font-semibold text-blue-800 disabled:opacity-50">Add dependent</button></div>
+            <div className="flex flex-wrap items-center justify-between gap-3"><h3 className="font-semibold text-navy">Dependents</h3><button type="button" disabled={dependents.length >= 20} onClick={() => setDependents([...dependents, { firstName: "", lastName: "", relationship: "child", details: "" }])} className="rounded-lg border border-brand-200 px-3 py-2 text-sm font-semibold text-brand-800 disabled:opacity-50">Add dependent</button></div>
             <div className="mt-3 space-y-4">{dependents.map((dependent, index) => <div key={index} className="grid gap-3 rounded-lg bg-slate-50 p-4 sm:grid-cols-2">
               <label className="text-sm font-semibold text-slate-700">First name<input value={dependent.firstName} onChange={(event) => updateDependent(index, "firstName", event.target.value)} maxLength={80} required className="mt-2 h-11 w-full rounded-lg border border-slate-300 px-3"/></label>
               <label className="text-sm font-semibold text-slate-700">Last name<input value={dependent.lastName} onChange={(event) => updateDependent(index, "lastName", event.target.value)} maxLength={80} required className="mt-2 h-11 w-full rounded-lg border border-slate-300 px-3"/></label>
@@ -205,17 +205,17 @@ export default function TaxQuestionnaire() {
             </div>)}</div>
           </section>
 
-          <section className="mt-6 rounded-lg border border-blue-100 bg-blue-50 p-4">
-            <h3 className="font-semibold text-blue-950">Your personalized document checklist</h3>
-            <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-blue-900">{checklist.map((item) => <li key={item}>{item}</li>)}</ul>
-            <p className="mt-2 text-xs leading-5 text-blue-900">Checklist guidance is generic and does not determine filing eligibility or replace professional advice.</p>
+          <section className="mt-6 rounded-lg border border-brand-100 bg-brand-50 p-4">
+            <h3 className="font-semibold text-brand-950">Your personalized document checklist</h3>
+            <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-brand-900">{checklist.map((item) => <li key={item}>{item}</li>)}</ul>
+            <p className="mt-2 text-xs leading-5 text-brand-900">Checklist guidance is generic and does not determine filing eligibility or replace professional advice.</p>
           </section>
 
           {error && <p role="alert" className="mt-4 rounded-lg bg-red-50 p-3 text-sm text-red-800">{error}</p>}
-          {message && <p role="status" className="mt-4 rounded-lg bg-blue-50 p-3 text-sm text-blue-900">{message}</p>}
+          {message && <p role="status" className="mt-4 rounded-lg bg-brand-50 p-3 text-sm text-brand-900">{message}</p>}
           <div className="mt-5 flex flex-wrap gap-3">
-            <button disabled={busy} className="rounded-lg bg-[#2563eb] px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-60">{busy ? "Saving…" : "Save and resume later"}</button>
-            <button type="button" disabled={busy || !answers.filingStatus || !(answers.incomeSources?.length)} onClick={() => void submitFiling()} className="rounded-lg border border-blue-200 px-4 py-2.5 text-sm font-semibold text-blue-900 disabled:opacity-50">Submit for professional review</button>
+            <button disabled={busy} className="rounded-lg bg-brand-600 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-60">{busy ? "Saving…" : "Save and resume later"}</button>
+            <button type="button" disabled={busy || !answers.filingStatus || !(answers.incomeSources?.length)} onClick={() => void submitFiling()} className="rounded-lg border border-brand-200 px-4 py-2.5 text-sm font-semibold text-brand-900 disabled:opacity-50">Submit for professional review</button>
           </div>
           <p className="mt-3 text-xs leading-5 text-slate-500">Submitting sends the local application to its assigned professional workflow. It does not prepare or transmit a tax return.</p>
         </form>

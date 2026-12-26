@@ -38,7 +38,7 @@ export default function CrmPanel() {
         const closed = lead.status === "Closed" || lead.status === "Converted";
         return (
           <section key={lead.id} className={card} aria-label={`Lead ${lead.email}`}>
-            <div className="flex flex-wrap justify-between gap-2"><h2 className={heading}>{lead.name} · {lead.email}</h2><span className="text-xs font-bold text-blue-800">{lead.status}</span></div>
+            <div className="flex flex-wrap justify-between gap-2"><h2 className={heading}>{lead.name} · {lead.email}</h2><span className="text-xs font-bold text-brand-800">{lead.status}</span></div>
             <p className="mt-1 text-xs text-slate-500">{lead.service}{lead.phone ? ` · ${lead.phone}` : ""} · {formatTime(lead.created_at)} · Assigned: {lead.assigned_staff_name ?? "Unassigned"}</p>
             <p className="mt-2 whitespace-pre-wrap rounded-lg bg-slate-50 p-3 text-sm text-slate-700">{lead.note}</p>
             <p className="mt-2 text-sm font-semibold text-slate-700" data-testid="appointment">Appointment: {current ? `${current.local_time} ${current.timezone} (${current.minutes} min)` : "Not scheduled"}</p>
@@ -67,7 +67,7 @@ export default function CrmPanel() {
               )}
               {!closed && <button type="button" disabled={busy} onClick={() => void post("lead.convert", { id: lead.id })} className={secondary}>Convert to customer</button>}
             </div>
-            <details className="mt-3"><summary className="cursor-pointer text-sm font-semibold text-blue-800">History and internal notes</summary>
+            <details className="mt-3"><summary className="cursor-pointer text-sm font-semibold text-brand-800">History and internal notes</summary>
               <ul className="mt-2 space-y-1 text-sm text-slate-700">{data.events.filter((item) => item.lead_id === lead.id).map((item) => <li key={item.id}>{formatTime(item.created_at)} · {item.event_type.replaceAll(".", " ")}{item.actor_name ? ` · ${item.actor_name}` : ""}{item.note ? ` · ${item.note}` : ""}</li>)}</ul>
             </details>
           </section>

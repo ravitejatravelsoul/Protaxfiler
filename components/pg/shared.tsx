@@ -6,10 +6,10 @@ export const card = "rounded-xl border border-slate-200 bg-white p-5";
 export const input = "mt-1 h-11 w-full rounded-lg border border-slate-300 bg-white px-3 font-normal";
 export const area = "mt-1 w-full rounded-lg border border-slate-300 bg-white p-3 font-normal";
 export const label = "block text-sm font-semibold text-slate-700";
-export const primary = "rounded-lg bg-[#2563eb] px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-60";
-export const secondary = "rounded-lg border border-blue-200 px-3 py-2 text-sm font-semibold text-blue-800 hover:bg-blue-50 disabled:opacity-60";
+export const primary = "rounded-lg bg-brand-600 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-60";
+export const secondary = "rounded-lg border border-brand-200 px-3 py-2 text-sm font-semibold text-brand-800 hover:bg-brand-50 disabled:opacity-60";
 export const danger = "rounded-lg border border-red-200 px-3 py-2 text-sm font-semibold text-red-800 disabled:opacity-60";
-export const heading = "font-bold text-[#102a43]";
+export const heading = "font-bold text-navy";
 
 export const money = (amountCents: number) => `${amountCents < 0 ? "−" : ""}$${(Math.abs(amountCents) / 100).toFixed(2)}`;
 
@@ -69,7 +69,7 @@ export function Feedback({ error, message }: { error: string; message: string })
   return (
     <>
       {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">{error}</p>}
-      {message && <p role="status" className="rounded-lg bg-blue-50 p-3 text-sm text-blue-900">{message}</p>}
+      {message && <p role="status" className="rounded-lg bg-brand-50 p-3 text-sm text-brand-900">{message}</p>}
     </>
   );
 }

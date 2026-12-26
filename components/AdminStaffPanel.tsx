@@ -56,7 +56,7 @@ export default function AdminStaffPanel({ actorRole }: { actorRole: UserRole }) 
 
   return (
     <section className="mt-7 rounded-xl border border-slate-200 bg-white p-5 md:p-6">
-      <div><h2 className="font-bold text-[#102a43]">Staff accounts and access</h2><p className="mt-1 text-sm text-slate-600">Manage active staff roles and access. Administrators cannot grant administrator or super-administrator privileges.</p></div>
+      <div><h2 className="font-bold text-navy">Staff accounts and access</h2><p className="mt-1 text-sm text-slate-600">Manage active staff roles and access. Administrators cannot grant administrator or super-administrator privileges.</p></div>
       {info && <div className="mt-4"><SearchBox label="Search staff" onSearch={(value) => { setSearch(value); setPage(1); }} /></div>}
       {!staff.length && <p className="mt-4 text-sm text-slate-600">{search ? "No staff accounts match this search." : "No staff accounts exist."}</p>}
       <ul className="mt-4 divide-y divide-slate-100">{staff.map((person) => {
@@ -76,10 +76,10 @@ export default function AdminStaffPanel({ actorRole }: { actorRole: UserRole }) 
       {management.invitationsEnabled ? <form onSubmit={invite} className="mt-4 flex flex-wrap items-end gap-3 border-t border-slate-100 pt-4">
         <label className="text-sm font-semibold text-slate-700">Invite email<input name="email" type="email" maxLength={254} required className="mt-2 block h-10 rounded-lg border border-slate-300 px-3"/></label>
         <label className="text-sm font-semibold text-slate-700">Invite role<select name="role" className="mt-2 block h-10 rounded-lg border border-slate-300 bg-white px-2"><option value="tax_preparer">Tax preparer</option><option value="tax_reviewer">Tax reviewer</option>{actorRole === "super_administrator" && <><option value="administrator">Administrator</option><option value="super_administrator">Super-administrator</option></>}</select></label>
-        <button className="h-10 rounded-lg bg-[#2563eb] px-4 text-sm font-semibold text-white">Send local invitation</button>
+        <button className="h-10 rounded-lg bg-brand-600 px-4 text-sm font-semibold text-white">Send local invitation</button>
       </form> : <p className="mt-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-950">Staff invitations are not enabled because there is no approved email delivery and account-verification service. Create local test staff only through an approved synthetic seed flow.</p>}
       {error && <p role="alert" className="mt-4 rounded-lg bg-red-50 p-3 text-sm text-red-800">{error}</p>}
-      {message && <p role="status" className="mt-4 rounded-lg bg-blue-50 p-3 text-sm text-blue-900">{message}</p>}
+      {message && <p role="status" className="mt-4 rounded-lg bg-brand-50 p-3 text-sm text-brand-900">{message}</p>}
     </section>
   );
 }

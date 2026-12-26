@@ -81,7 +81,7 @@ export default function ProfileForm({ onSaved }: { onSaved: () => void }) {
           </label>
         ))}
       </div>
-      <button disabled={busy || !stored} className="mt-5 rounded-lg bg-[#2563eb] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#1d4ed8] disabled:cursor-not-allowed disabled:opacity-60">
+      <button disabled={busy || !stored} className="mt-5 rounded-lg bg-brand-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-brand-700 disabled:cursor-not-allowed disabled:opacity-60">
         {busy ? "Saving…" : "Save local profile"}
       </button>
       {error && <p role="alert" className="mt-4 rounded-lg bg-red-50 p-3 text-sm text-red-800">{error}</p>}

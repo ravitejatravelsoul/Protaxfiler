@@ -89,7 +89,7 @@ export default function MessageCenter({ staff = false, filingId: fixedFilingId }
   return (
     <section aria-label="Secure messages" className="mt-7 rounded-xl border border-slate-200 bg-white p-5 md:p-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="font-bold text-[#102a43]">Application conversation</h2>
+        <h2 className="font-bold text-navy">Application conversation</h2>
         <button type="button" onClick={() => void refresh().catch((reason: unknown) => setError(reason instanceof Error ? reason.message : "Could not load messages."))} className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold">Refresh messages</button>
       </div>
       {!staff && (
@@ -107,7 +107,7 @@ export default function MessageCenter({ staff = false, filingId: fixedFilingId }
               <p className="text-sm font-semibold text-slate-800">{item.sender_name} · {new Date(item.created_at).toLocaleString()}</p>
               <span className="flex gap-2 text-xs font-bold">
                 {item.visibility === "internal" && <span className="text-amber-900">Internal staff note</span>}
-                {item.unread && <span className="rounded-full bg-blue-100 px-2 py-0.5 text-blue-800">New</span>}
+                {item.unread && <span className="rounded-full bg-brand-100 px-2 py-0.5 text-brand-800">New</span>}
               </span>
             </div>
             <p className="mt-1 whitespace-pre-wrap break-words text-sm leading-6 text-slate-700">{item.body}</p>
@@ -120,12 +120,12 @@ export default function MessageCenter({ staff = false, filingId: fixedFilingId }
             <textarea value={body} onChange={(event) => setBody(event.target.value)} required maxLength={4000} rows={3} className="mt-2 w-full rounded-lg border border-slate-300 p-3 font-normal" placeholder="Use fictional demo data only" />
           </label>
           {staff && <label className="mt-2 flex items-center gap-2 text-sm font-semibold text-slate-700"><input type="checkbox" checked={internal} onChange={(event) => setInternal(event.target.checked)} />Internal note (hidden from the customer)</label>}
-          <button disabled={busy || !filingId} className="mt-3 rounded-lg bg-[#2563eb] px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-60">{staff && internal ? "Save internal note" : "Send message"}</button>
+          <button disabled={busy || !filingId} className="mt-3 rounded-lg bg-brand-600 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-60">{staff && internal ? "Save internal note" : "Send message"}</button>
         </form>
       )}
       <p className="mt-3 text-xs text-slate-500">Messages stay in this application. No email is sent.</p>
       {error && <p role="alert" className="mt-3 rounded-lg bg-red-50 p-3 text-sm text-red-800">{error}</p>}
-      {status && <p role="status" className="mt-3 rounded-lg bg-blue-50 p-3 text-sm text-blue-900">{status}</p>}
+      {status && <p role="status" className="mt-3 rounded-lg bg-brand-50 p-3 text-sm text-brand-900">{status}</p>}
     </section>
   );
 }

@@ -1,8 +1,9 @@
 "use client";
 
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import AuthShell from "@/components/auth/AuthShell";
+import hero from "@/public/images/protaxfiler/hero-tax-confidence.webp";
 
 export default function RegisterPage() {
   const router = useRouter();
@@ -57,18 +58,15 @@ export default function RegisterPage() {
   }
 
   return (
-    <main className="min-h-screen bg-[#f4f7f9] px-6 py-12">
-      <div className="mx-auto max-w-2xl">
-        <Link href="/" className="flex items-center gap-3 text-lg font-bold text-[#102a43]"><span className="grid h-9 w-9 place-items-center rounded-lg bg-[#102a43] text-white">P</span>Protaxfiler</Link>
-        <div className="mt-8 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm md:p-10">
-          <p className="text-sm font-bold uppercase tracking-[.16em] text-[#2563eb]">Local preview</p>
-          <h1 className="mt-3 text-3xl font-bold text-[#102a43]">Create a demo account</h1>
+    <AuthShell wide image={hero} alt="Two people reviewing a document together at a desk" headline="Start your tax year with everything in order." blurb="Create a demo account to organize documents, answer guided questions and follow your filing.">
+          <p className="eyebrow">Local preview</p>
+          <h1 className="mt-3 text-4xl font-semibold text-navy">Create a demo account</h1>
           {submitted ? (
             <div className="mt-8 rounded-xl border border-emerald-200 bg-emerald-50 p-6">
               <h2 className="font-bold text-emerald-900">Verify your email</h2>
               <p className="mt-2 text-sm leading-6 text-emerald-800">Your local demo account was created. Verify the address before logging in.</p>
-              {verificationUrl ? <a href={verificationUrl} className="mt-4 inline-block break-all font-semibold text-blue-800 underline">Open local verification link</a> : <p className="mt-3 text-sm text-emerald-900">An approved verification email integration must be configured to deliver the link.</p>}
-              <button type="button" onClick={() => router.push("/login")} className="mt-5 block rounded-lg bg-[#2563eb] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#1d4ed8]">Continue to login</button>
+              {verificationUrl ? <a href={verificationUrl} className="mt-4 inline-block break-all font-semibold text-brand-800 underline">Open local verification link</a> : <p className="mt-3 text-sm text-emerald-900">An approved verification email integration must be configured to deliver the link.</p>}
+              <button type="button" onClick={() => router.push("/login")} className="mt-5 block rounded-lg bg-brand-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-brand-700">Continue to login</button>
             </div>
           ) : (
             <form onSubmit={submit} className="mt-8 grid gap-5 md:grid-cols-2">
@@ -81,15 +79,9 @@ export default function RegisterPage() {
               <label className="flex gap-3 text-sm leading-6 text-slate-600 md:col-span-2"><input required type="checkbox" className="mt-1"/> I acknowledge this is a local demo and have read the draft terms and privacy notice.</label>
               {error && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800 md:col-span-2">{error}</p>}
               <p className="text-xs leading-5 text-slate-500 md:col-span-2">For local demo testing only. Do not enter real customer or tax data.</p>
-              <button disabled={loading} className="h-12 rounded-lg bg-[#2563eb] font-semibold text-white hover:bg-[#1d4ed8] disabled:opacity-60 md:col-span-2">{loading ? "Creating account…" : "Create account"}</button>
+              <button disabled={loading} className="h-12 rounded-lg bg-brand-600 font-semibold text-white hover:bg-brand-700 disabled:opacity-60 md:col-span-2">{loading ? "Creating account…" : "Create account"}</button>
             </form>
           )}
-        </div>
-        <footer className="mt-8 space-y-1 text-center text-xs text-slate-500">
-          <p>CEO: Boddu Naga Malleswara Rao</p>
-          <p>Developer: Raviteja Vemulapelli</p>
-        </footer>
-      </div>
-    </main>
+    </AuthShell>
   );
 }
