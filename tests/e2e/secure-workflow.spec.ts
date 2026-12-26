@@ -410,7 +410,8 @@ test("registration, tenant boundaries, tax workflow, documents, referrals, leads
   await expect(page.getByText("Welcome back, Customer A Example")).toBeVisible();
   await page.screenshot({ path: path.join(screenshotDirectory, "customer-dashboard-workflow.png"), fullPage: true });
   await page.goto("/questionnaire");
-  await expect(page.getByText("Tax-year questionnaire")).toBeVisible();
+  // A submitted filing opens on the summary of its answers.
+  await expect(page.getByRole("heading", { name: "Check your answers" })).toBeVisible();
   await page.reload();
   await expect(page.getByLabel("Filing status")).toHaveValue("Married filing jointly");
   await expect(page.getByLabel("Self-employment context")).toHaveValue("Synthetic side business details.");

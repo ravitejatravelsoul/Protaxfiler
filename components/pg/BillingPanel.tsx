@@ -2,6 +2,8 @@
 
 import { useState } from "react";
 import Pager, { SearchBox, type PageInfo } from "@/components/Pager";
+import { Loading } from "@/components/portal/ui";
+import { Empty, StatusBadge } from "@/components/portal/widgets";
 import { formatTime } from "@/lib/format-time";
 import { card, danger, Feedback, heading, input, label, money, primary, secondary, toCents, useWorkflow } from "@/components/pg/shared";
 
@@ -34,7 +36,7 @@ export default function BillingPanel({ admin }: { admin: boolean }) {
     if (await post(action, payload)) form.reset();
   }
 
-  if (!data) return <div className="mt-7"><Feedback error={error} message="" />{!error && <p className="text-sm text-slate-600">Loading invoices…</p>}</div>;
+  if (!data) return <div className="mt-7"><Feedback error={error} message="" />{!error && <Loading>Loading invoices…</Loading>}</div>;
   const invoices = data.invoices;
   const ownCredit = Object.values(data.creditBalances)[0] ?? 0;
 
@@ -68,7 +70,7 @@ export default function BillingPanel({ admin }: { admin: boolean }) {
           </select></label>
         </div>
         <div className="mt-3"><SearchBox label="Search invoices" onSearch={(value) => { setSearch(value); setPage(1); }} /></div>
-        {!invoices.length && <p className="mt-4 text-sm text-slate-600">No invoices to show.</p>}
+        {!invoices.length && <div className="mt-4"><Empty>No invoices to show.</Empty></div>}
         <ul className="mt-4 space-y-4">{invoices.map((invoice) => {
           const credit = data.creditBalances[invoice.customer_id] ?? 0;
           const open = invoice.status !== "void";
@@ -76,7 +78,7 @@ export default function BillingPanel({ admin }: { admin: boolean }) {
             <li key={invoice.id} className="rounded-lg border border-slate-200 p-4" aria-label={`Invoice ${invoice.description}`}>
               <div className="flex flex-wrap justify-between gap-3">
                 <div><h3 className="font-semibold text-slate-800">{invoice.description}</h3><p className="text-xs text-slate-500">{admin ? `${invoice.customer_name} · ` : ""}{formatTime(invoice.created_at)}</p></div>
-                <div className="text-right"><p className="font-bold text-navy">Balance {money(invoice.balance_cents)}</p><p className="text-xs font-semibold uppercase text-brand-800">{invoice.status.replace("_", " ")}</p></div>
+                <div className="text-right"><p className="font-bold text-navy">Balance {money(invoice.balance_cents)}</p><StatusBadge status={invoice.status === "void" ? "cancelled" : invoice.status} /></div>
               </div>
               <p className="mt-2 text-sm text-slate-600">Charges {money(invoice.amount_cents)} · Test payments {money(invoice.paid_cents)} · Credit {money(invoice.credit_cents)}{invoice.cancel_reason ? ` · Cancelled: ${invoice.cancel_reason}` : ""}</p>
               <details className="mt-2"><summary className="cursor-pointer text-sm font-semibold text-brand-800">Ledger entries</summary>

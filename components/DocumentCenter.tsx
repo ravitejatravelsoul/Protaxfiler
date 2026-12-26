@@ -1,8 +1,12 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import Link from "next/link";
+import { useEffect, useRef, useState } from "react";
+import { Card, Field, Loading, Progress, SectionNav } from "@/components/portal/ui";
+import { Empty, StatusBadge } from "@/components/portal/widgets";
+import { danger, Feedback, input, label, primary, secondary } from "@/components/pg/shared";
 
-type Filing = { id: string; tax_year: number; filing_type: string; status: string };
+type Filing = { id: string; tax_year: number; filing_type: string; status: string; questionnaire_json?: string };
 type DocumentRecord = {
   id: string;
   category: string;
@@ -13,10 +17,41 @@ type DocumentRecord = {
   review_note: string | null;
   version_number: number;
   replaces_document_id: string | null;
+  request_id?: string | null;
 };
 type DocumentRequest = { id: string; category: string; instructions: string; status: string; cancel_reason?: string | null };
 
-const categories = ["W-2", "1099", "1098", "Mortgage interest", "Charitable contributions", "Prepared return", "Other supporting document"];
+const categories = ["W-2", "1099", "1098", "Mortgage interest", "Charitable contributions", "Other supporting document"];
+const sourceForms: Record<string, [string, string]> = {
+  "W-2 wages": ["W-2", "W-2 wage statement"], "Interest/dividends": ["1099", "1099 interest or dividend statement"],
+  "Retirement": ["1099", "1099 retirement statement"], "Education": ["1098", "1098 education statement"],
+  "Self-employment": ["Other supporting document", "Business income and expense records"], "Rental": ["Other supporting document", "Rental income and expense records"],
+};
+const maximumBytes = 10 * 1024 * 1024;
+
+/** What the questionnaire answers suggest is needed, with where each item stands now. */
+function checklistFor(filing: Filing | undefined, documents: DocumentRecord[]) {
+  let sources: string[] = [];
+  try {
+    const answers = JSON.parse(filing?.questionnaire_json || "{}") as { incomeSources?: unknown };
+    if (Array.isArray(answers.incomeSources)) sources = answers.incomeSources.map(String);
+  } catch {
+    sources = [];
+  }
+  const items = new Map<string, string>();
+  for (const source of sources) {
+    const form = sourceForms[source];
+    if (form) items.set(form[1], form[0]);
+  }
+  if (!items.size) items.set("At least one supporting document", "");
+  return [...items].map(([name, category]) => {
+    const files = documents.filter((item) => item.category !== "Prepared return" && item.status !== "superseded" && (!category || item.category === category));
+    const state = files.some((item) => item.status === "approved") ? "Approved"
+      : files.some((item) => item.status === "pending_review") ? "Waiting for review"
+        : files.some((item) => item.status === "rejected") ? "Needs replacement" : "Missing";
+    return { name, category: category || categories[0], state };
+  });
+}
 
 export default function DocumentCenter() {
   const [filings, setFilings] = useState<Filing[]>([]);
@@ -30,6 +65,8 @@ export default function DocumentCenter() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const [loaded, setLoaded] = useState(false);
+  const form = useRef<HTMLFormElement>(null);
 
   const openRequests = requests.filter((item) => item.status !== "cancelled");
   const cancelledRequests = requests.filter((item) => item.status === "cancelled");
@@ -58,6 +95,7 @@ export default function DocumentCenter() {
         const list = (result.filings ?? []) as Filing[];
         setFilings(list);
         setFilingId(list[0]?.id ?? "");
+        setLoaded(true);
       } catch (reason) {
         if (active) setError(reason instanceof Error ? reason.message : "Could not load filings.");
       }
@@ -91,9 +129,16 @@ export default function DocumentCenter() {
     setMessage("");
     setError("");
     const form = new FormData(event.currentTarget);
+    const chosen = form.get("file");
+    if (chosen instanceof File && chosen.size > maximumBytes) {
+      setError("That file is larger than 10 MB. Choose a smaller file.");
+      setBusy(false);
+      return;
+    }
     form.set("applicationId", filingId);
     if (requestId) form.set("requestId", requestId);
     if (replaceId) form.set("replaceDocumentId", replaceId);
+    const uploaded = event.currentTarget;
     const xhr = new XMLHttpRequest();
     xhr.open("POST", "/api/documents");
     xhr.upload.onprogress = (progressEvent) => {
@@ -108,6 +153,7 @@ export default function DocumentCenter() {
           setMessage(result.message ?? "Document saved for review.");
           setReplaceId("");
           setRequestId("");
+          uploaded.reset();
           void refreshDocuments().catch((reason: unknown) => setError(reason instanceof Error ? reason.message : "Upload succeeded, but document history could not be refreshed."));
         }
       } catch {
@@ -123,74 +169,110 @@ export default function DocumentCenter() {
     xhr.send(form);
   }
 
+  /** Opens the upload form already set up for one checklist item, request or replacement. */
+  function prepareUpload(nextCategory: string, nextRequest = "", replacing = "") {
+    setCategory(categories.includes(nextCategory) ? nextCategory : categories[categories.length - 1]);
+    setRequestId(nextRequest);
+    setReplaceId(replacing);
+    setMessage("");
+    setError("");
+    form.current?.scrollIntoView({ block: "start" });
+    form.current?.querySelector<HTMLInputElement>('input[type="file"]')?.focus({ preventScroll: true });
+  }
+
+  const filing = filings.find((item) => item.id === filingId);
+  const checklist = checklistFor(filing, documents);
+  const complete = checklist.filter((item) => item.state === "Approved" || item.state === "Waiting for review").length;
+  // A request stays open until staff approve the file, so say when one has already been sent.
+  const answered = (requestId: string) => documents.some((item) => item.request_id === requestId && item.status === "pending_review");
+  const waitingOnYou = openRequests.filter((item) => !answered(item.id));
+  const sent = openRequests.filter((item) => answered(item.id));
+  const own = documents.filter((item) => item.category !== "Prepared return" || item.status === "approved");
+
+  if (!loaded) return <div className="mt-7">{error ? <Feedback error={error} message="" /> : <Loading>Loading your documents…</Loading>}</div>;
+  if (!filings.length) return <div className="mt-7"><Card title="Tax-year document checklist"><Empty>Create a filing before uploading a document. <Link href="/new-filing" className="font-bold text-brand-800 underline">Start a filing</Link></Empty></Card></div>;
+
   return (
     <div className="mt-7 space-y-5">
-      <section className="rounded-xl border border-slate-200 bg-white p-5 md:p-6">
-        <h2 className="font-bold text-navy">Tax-year document checklist</h2>
-        <label className="mt-4 block text-sm font-semibold text-slate-700">Filing
-          <select value={filingId} onChange={(event) => setFilingId(event.target.value)} required className="mt-2 h-11 w-full rounded-lg border border-slate-300 bg-white px-3">
-            <option value="" disabled>Select a filing workspace</option>
+      <SectionNav label="Document sections" items={[{ href: "#needed", label: "Still needed" }, { href: "#requests", label: "Requests" }, { href: "#upload", label: "Upload" }, { href: "#files", label: "Your files" }]} />
+
+      <Card id="needed" title="Tax-year document checklist" description="Based on the income you listed in your questionnaire.">
+        <label className={label}>Filing
+          <select value={filingId} onChange={(event) => { setFilingId(event.target.value); setReplaceId(""); setRequestId(""); setMessage(""); setError(""); }} required className={input}>
             {filings.map((item) => <option key={item.id} value={item.id}>{item.tax_year} · {item.filing_type} · {item.status}</option>)}
           </select>
         </label>
-        {filings.length === 0 ? <p className="mt-4 text-sm text-slate-600">Create a filing before uploading a document.</p> : (
-          <>
-            <ul className="mt-4 grid gap-2 text-sm text-slate-700 sm:grid-cols-2">
-              {["W-2 wages", "1099 income", "1098 education or interest", "Other requested supporting documents"].map((item) => (
-                <li key={item} className="rounded-lg bg-slate-50 px-3 py-2">Checklist item: {item}</li>
-              ))}
-            </ul>
-            {openRequests.length > 0 && <div className="mt-4 space-y-2"><h3 className="font-semibold text-slate-800">Requested by your tax professional</h3>{openRequests.map((item) => <article key={item.id} className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm"><p className="font-semibold">{item.category}</p><p className="mt-1">{item.instructions}</p><p className="mt-1 text-xs text-amber-900">Request {item.id}</p></article>)}</div>}
-            {cancelledRequests.length > 0 && <div className="mt-4"><h3 className="text-sm font-semibold text-slate-700">Cancelled requests</h3><ul className="mt-1 space-y-1 text-sm text-slate-600">{cancelledRequests.map((item) => <li key={item.id}>{item.category} · no longer needed{item.cancel_reason ? ` · ${item.cancel_reason}` : ""}</li>)}</ul></div>}
-          </>
-        )}
-      </section>
+        <div className="mt-4"><Progress label="Documents provided" done={complete} total={checklist.length} /></div>
+        <ul className="mt-3 divide-y divide-navy/5">{checklist.map((item) => (
+          <li key={item.name} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
+            <span className="min-w-0 font-semibold text-navy">{item.name}</span>
+            <span className="flex items-center gap-3"><StatusBadge status={item.state} />
+              {(item.state === "Missing" || item.state === "Needs replacement") && <button type="button" onClick={() => prepareUpload(item.category)} className="font-bold text-brand-800 underline">Add<span className="sr-only"> {item.name}</span></button>}</span>
+          </li>
+        ))}</ul>
+      </Card>
 
-      {filingId && (
-        <form onSubmit={submit} className="rounded-xl border border-slate-200 bg-white p-5 md:p-6">
-          <h2 className="font-bold text-navy">{replaceId ? "Replace document" : "Upload a document"}</h2>
-          <p className="mt-2 text-sm leading-6 text-slate-600">Private local storage, content signature checks, and Windows Defender/ClamAV scanning are required. The upload fails closed if scanning is unavailable. PDF, JPEG, or PNG; 10 MB maximum.</p>
+      <Card id="requests" title="Requested by your tax professional" label="Document requests">
+        {!waitingOnYou.length ? <Empty>Nothing is waiting on you right now.</Empty> : <ul className="space-y-3">{waitingOnYou.map((item) => (
+          <li key={item.id} className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm">
+            <div className="flex flex-wrap items-center justify-between gap-2"><p className="font-semibold text-navy">{item.category}</p><StatusBadge status={item.status} /></div>
+            <p className="mt-1">{item.instructions}</p>
+            <button type="button" onClick={() => prepareUpload(item.category, item.id)} className={`${secondary} mt-2 bg-white`}>Upload for this request</button>
+          </li>
+        ))}</ul>}
+        {sent.length > 0 && <ul className="mt-3 space-y-3">{sent.map((item) => (
+          <li key={item.id} className="rounded-lg border border-navy/10 p-3 text-sm">
+            <div className="flex flex-wrap items-center justify-between gap-2"><p className="font-semibold text-navy">{item.category}</p><StatusBadge status="Sent, waiting for review" /></div>
+            <p className="mt-1 text-slate-700">{item.instructions}</p>
+          </li>
+        ))}</ul>}
+        {cancelledRequests.length > 0 && <div className="mt-4"><h3 className="text-sm font-semibold text-slate-700">Cancelled requests</h3><ul className="mt-1 space-y-1 text-sm text-slate-600">{cancelledRequests.map((item) => <li key={item.id}>{item.category} · no longer needed{item.cancel_reason ? ` · ${item.cancel_reason}` : ""}</li>)}</ul></div>}
+      </Card>
+
+      <section id="upload" className="scroll-mt-24">
+        <form ref={form} onSubmit={submit} className="scroll-mt-24 rounded-xl border border-navy/10 bg-white p-5">
+          <h2 className="font-extrabold text-navy">{replaceId ? "Replace document" : "Upload a document"}</h2>
+          <p className="mt-1 text-sm text-slate-600">PDF, JPEG or PNG up to 10 MB. Every file is malware-scanned before anyone can open it, and the upload is refused if scanning is unavailable.</p>
           <div className="mt-4 grid gap-4 sm:grid-cols-2">
-            <label className="block text-sm font-semibold text-slate-700">Category
-              <select name="category" value={category} onChange={(event) => setCategory(event.target.value)} className="mt-2 h-11 w-full rounded-lg border border-slate-300 bg-white px-3">
-                {categories.filter((item) => item !== "Prepared return").map((item) => <option key={item}>{item}</option>)}
+            <label className={label}>Category
+              <select name="category" value={category} onChange={(event) => setCategory(event.target.value)} className={input}>
+                {categories.map((item) => <option key={item}>{item}</option>)}
               </select>
             </label>
-            <label className="block text-sm font-semibold text-slate-700">Requested document (optional)
-              <select value={requestId} onChange={(event) => { setRequestId(event.target.value); const selectedRequest = requests.find((item) => item.id === event.target.value); if (selectedRequest) setCategory(selectedRequest.category); }} className="mt-2 h-11 w-full rounded-lg border border-slate-300 bg-white px-3">
+            <label className={label}>Requested document (optional)
+              <select value={requestId} onChange={(event) => { setRequestId(event.target.value); const selectedRequest = requests.find((item) => item.id === event.target.value); if (selectedRequest) setCategory(selectedRequest.category); }} className={input}>
                 <option value="">Not linked to a request</option>
-                {openRequests.map((item) => <option key={item.id} value={item.id}>{item.category} · {item.id.slice(0, 8)}</option>)}
+                {openRequests.filter((item) => item.status === "open").map((item) => <option key={item.id} value={item.id}>{item.category} · {item.id.slice(0, 8)}</option>)}
               </select>
             </label>
-            <label className="block text-sm font-semibold text-slate-700 sm:col-span-2">Choose synthetic document
-              <input name="file" type="file" accept="application/pdf,image/jpeg,image/png,.pdf,.jpg,.jpeg,.png" required className="mt-2 block w-full rounded-lg border border-slate-300 p-3 text-sm"/>
-            </label>
+            <Field label="Choose synthetic document" className="sm:col-span-2">
+              <input name="file" type="file" accept="application/pdf,image/jpeg,image/png,.pdf,.jpg,.jpeg,.png" required className="mt-1 block w-full rounded-lg border border-slate-300 p-3 text-sm" />
+            </Field>
           </div>
-          {replaceId && <p className="mt-3 text-sm text-brand-900">Replacing document {replaceId}. The current approved version remains available until the replacement is approved.</p>}
-          {busy && <div className="mt-4"><div className="h-2 overflow-hidden rounded bg-slate-100"><div className="h-full bg-brand-600 transition-all" style={{ width: `${progress}%` }}/></div><p className="mt-1 text-xs text-slate-600" aria-live="polite">Uploading: {progress}%</p></div>}
-          {error && <p role="alert" className="mt-4 rounded-lg bg-red-50 p-3 text-sm text-red-800">{error}</p>}
-          {message && <p role="status" className="mt-4 rounded-lg bg-brand-50 p-3 text-sm text-brand-900">{message}</p>}
+          {replaceId && <p className="mt-3 text-sm text-brand-900">You are replacing {documents.find((item) => item.id === replaceId)?.safe_name ?? "a document"}. An approved version stays available until the replacement is approved.</p>}
+          {busy && <div className="mt-4"><div role="progressbar" aria-label="Upload progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress} className="h-2 overflow-hidden rounded bg-slate-200"><div className="h-full bg-brand-600" style={{ width: `${progress}%` }} /></div><p className="mt-1 text-xs text-slate-600" aria-live="polite">{progress < 100 ? `Uploading: ${progress}%` : "Scanning the file…"}</p></div>}
+          <div className="mt-3 space-y-3"><Feedback error={error} message={message} /></div>
           <div className="mt-4 flex flex-wrap gap-3">
-            <button disabled={busy || !filingId} className="rounded-lg bg-brand-600 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-60">{busy ? "Uploading…" : replaceId ? "Upload replacement" : "Upload and scan"}</button>
-            {replaceId && <button type="button" onClick={() => setReplaceId("")} className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-semibold">Cancel replacement</button>}
+            <button disabled={busy || !filingId} className={primary}>{busy ? "Uploading…" : replaceId ? "Upload replacement" : "Upload and scan"}</button>
+            {replaceId && <button type="button" onClick={() => setReplaceId("")} className={secondary}>Cancel replacement</button>}
           </div>
         </form>
-      )}
+      </section>
 
-      <section className="rounded-xl border border-slate-200 bg-white p-5 md:p-6">
-        <h2 className="font-bold text-navy">Document history</h2>
-        {documents.length === 0 ? <p className="mt-3 text-sm text-slate-600">No saved documents for this filing.</p> : <ul className="mt-4 space-y-3">{documents.map((item) => (
-          <li key={item.id} className="rounded-lg border border-slate-100 p-3">
-            <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-semibold text-slate-800">{item.safe_name}</h3><span className="text-xs font-semibold text-brand-800">{item.status.replaceAll("_", " ")}</span></div>
-            <p className="mt-1 text-sm text-slate-600">{(item.byte_size / 1024).toFixed(1)} KB · Version {item.version_number}{item.review_note ? ` · ${item.review_note}` : ""}</p>
+      <Card id="files" title="Document history">
+        {!own.length ? <Empty>No saved documents for this filing.</Empty> : <ul className="space-y-3">{own.map((item) => (
+          <li key={item.id} className="min-w-0 rounded-lg border border-navy/10 p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-semibold text-navy">{item.safe_name}</h3><StatusBadge status={item.status} /></div>
+            <p className="mt-1 text-sm text-slate-600">{item.category} · {(item.byte_size / 1024).toFixed(1)} KB · Version {item.version_number}</p>
+            {item.review_note && <p className={`mt-1 text-sm ${item.status === "rejected" ? "font-semibold text-red-800" : "text-slate-700"}`}>{item.review_note}</p>}
             <div className="mt-3 flex flex-wrap gap-3 text-sm font-semibold">
-              {(item.category !== "Prepared return" || item.status === "approved") && <a href={`/api/documents/${item.id}`} className="text-brand-800 underline">Download</a>}
-              {item.mime_type.startsWith("image/") && (item.category !== "Prepared return" || item.status === "approved") && <a href={`/api/documents/${item.id}?preview=1`} target="_blank" rel="noreferrer" className="text-brand-800 underline">Preview image</a>}
-              {item.status !== "superseded" && item.category !== "Prepared return" && <button type="button" onClick={() => { setReplaceId(item.id); setCategory(item.category); window.scrollTo({ top: 0, behavior: "smooth" }); }} className="text-brand-800 underline">Replace</button>}
+              <a href={`/api/documents/${item.id}`} className="text-brand-800 underline">Download<span className="sr-only"> {item.safe_name}</span></a>
+              {item.mime_type.startsWith("image/") && <a href={`/api/documents/${item.id}?preview=1`} target="_blank" rel="noreferrer" className="text-brand-800 underline">Preview image<span className="sr-only"> {item.safe_name}</span></a>}
+              {item.status !== "superseded" && item.category !== "Prepared return" && <button type="button" onClick={() => prepareUpload(item.category, "", item.id)} className={item.status === "rejected" ? danger : "text-brand-800 underline"}>Replace</button>}
             </div>
           </li>
         ))}</ul>}
-      </section>
+      </Card>
     </div>
   );
 }

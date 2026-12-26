@@ -5,7 +5,7 @@ import fs from "node:fs";
 import { expect, test, type Browser } from "@playwright/test";
 import {
   accept, address, api, connectDatabase, database, enroll, invite, mail, password, person,
-  screenshot, signIn, workflow, type Person,
+  screenshot, signIn, workflow, type Person, openTab,
 } from "./postgres-helpers";
 import { startApplication, stopApplication, testDataDirectory, type ApplicationServer } from "./postgres-server";
 
@@ -111,6 +111,7 @@ test("A: a mistaken request is cancelled and an acknowledged return is corrected
 
   await preparer.page.goto("/workspace");
   await preparer.page.getByRole("combobox", { name: "Application", exact: true }).selectOption(filingId);
+  await openTab(preparer.page, "Requests");
   const requests = preparer.page.getByRole("region", { name: "Document requests" });
   await requests.getByRole("button", { name: "Cancel request" }).click();
   await expect(preparer.page.getByRole("alert").filter({ hasText: "Check the values" })).toBeVisible();
@@ -134,7 +135,7 @@ test("A: a mistaken request is cancelled and an acknowledged return is corrected
   const original = await receipts();
 
   expect((await workflow(preparer, "filing.reopen", { filingId, reason: "not allowed" })).status).toBe(403);
-  await admin.page.goto(`/admin?applicationId=${filingId}`);
+  await admin.page.goto(`/admin?applicationId=${filingId}&tab=return`);
   await admin.page.getByLabel("Reason for reopening").fill("Synthetic wage correction received.");
   await admin.page.getByRole("button", { name: "Reopen return" }).click();
   await expect(admin.page.getByText("no filed return was amended")).toBeVisible();

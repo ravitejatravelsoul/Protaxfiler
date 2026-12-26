@@ -116,6 +116,13 @@ export async function accept(invitee: Person) {
   return link;
 }
 
+/** Opens one section of the staff case workspace. Tab names may carry a count. */
+export async function openTab(page: Page, name: string) {
+  const tab = page.getByRole("tab", { name: new RegExp(`^${name}`) });
+  await tab.click();
+  await expect(tab).toHaveAttribute("aria-selected", "true");
+}
+
 export async function assign(administrator: Person, filingId: string, preparer: Person, reviewer: Person) {
   const page = administrator.page;
   await page.goto("/admin");

@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { expect, test } from "@playwright/test";
 import {
   accept, address, api, assign, connectDatabase, database, enroll, filingStatus, invite, mail, password, person,
-  queue, screenshot, signIn, totp, workflow, type Person,
+  queue, screenshot, signIn, totp, workflow, type Person, openTab,
 } from "./postgres-helpers";
 import { startApplication, stopApplication, type ApplicationServer } from "./postgres-server";
 
@@ -95,12 +95,12 @@ test("PostgreSQL staff identity, administration, assignment and recovery", async
     await signIn(admin, "totp");
     await expect(admin.page).toHaveURL(/\/admin$/);
     await admin.page.goto("/customers");
-    await expect(admin.page.getByText(customer.email)).toBeVisible();
-    await expect(admin.page.getByText(otherCustomer.email)).toBeVisible();
+    await expect(admin.page.getByText(customer.email, { exact: true })).toBeVisible();
+    await expect(admin.page.getByText(otherCustomer.email, { exact: true })).toBeVisible();
     await signIn(superAdmin, "totp");
     await expect(superAdmin.page).toHaveURL(/\/admin$/);
     await superAdmin.page.goto("/staff");
-    await expect(superAdmin.page.getByText(admin.email)).toBeVisible();
+    await expect(superAdmin.page.getByText(admin.email, { exact: true })).toBeVisible();
     await superAdmin.page.screenshot({ path: screenshot("super-administrator-staff"), fullPage: true });
   });
 
@@ -114,6 +114,7 @@ test("PostgreSQL staff identity, administration, assignment and recovery", async
       await signIn(who, "totp");
       await expect(who.page).toHaveURL(/\/workspace$/);
       await who.page.getByRole("combobox", { name: "Application", exact: true }).selectOption(filingId);
+      await openTab(who.page, "Questionnaire");
       await expect(who.page.getByText(`Questionnaire for ${customer.email}`)).toBeVisible();
       await who.page.screenshot({ path: screenshot(shot), fullPage: true });
     }

@@ -26,8 +26,8 @@ export function SearchBox({ label, onSearch }: { label: string; onSearch: (value
   const [value, setValue] = useState("");
   return (
     <form onSubmit={(event) => { event.preventDefault(); onSearch(value.trim()); }} className="flex flex-wrap items-end gap-2">
-      <label className="text-sm font-semibold text-slate-700">{label}
-        <input type="search" maxLength={100} value={value} onChange={(event) => setValue(event.target.value)} className="mt-1 block h-10 rounded-lg border border-slate-300 bg-white px-3 font-normal" />
+      <label className="min-w-0 max-w-md flex-1 basis-60 text-sm font-semibold text-slate-700">{label}
+        <input type="search" maxLength={100} value={value} onChange={(event) => setValue(event.target.value)} className="mt-1 block h-10 w-full rounded-lg border border-slate-300 bg-white px-3 font-normal" />
       </label>
       <button className={`${button} h-10`}>Search</button>
     </form>

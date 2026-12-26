@@ -14,7 +14,7 @@ export type StaffSummary = {
   tasks: Array<{ id: string; application_id: string; title: string; tax_year: number }>;
   taskCount: number;
   unreadFilings: Array<{ application_id: string; customer_name: string; tax_year: number; unread: number }>;
-  appointments: Array<{ id: string; local_time: string; timezone: string }>;
+  appointments: Array<{ id: string; contact_name: string; local_time: string; timezone: string }>;
 };
 
 export type AdminExtras = {
@@ -65,8 +65,9 @@ async function staffPostgres(actor: Actor): Promise<StaffSummary> {
       tasks: await rows(`SELECT t.id,t.application_id,t.title,a.tax_year ${tasks} ORDER BY t.created_at LIMIT 5`),
       taskCount: (await rows<{ count: number }>(`SELECT count(*)::int AS count ${tasks}`))[0].count,
       unreadFilings: unread.map((item) => ({ application_id: item.id, customer_name: names.get(item.id) ?? "Customer", tax_year: item.tax_year, unread: item.unread })),
-      appointments: await rows(`SELECT id,to_char(starts_at AT TIME ZONE timezone,'YYYY-MM-DD HH24:MI') AS local_time,timezone
-        FROM appointments WHERE status='scheduled' AND ends_at>now() ORDER BY starts_at LIMIT 5`),
+      // The join is the authorisation: the function names only this person's own upcoming appointments.
+      appointments: await rows(`SELECT a.id,c.contact_name,to_char(a.starts_at AT TIME ZONE a.timezone,'YYYY-MM-DD HH24:MI') AS local_time,a.timezone
+        FROM appointments a JOIN app_appointment_contacts() c ON c.appointment_id=a.id ORDER BY a.starts_at LIMIT 5`),
     };
   });
 }
@@ -87,7 +88,7 @@ function staffLocal(actor: Actor, admin: boolean): StaffSummary {
     taskCount: all<{ count: number }>(`SELECT COUNT(*) AS count ${tasks}`, value)[0].count,
     // The SQLite demo does not track which messages have been read.
     unreadFilings: [],
-    appointments: all(`SELECT id,appointment_at AS local_time,COALESCE(appointment_timezone,'UTC') AS timezone FROM leads
+    appointments: all(`SELECT id,name AS contact_name,appointment_at AS local_time,COALESCE(appointment_timezone,'UTC') AS timezone FROM leads
       WHERE appointment_at IS NOT NULL AND appointment_at>=datetime('now') AND ${admin ? "?='all'" : "assigned_staff_id=?"} ORDER BY appointment_at LIMIT 5`, value),
   };
 }

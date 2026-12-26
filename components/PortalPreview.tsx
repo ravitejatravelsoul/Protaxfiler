@@ -7,7 +7,7 @@ import { ArrowLeft, ArrowRight, ShieldCheck } from "lucide-react";
 import PortalShell from "@/components/portal/PortalShell";
 import StaffOverview from "@/components/portal/StaffOverview";
 import AdminOverview from "@/components/portal/AdminOverview";
-import ReferralShare from "@/components/portal/ReferralShare";
+import LocalReferrals from "@/components/portal/LocalReferrals";
 import { useHydrated } from "@/lib/use-hydrated";
 import SiteFooter from "@/components/site/SiteFooter";
 import SiteHeader from "@/components/site/SiteHeader";
@@ -64,6 +64,9 @@ const banners: Record<string, { image: StaticImageData; alt: string }> = {
   referrals: { image: referral, alt: "Three friends looking at a phone together in a café" },
 };
 
+// Staff pages that are about one part of a case open the workspace on that tab.
+const caseTabs: Record<string, string> = { review: "documents", preparation: "return", "quality-review": "return", tasks: "tasks" };
+
 type SavedAction = { action: string; label: string; data: Record<string, string> };
 type SavedItem = { title: string; body: string; status?: string; actions?: SavedAction[] };
 
@@ -106,24 +109,6 @@ async function fetchSavedItems(resource: string): Promise<SavedItem[]> {
       status: item.status,
     }));
   }
-  if (resource === "referrals") {
-    const items: SavedItem[] = result.referralCode ? [{ title: "Your referral code", body: result.referralCode, status: "Share only with people you know" }] : [];
-    items.push(...(result.referrals ?? []).map((item: { referred_name: string | null; status: string; id: string; created_at: string }) => ({
-      title: item.referred_name ?? "Referred sign-up",
-      body: `Referral ID ${item.id} · ${new Date(item.created_at).toLocaleDateString()}`,
-      status: item.status,
-    })));
-    items.push({ title: "Available local referral balance", body: "Ledger value only. It is not cash, a payment method, or a tax credit.", status: `$${Number(result.balance ?? 0).toFixed(2)}` });
-    items.push(...(result.ledger ?? []).map((item: { id: string; entry_type: string; amount: number; note: string; created_at: string; redeemed: number }) => ({
-      title: `Ledger ${item.entry_type}`,
-      body: `${item.note} · ${new Date(item.created_at).toLocaleDateString()}`,
-      status: `${item.entry_type === "redemption" || item.entry_type === "reversal" ? "−" : ""}$${Number(item.amount).toFixed(2)} local ledger`,
-      actions: item.entry_type === "credit" && !item.redeemed
-        ? [{ action: "referral.redeem", label: "Redeem local credit", data: { creditId: item.id } }]
-        : [],
-    })));
-    return items;
-  }
   if (resource === "referral-admin") {
     const campaigns: SavedItem[] = (result.campaigns ?? []).map((item: { id: string; name: string; enabled: number; reward_type: string; reward_value: number }) => ({
       title: `${item.name} · Campaign ${item.id}`,
@@ -156,13 +141,12 @@ export default function PortalPreview({ slug, page: preview, actorRole, actorNam
   const [loadError, setLoadError] = useState("");
   // PostgreSQL conversations are per application and replace the generic message form.
   const conversations = postgres && slug === "messages" && actorRole === "customer";
-  const recordResource = conversations || ownPanel ? null : slug === "profile" ? "profile"
+  const recordResource = conversations || ownPanel ? null
     : slug === "filings" || slug === "new-filing" ? "filings"
       : slug === "messages" ? "messages"
         : slug === "help" ? null
           : slug === "leads" ? "leads"
-            : slug === "referrals" ? "referrals"
-              : slug === "referral-admin" ? "referral-admin" : null;
+            : slug === "referral-admin" ? "referral-admin" : null;
   const navigation = publicNavigation.filter((item) => postgres || !postgresOnlyPages.includes(item.href.slice(1)));
   const isPublic = page.group === "public";
   const banner = banners[slug];
@@ -269,7 +253,7 @@ export default function PortalPreview({ slug, page: preview, actorRole, actorNam
           {slug === "payments" && actorRole === "customer" && (postgres ? <BillingPanel admin={false} /> : <InvoiceCenter />)}
           {postgres && slug === "billing" && actorRole && <BillingPanel admin />}
           {postgres && slug === "referrals" && actorRole === "customer" && <ReferralPanel />}
-          {!postgres && slug === "referrals" && actorRole === "customer" && savedItems?.[0]?.title === "Your referral code" && <div className="mt-7"><ReferralShare code={savedItems[0].body} /></div>}
+          {!postgres && slug === "referrals" && actorRole === "customer" && <LocalReferrals />}
           {postgres && slug === "referral-admin" && actorRole && <ReferralAdminPanel />}
           {postgres && slug === "leads" && actorRole && <CrmPanel />}
           {postgres && slug === "content" && actorRole && <ContentAdminPanel />}
@@ -282,11 +266,11 @@ export default function PortalPreview({ slug, page: preview, actorRole, actorNam
           {slug === "audit" && actorRole && (postgres ? <AuditViewer /> : <AdminOperationsPanel />)}
           {slug === "customers" && actorRole && <AdminCustomerPanel details={postgres} />}
           {slug === "staff" && actorRole && <AdminStaffPanel actorRole={actorRole} />}
-          {(slug === "admin" || (page.group === "staff" && slug !== "support-queue")) && actorRole && <StaffWorkflowPanel role={actorRole} />}
+          {(slug === "admin" || (page.group === "staff" && slug !== "support-queue")) && actorRole && <StaffWorkflowPanel role={actorRole} initialTab={caseTabs[slug]} />}
 
           {recordResource && (
             <section className="mt-7 rounded-xl border border-slate-200 bg-white p-5 md:p-6" aria-live="polite">
-              <h2 className="font-bold text-navy">Saved local records</h2>
+              <h2 className="font-bold text-navy">{recordResource === "filings" ? "Your filing workspaces" : "Saved local records"}</h2>
               {loadError ? <p role="alert" className="mt-3 text-sm text-red-700">{loadError}</p>
                 : savedItems === null ? <p className="mt-3 text-sm text-slate-500">Loading saved records…</p>
                   : savedItems.length === 0 ? <p className="mt-3 text-sm text-slate-500">No saved records yet.</p>
@@ -294,7 +278,7 @@ export default function PortalPreview({ slug, page: preview, actorRole, actorNam
             </section>
           )}
 
-          {slug === "profile" && actorRole === "customer" && <ProfileForm onSaved={() => void fetchSavedItems("profile").then(setSavedItems)} />}
+          {slug === "profile" && actorRole === "customer" && <ProfileForm />}
           {page.fields && !conversations && !ownPanel && slug !== "profile" && slug !== "documents" && slug !== "questionnaire" && slug !== "help" && (
             <form method="post" onSubmit={handleSubmit} className="mt-7 rounded-xl border border-slate-200 bg-white p-5 md:p-6">
               <h2 className="font-bold text-navy">{slug === "documents" ? "Document upload unavailable" : slug === "messages" ? "Write a secure message" : page.submitLabel ?? "Demo form"}</h2>

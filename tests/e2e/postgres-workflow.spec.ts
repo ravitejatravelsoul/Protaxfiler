@@ -6,7 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import {
-  accept, address, api, assign, connectDatabase, database, enroll, invite, password, person,
+  accept, address, api, assign, connectDatabase, database, enroll, invite, openTab, password, person,
   screenshot, signIn, totp, workflow, type Person,
 } from "./postgres-helpers";
 import { testStorageEnvironment } from "../../lib/object-store.mjs";
@@ -95,7 +95,7 @@ async function openFiling(who: Person, filingId: string) {
 }
 
 const documentItem = (page: Page, id: string) => page.getByRole("listitem").filter({ has: page.locator(`a[href="/api/documents/${id}"]`) });
-const formWith = (page: Page, heading: string) => page.locator("form").filter({ has: page.getByRole("heading", { name: heading, exact: true }) });
+const formWith = (page: Page, heading: string) => page.locator("section").filter({ has: page.getByRole("heading", { name: heading, exact: true }) }).locator("form");
 const conversation = (page: Page) => page.getByRole("region", { name: "Secure messages" });
 
 async function setStatus(who: Person, filingId: string, status: string, reason = "") {
@@ -123,6 +123,7 @@ async function uploadInDocumentCentre(page: Page, category: string, upload: Retu
 }
 
 async function uploadReturn(who: Person, filingId: string, label: string): Promise<string> {
+  await openTab(who.page, "Return");
   const before = (await documents(filingId)).length;
   const form = formWith(who.page, "Upload prepared customer copy");
   await form.locator('input[name="file"]').setInputFiles(file(`synthetic-return-${label}.pdf`, pdf(`return ${label} ${filingId}`)));
@@ -135,6 +136,7 @@ async function uploadReturn(who: Person, filingId: string, label: string): Promi
 async function approveReturn(reviewer: Person, filingId: string, id: string) {
   await openFiling(reviewer, filingId);
   await setStatus(reviewer, filingId, "In Quality Review");
+  await openTab(reviewer.page, "Return");
   await reviewer.page.getByRole("checkbox", { name: /^I verified/ }).check();
   await documentItem(reviewer.page, id).getByRole("button", { name: "Approve" }).click();
   await expect.poll(() => filingState(filingId)).toBe("Ready for Customer Review");
@@ -211,8 +213,11 @@ test("PostgreSQL customer, preparer and reviewer complete a tax-year application
 
     await page.goto("/questionnaire");
     await page.getByLabel("Filing status").selectOption("Married filing jointly");
+    // Each step saves what was entered before moving on.
+    await page.getByRole("button", { name: "Save and continue" }).click();
     await page.getByLabel("W-2 wages").check();
     await page.getByLabel("Interest/dividends").check();
+    await page.getByRole("button", { name: "Save and continue" }).click();
     const spouse = page.locator("section").filter({ has: page.getByRole("heading", { name: "Spouse information" }) });
     await spouse.getByLabel("First name").fill("Sam");
     await spouse.getByLabel("Last name").fill("Synthetic");
@@ -292,10 +297,14 @@ test("PostgreSQL customer, preparer and reviewer complete a tax-year application
 
   await test.step("8. preparer reviews documents and requests a replacement", async () => {
     await openFiling(preparer, filingId);
+    await openTab(preparer.page, "Questionnaire");
     await expect(preparer.page.getByText("Married filing jointly")).toBeVisible();
+    await openTab(preparer.page, "Personal");
     await expect(preparer.page.getByText("Sam Synthetic")).toBeVisible();
     await setStatus(preparer, filingId, "In Preparation");
+    await openTab(preparer.page, "Documents");
     await reviewDocument(preparer, firstW2, "Reject", "The synthetic W-2 is illegible.");
+    await openTab(preparer.page, "Requests");
     const request = formWith(preparer.page, "Request additional document");
     await request.locator("select").selectOption("W-2");
     await request.getByLabel("Instructions").fill("Upload a clear copy of the employer A W-2.");
@@ -324,6 +333,7 @@ test("PostgreSQL customer, preparer and reviewer complete a tax-year application
   await test.step("10. preparer accepts the replacement and the other documents", async () => {
     await openFiling(preparer, filingId);
     await setStatus(preparer, filingId, "In Preparation");
+    await openTab(preparer.page, "Documents");
     for (const item of (await documents(filingId)).filter((row) => row.status === "pending_review")) {
       await reviewDocument(preparer, item.id, "Approve");
     }
@@ -343,6 +353,7 @@ test("PostgreSQL customer, preparer and reviewer complete a tax-year application
     await expect(preparer.page.getByRole("combobox", { name: "Application", exact: true })).toContainText("1 unread");
     // Showing a conversation marks it read, so check the marker without loading the page a second time.
     await preparer.page.getByRole("combobox", { name: "Application", exact: true }).selectOption(filingId);
+    await openTab(preparer.page, "Messages");
     const staffView = conversation(preparer.page);
     await expect(staffView.getByRole("listitem").filter({ hasText: "Synthetic question about my W-2." })).toContainText("New");
     await staffView.getByRole("textbox", { name: "Message" }).fill("Synthetic reply: the new copy is readable.");
@@ -388,6 +399,7 @@ test("PostgreSQL customer, preparer and reviewer complete a tax-year application
 
   await test.step("12. preparer completes preparation tasks", async () => {
     await openFiling(preparer, filingId);
+    await openTab(preparer.page, "Tasks");
     const form = formWith(preparer.page, "Preparation task");
     for (const title of ["Reconcile synthetic wages", "Check synthetic interest income"]) {
       await form.getByLabel("Task title").fill(title);
@@ -420,6 +432,7 @@ test("PostgreSQL customer, preparer and reviewer complete a tax-year application
     await openFiling(reviewer, filingId);
     expect((await workflow(reviewer, "filing.status", { filingId, status: "In Preparation" })).status).toBe(403);
     await setStatus(reviewer, filingId, "In Quality Review");
+    await openTab(reviewer.page, "Return");
     await reviewDocument(reviewer, firstReturn, "Reject", "Synthetic wage total does not match the W-2 documents.");
     expect(await filingState(filingId)).toBe("Needs Preparation Changes");
     await expect(reviewer.page.getByText("Synthetic wage total does not match").first()).toBeVisible();
@@ -454,6 +467,7 @@ test("PostgreSQL customer, preparer and reviewer complete a tax-year application
   let finalReturn = "";
   await test.step("19. the authorized review process repeats", async () => {
     await openFiling(preparer, filingId);
+    await openTab(preparer.page, "Return");
     await expect(preparer.page.getByText("Please correct the synthetic mailing city.").first()).toBeVisible();
     await setStatus(preparer, filingId, "In Preparation");
     finalReturn = await uploadReturn(preparer, filingId, "v3");
@@ -476,6 +490,7 @@ test("PostgreSQL customer, preparer and reviewer complete a tax-year application
   let correctedReturn = "";
   await test.step("21. the administrator reopens the return and the corrected version is reviewed again", async () => {
     await openFiling(admin, filingId);
+    await openTab(admin.page, "Return");
     await admin.page.getByLabel("Reason for reopening").fill("Synthetic correction after acknowledgement.");
     await admin.page.getByRole("button", { name: "Reopen return" }).click();
     await expect.poll(() => filingState(filingId)).toBe("In Preparation");
@@ -627,7 +642,9 @@ test("PostgreSQL customer, preparer and reviewer complete a tax-year application
     await customer.page.goto("/messages");
     await expect(customer.page.getByText("the new copy is readable")).toBeVisible();
     await openFiling(preparer, filingId);
+    await openTab(preparer.page, "Return");
     await expect(preparer.page.getByRole("heading", { name: "Return review history" })).toBeVisible();
+    await openTab(preparer.page, "Tasks");
     await expect(preparer.page.getByRole("region", { name: "Preparation task list" }).getByText("Reconcile synthetic wages")).toBeVisible();
 
     const count = async (sql: string) => (await database.query<{ count: number }>(`SELECT count(*)::int AS count FROM ${sql}`, [filingId])).rows[0].count;

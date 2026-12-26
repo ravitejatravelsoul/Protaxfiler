@@ -8,7 +8,7 @@ import pg from "pg";
 
 const base = process.env.DATABASE_TEST_MIGRATION_URL;
 
-test("migrations 0011 to 0013 upgrade a populated schema-10 database", { skip: base ? false : "DATABASE_TEST_MIGRATION_URL is not set" }, async () => {
+test("migrations 0011 to 0014 upgrade a populated schema-10 database", { skip: base ? false : "DATABASE_TEST_MIGRATION_URL is not set" }, async () => {
   const name = `protaxfiler_import_test_${randomBytes(4).toString("hex")}`;
   const url = (database) => { const result = new URL(base); result.pathname = `/${database}`; return result.toString(); };
   const maintenance = new pg.Client({ connectionString: url("postgres") });
@@ -30,7 +30,7 @@ test("migrations 0011 to 0013 upgrade a populated schema-10 database", { skip: b
 
     execFileSync(process.execPath, ["scripts/migrate-postgres.mjs", "--test"], { env: { ...process.env, DATABASE_TEST_MIGRATION_URL: url(name) } });
 
-    assert.equal((await client.query("SELECT max(version) AS version FROM schema_migrations")).rows[0].version, 13);
+    assert.equal((await client.query("SELECT max(version) AS version FROM schema_migrations")).rows[0].version, 14);
     const user = (await client.query("SELECT password_hash,activation_required FROM users WHERE id=$1", [id])).rows[0];
     assert.deepEqual(user, { password_hash: "kept-hash", activation_required: false });
     assert.equal((await client.query("SELECT count(*)::int AS count FROM referral_campaigns WHERE enabled")).rows[0].count, 1);

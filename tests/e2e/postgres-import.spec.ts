@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { expect, test, type Browser } from "@playwright/test";
-import { api, enroll, person, screenshot, signIn, type Person } from "./postgres-helpers";
+import { api, enroll, person, screenshot, signIn, type Person, openTab } from "./postgres-helpers";
 import { startApplication, stopApplication, type ApplicationServer } from "./postgres-server";
 import { buildLegacyDataset, datasetFingerprint, emails, password } from "../support/legacy-fixture.mjs";
 import { createImportTarget } from "../support/import-target.mjs";
@@ -130,12 +130,11 @@ test("an imported customer sees their profile, filings, documents, messages, ref
   test.setTimeout(400_000);
   const { maria } = people;
   await maria.page.goto("/profile");
-  await expect(main(maria).getByRole("listitem").filter({ hasText: "Occupation" })).toContainText("Synthetic designer");
+  await expect(maria.page.getByLabel("Occupation")).toHaveValue("Synthetic designer");
   // Regression: editing one field of an imported profile keeps everything else.
   const profile = async () => JSON.parse((await rows(
     "SELECT p.data_json::text AS data_json FROM profiles p JOIN users u ON u.id=p.user_id WHERE u.email=$1", [address.maria]))[0].data_json);
   const imported = await profile();
-  await expect(maria.page.getByLabel("Occupation")).toHaveValue("Synthetic designer");
   await maria.page.getByLabel("City").fill("Sampleton");
   await maria.page.getByRole("button", { name: "Save local profile" }).click();
   await expect(maria.page.getByText("Profile saved.")).toBeVisible();
@@ -204,7 +203,9 @@ test("imported staff keep their assignments and see imported work", async () => 
       .toEqual([filing, await filingOf(address.maria, 2024), await filingOf(address.noah, 2025)].sort());
   }
   await preparer.page.goto(`/workspace?applicationId=${filing}`);
-  await expect(main(preparer)).toContainText("W-2 v2");
+  await openTab(preparer.page, "Documents");
+  await expect(preparer.page.getByRole("heading", { name: "W-2 v2", exact: true })).toBeVisible();
+  await openTab(preparer.page, "Messages");
   await expect(main(preparer)).toContainText("Legacy internal staff remark.");
 });
 

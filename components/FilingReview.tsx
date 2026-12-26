@@ -1,10 +1,18 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
+import { Card, Field, Loading } from "@/components/portal/ui";
+import { Empty, StatusBadge } from "@/components/portal/widgets";
+import { area, Feedback, input, label, primary, secondary } from "@/components/pg/shared";
+import { formatTime } from "@/lib/format-time";
 
 type Filing = { id: string; tax_year: number; filing_type: string; status: string };
 type PreparedDocument = { id: string; category: string; safe_name: string; mime_type: string; status: string; review_note: string | null };
 type Review = { id: string; version_number: number; stage: string; decision: string; note: string; created_at: string };
+
+const stages = ["Preparation", "Quality review", "Your review", "Receipt recorded"];
+const stageOf: Record<string, number> = { "Ready for Quality Review": 1, "In Quality Review": 1, "Ready for Customer Review": 2, "Customer Acknowledged Review": 4, "Completed": 4 };
 
 export default function FilingReview() {
   const [filings, setFilings] = useState<Filing[]>([]);
@@ -18,6 +26,7 @@ export default function FilingReview() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
     fetch("/api/workflows?resource=filings", { cache: "no-store" }).then(async (response) => {
@@ -26,6 +35,7 @@ export default function FilingReview() {
       const list = (result.filings ?? []) as Filing[];
       setFilings(list);
       setFilingId(list.find((item) => item.status === "Ready for Customer Review")?.id ?? list[0]?.id ?? "");
+      setLoaded(true);
     }).catch((reason: unknown) => setError(reason instanceof Error ? reason.message : "Could not load filing workspaces."));
   }, []);
 
@@ -65,6 +75,7 @@ export default function FilingReview() {
   }
 
   async function acknowledge() {
+    if (!window.confirm("Record that you have received this review copy? This is not a signature or filing authorization.")) return;
     setBusy(true);
     setMessage("");
     setError("");
@@ -88,48 +99,69 @@ export default function FilingReview() {
 
   const selected = filings.find((item) => item.id === filingId);
   const returnDocuments = documents.filter((item) => item.status === "approved");
+  const stage = stageOf[selected?.status ?? ""] ?? 0;
+  const awaiting = selected?.status === "Ready for Customer Review" && returnDocuments.length > 0;
+  const earlier = documents.filter((item) => item.status !== "approved" && reviews.some((review) => review.decision === "acknowledged" && item.safe_name === `Prepared return v${review.version_number}`));
+
+  if (!loaded) return <div className="mt-7">{error ? <Feedback error={error} message="" /> : <Loading>Loading your return…</Loading>}</div>;
+  if (!filings.length) return <div className="mt-7"><Card title="No return to review yet"><Empty>No filing workspaces are available. <Link href="/new-filing" className="font-bold text-brand-800 underline">Start a filing</Link></Empty></Card></div>;
+
   return (
     <div className="mt-7 space-y-5">
-      <section className="rounded-xl border border-slate-200 bg-white p-5 md:p-6">
-        <label className="block text-sm font-semibold text-slate-700">Filing workspace
-          <select value={filingId} onChange={(event) => setFilingId(event.target.value)} required className="mt-2 h-11 w-full rounded-lg border border-slate-300 bg-white px-3">
-            <option value="" disabled>Select a filing</option>
+      <Card title="Your filing" actions={selected && <StatusBadge status={selected.status} />}>
+        <label className={label}>Filing workspace
+          <select value={filingId} onChange={(event) => { setFilingId(event.target.value); setMessage(""); setError(""); }} required className={input}>
             {filings.map((item) => <option key={item.id} value={item.id}>{item.tax_year} · {item.filing_type} · {item.status}</option>)}
           </select>
         </label>
-        {!filings.length && <p className="mt-3 text-sm text-slate-600">No filing workspaces are available.</p>}
-      </section>
+        <ol aria-label="Review progress" className="mt-4 grid gap-2 sm:grid-cols-4">{stages.map((name, index) => (
+          <li key={name} aria-current={index === stage ? "step" : undefined} className={`rounded-lg border px-3 py-2 text-sm font-bold ${index < stage ? "border-brand-600 bg-mint text-navy" : index === stage ? "border-navy bg-white text-navy" : "border-navy/10 text-slate-600"}`}>
+            <span aria-hidden="true">{index < stage ? "✓ " : `${index + 1}. `}</span>{name}{index < stage && <span className="sr-only"> (complete)</span>}
+          </li>
+        ))}</ol>
+      </Card>
+
       {selected && (
-        <section className="rounded-xl border border-slate-200 bg-white p-5 md:p-6">
-          <h2 className="font-bold text-navy">Prepared return · {selected.tax_year}</h2>
-          <p className="mt-2 text-sm leading-6 text-slate-600">Review the approved customer copy and contact your preparer about corrections. This local receipt records only that you viewed the review step; it is not a signature, consent, or legal filing authorization.</p>
-          {returnDocuments.length ? <ul className="mt-4 space-y-3">{returnDocuments.map((item) => <li key={item.id} className="rounded-lg border border-slate-100 p-3"><p className="font-semibold text-slate-800">{item.safe_name}</p>{item.review_note && <p className="mt-1 text-sm text-slate-600">{item.review_note}</p>}<a href={`/api/documents/${item.id}`} className="mt-2 inline-block text-sm font-semibold text-brand-800 underline">Download approved return copy</a></li>)}</ul> : <p className="mt-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">No return copy has completed staff review for this filing.</p>}
-          {versioned && documents.some((item) => item.status !== "approved" && reviews.some((review) => review.decision === "acknowledged" && item.safe_name === `Prepared return v${review.version_number}`)) && (
-            <div className="mt-4">
-              <h3 className="text-sm font-semibold text-slate-700">Versions you acknowledged earlier</h3>
-              <ul className="mt-1 space-y-1">{documents.filter((item) => item.status !== "approved" && reviews.some((review) => review.decision === "acknowledged" && item.safe_name === `Prepared return v${review.version_number}`)).map((item) => <li key={item.id}><a href={`/api/documents/${item.id}`} className="text-sm font-semibold text-brand-800 underline">Download {item.safe_name} (replaced)</a></li>)}</ul>
-            </div>
+        <>
+          <Card title={`Prepared return · ${selected.tax_year}`} description="This receipt records only that you received the review copy. It is not a signature, consent, or legal filing authorization.">
+            {returnDocuments.length ? <ul className="space-y-3">{returnDocuments.map((item) => (
+              <li key={item.id} className="rounded-lg border border-navy/10 p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2"><p className="font-semibold text-navy">{item.safe_name}</p><StatusBadge status="approved" /></div>
+                {item.review_note && <p className="mt-1 text-sm text-slate-700">{item.review_note}</p>}
+                <a href={`/api/documents/${item.id}`} className={`${secondary} mt-3 inline-block`}>Download approved return copy</a>
+              </li>
+            ))}</ul> : <Empty>No return copy has completed staff review for this filing. You will be notified when there is something to look at.</Empty>}
+            {versioned && earlier.length > 0 && (
+              <div className="mt-4">
+                <h3 className="text-sm font-semibold text-slate-700">Versions you acknowledged earlier</h3>
+                <ul className="mt-1 space-y-1">{earlier.map((item) => <li key={item.id}><a href={`/api/documents/${item.id}`} className="text-sm font-semibold text-brand-800 underline">Download {item.safe_name} (replaced)</a></li>)}</ul>
+              </div>
+            )}
+            {selected.status === "Customer Acknowledged Review" && <p className="mt-4 rounded-lg bg-emerald-50 p-3 text-sm text-emerald-900">Review receipt recorded. No tax authority submission or authorization was created.</p>}
+          </Card>
+
+          {awaiting && (
+            <Card title="Your decision" description="Download and read the copy first. Then confirm you received it, or say what needs to change.">
+              <button type="button" disabled={busy} onClick={() => void acknowledge()} className={primary}>{busy ? "Saving…" : "Acknowledge receipt of review copy"}</button>
+              {versioned && (
+                <form onSubmit={(event) => void requestCorrection(event)} className="mt-5 border-t border-navy/10 pt-4">
+                  <Field label="What needs to be corrected?"><textarea value={correction} onChange={(event) => setCorrection(event.target.value)} required maxLength={1000} rows={3} className={area} /></Field>
+                  <button disabled={busy} className={`${secondary} mt-3`}>Request a correction</button>
+                </form>
+              )}
+            </Card>
           )}
-          {selected.status === "Ready for Customer Review" && returnDocuments.length > 0 && <button type="button" disabled={busy} onClick={() => void acknowledge()} className="mt-5 rounded-lg bg-brand-600 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-60">{busy ? "Saving…" : "Acknowledge receipt of review copy"}</button>}
-          {versioned && selected.status === "Ready for Customer Review" && returnDocuments.length > 0 && (
-            <form onSubmit={(event) => void requestCorrection(event)} className="mt-5 border-t border-slate-100 pt-4">
-              <label className="block text-sm font-semibold text-slate-700">What needs to be corrected?
-                <textarea value={correction} onChange={(event) => setCorrection(event.target.value)} required maxLength={1000} rows={3} className="mt-2 w-full rounded-lg border border-slate-300 p-3 font-normal"/>
-              </label>
-              <button disabled={busy} className="mt-3 rounded-lg border border-amber-300 px-4 py-2.5 text-sm font-semibold text-amber-900 disabled:opacity-60">Request a correction</button>
-            </form>
-          )}
+
+          <Feedback error={error} message={message} />
+
           {versioned && reviews.length > 0 && (
-            <div className="mt-5 border-t border-slate-100 pt-4">
-              <h3 className="font-semibold text-slate-800">Your review history</h3>
-              <ul className="mt-2 space-y-2 text-sm text-slate-700">{reviews.map((item) => <li key={item.id} className="rounded-lg bg-slate-50 p-3">Version {item.version_number} · {item.decision === "acknowledged" ? "Review receipt recorded" : "Correction requested"} · {new Date(item.created_at).toLocaleString()}{item.note ? ` · ${item.note}` : ""}</li>)}</ul>
-            </div>
+            <Card title="Your review history">
+              <ul className="space-y-2 text-sm text-slate-800">{reviews.map((item) => <li key={item.id} className="rounded-lg border border-navy/10 p-3">Version {item.version_number} · {item.decision === "acknowledged" ? "Review receipt recorded" : "Correction requested"} · {formatTime(item.created_at)}{item.note ? ` · ${item.note}` : ""}</li>)}</ul>
+            </Card>
           )}
-          {selected.status === "Customer Acknowledged Review" && <p className="mt-4 rounded-lg bg-emerald-50 p-3 text-sm text-emerald-900">Review receipt recorded. No tax authority submission or authorization was created.</p>}
-        </section>
+          <p className="text-sm text-slate-700">Questions about a figure? <Link href="/messages" className="font-bold text-brand-800 underline">Send your tax professional a secure message</Link>.</p>
+        </>
       )}
-      {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">{error}</p>}
-      {message && <p role="status" className="rounded-lg bg-brand-50 p-3 text-sm text-brand-900">{message}</p>}
     </div>
   );
 }

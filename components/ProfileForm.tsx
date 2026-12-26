@@ -1,19 +1,31 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { Facts, Field, Progress, SectionNav } from "@/components/portal/ui";
+import { panel } from "@/components/portal/widgets";
+import { Feedback, input, primary } from "@/components/pg/shared";
+import { describe, humanize } from "@/lib/sensitive";
 
 const fields = [
   ["firstName", "First name", 80], ["lastName", "Last name", 80], ["email", "Email address", 254], ["phone", "Phone number", 40],
   ["occupation", "Occupation", 120], ["address", "Street address", 180], ["city", "City", 100], ["state", "State", 80], ["postalCode", "Postal code", 20],
 ] as const;
 const required = ["firstName", "lastName", "email"];
+const groups = [
+  { id: "contact", title: "Your details", keys: ["firstName", "lastName", "email", "phone"] },
+  { id: "work", title: "Work", keys: ["occupation"] },
+  { id: "address-details", title: "Address", keys: ["address", "city", "state", "postalCode"] },
+];
+const completionPatterns: Record<string, { pattern: string; title: string }> = {
+  phone: { pattern: "[0-9+() .\\-]{7,40}", title: "Use digits, spaces and + ( ) - only." },
+};
 type Values = Record<string, string>;
 
 /**
  * Stored values and the person's edits are kept apart, so a late response can never
  * overwrite typing, and only fields that actually changed are sent.
  */
-export default function ProfileForm({ onSaved }: { onSaved: () => void }) {
+export default function ProfileForm() {
   const [stored, setStored] = useState<Values | null>(null);
   const [edits, setEdits] = useState<Values>({});
   const [busy, setBusy] = useState(false);
@@ -53,7 +65,6 @@ export default function ProfileForm({ onSaved }: { onSaved: () => void }) {
       // Anything typed while the request was running stays as an edit.
       setEdits((current) => Object.fromEntries(Object.entries(current).filter(([key, value]) => value !== sent[key])));
       setMessage(result.message ?? "Profile saved.");
-      onSaved();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Your profile could not be saved.");
     } finally {
@@ -61,31 +72,54 @@ export default function ProfileForm({ onSaved }: { onSaved: () => void }) {
     }
   }
 
+  const value = (name: string) => edits[name] ?? stored?.[name] ?? "";
+  const filled = fields.filter(([name]) => value(name).trim()).length;
+  const unsaved = Boolean(stored) && Object.entries(edits).some(([key, entry]) => entry !== (stored?.[key] ?? ""));
+
+  // Older or imported records can hold details this form has no field for. They are kept and shown.
+  const extra = Object.entries(stored ?? {}).filter(([key]) => !fields.some(([name]) => name === key));
+
   return (
-    <form onSubmit={(event) => void save(event)} className="mt-7 rounded-xl border border-slate-200 bg-white p-5 md:p-6">
-      <p className="text-sm text-slate-600">Only the fields you change are saved. Clear an optional field to remove it.</p>
-      <div className="mt-4 grid gap-4 sm:grid-cols-2">
-        {fields.map(([name, label, maximum]) => (
-          <label key={name} className="block text-sm font-semibold text-slate-700">
-            {label}
-            <input
-              name={name}
-              type={name === "email" ? "email" : name === "phone" ? "tel" : "text"}
-              maxLength={maximum}
-              required={required.includes(name)}
-              disabled={!stored}
-              value={edits[name] ?? stored?.[name] ?? ""}
-              onChange={(event) => { const value = event.target.value; setEdits((current) => ({ ...current, [name]: value })); }}
-              className="mt-2 h-11 w-full rounded-lg border border-slate-300 bg-white px-3 font-normal disabled:bg-slate-100"
-            />
-          </label>
-        ))}
+    <form onSubmit={(event) => void save(event)} className="mt-7 space-y-5">
+      <div className={panel}>
+        <p className="text-sm text-slate-700">Only the fields you change are saved. Clear an optional field to remove it.</p>
+        <div className="mt-3"><Progress label="Profile completion" done={stored ? filled : 0} total={fields.length} /></div>
+        <div className="mt-3"><SectionNav label="Profile sections" items={groups.map((group) => ({ href: `#${group.id}`, label: group.title }))} /></div>
       </div>
-      <button disabled={busy || !stored} className="mt-5 rounded-lg bg-brand-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-brand-700 disabled:cursor-not-allowed disabled:opacity-60">
-        {busy ? "Saving…" : "Save local profile"}
-      </button>
-      {error && <p role="alert" className="mt-4 rounded-lg bg-red-50 p-3 text-sm text-red-800">{error}</p>}
-      {message && <p role="status" className="mt-4 rounded-lg bg-slate-50 p-3 text-sm text-slate-700">{message}</p>}
+      {groups.map((group) => (
+        <section key={group.id} id={group.id} aria-label={group.title} className={`${panel} scroll-mt-24`}>
+          <h2 className="font-extrabold text-navy">{group.title}</h2>
+          <div className="mt-4 grid gap-4 sm:grid-cols-2">
+            {fields.filter(([name]) => group.keys.includes(name)).map(([name, label, maximum]) => (
+              <Field key={name} label={label} hint={name === "email" ? "Changing your sign-in email needs a separate verification step." : required.includes(name) ? "Required" : undefined}>
+                <input
+                  name={name}
+                  type={name === "email" ? "email" : name === "phone" ? "tel" : "text"}
+                  autoComplete={{ firstName: "given-name", lastName: "family-name", email: "email", phone: "tel", occupation: "organization-title", address: "street-address", city: "address-level2", state: "address-level1", postalCode: "postal-code" }[name]}
+                  maxLength={maximum}
+                  required={required.includes(name)}
+                  disabled={!stored}
+                  value={value(name)}
+                  onChange={(event) => { const next = event.target.value; setMessage(""); setEdits((current) => ({ ...current, [name]: next })); }}
+                  {...completionPatterns[name]}
+                  className={`${input} disabled:bg-slate-100`}
+                />
+              </Field>
+            ))}
+          </div>
+        </section>
+      ))}
+      {extra.length > 0 && (
+        <section aria-label="Other saved details" className={panel}>
+          <h2 className="mb-4 font-extrabold text-navy">Other saved details</h2>
+          <Facts items={extra.map(([key, entry]) => ({ label: humanize(key), value: describe(entry) }))} />
+        </section>
+      )}
+      <div className={panel}>
+        <p aria-live="polite" className="mb-3 text-sm font-semibold text-slate-700">{!stored ? "Loading your profile…" : busy ? "Saving…" : unsaved ? "You have unsaved changes." : "No unsaved changes."}</p>
+        <button disabled={busy || !stored} className={primary}>{busy ? "Saving…" : "Save local profile"}</button>
+        <div className="mt-3 space-y-3"><Feedback error={error} message={message} /></div>
+      </div>
     </form>
   );
 }

@@ -239,6 +239,49 @@ test("leads are rate limited, appointments cannot collide and conversion needs a
   await assert.rejects(update(p.administrator, first, "Closed"), refused("PT409"));
 }));
 
+test("staff see only the contact name of their own upcoming appointments", { skip }, () => scenario(async ({ admin, as, p }) => {
+  // A wide, random slot keeps reruns and the other tests from colliding with the overlap constraint.
+  const year = 2040 + crypto.randomInt(0, 50);
+  const lead = async (name, assignee) => {
+    const id = uuid();
+    await as(null, "SELECT app_submit_lead($1,$2,$3,'555-0100','Private synthetic inquiry',$4)", [id, name, `${id}@synthetic.protaxfiler.test`, sha()]);
+    await as(p.administrator, "SELECT app_update_lead($1,'Contacted',$2,'Internal note')", [id, assignee]);
+    return id;
+  };
+  const schedule = async (leadId, day) => {
+    const id = uuid();
+    await as(p.administrator, "SELECT app_schedule_appointment($1,$2,$3::timestamp,'America/New_York',30)", [id, leadId, `${year}-03-${day}T10:00`]);
+    return id;
+  };
+  const mine = await schedule(await lead("Own Visitor", p.preparer), "03");
+  const theirs = await schedule(await lead("Other Visitor", p.otherPreparer), "04");
+  const reviewing = await schedule(await lead("Reviewer Visitor", p.reviewer), "05");
+  const cancelled = await schedule(await lead("Cancelled Visitor", p.preparer), "06");
+  await as(p.administrator, "SELECT app_cancel_appointment($1,'Synthetic')", [cancelled]);
+
+  const names = async (actor) => Object.fromEntries((await as(actor, "SELECT * FROM app_appointment_contacts()")).rows
+    .filter((row) => [mine, theirs, reviewing, cancelled].includes(row.appointment_id)).map((row) => [row.appointment_id, row.contact_name]));
+  assert.deepEqual(await names(p.preparer), { [mine]: "Own Visitor" });
+  assert.deepEqual(await names(p.otherPreparer), { [theirs]: "Other Visitor" });
+  assert.deepEqual(await names(p.reviewer), { [reviewing]: "Reviewer Visitor" });
+  assert.deepEqual(await names(p.administrator), { [mine]: "Own Visitor", [theirs]: "Other Visitor", [reviewing]: "Reviewer Visitor" });
+  assert.deepEqual(await names(p.customer), {});
+  assert.deepEqual(await names(null), {});
+  assert.deepEqual(await names(uuid()), {});
+
+  // The display name is the only new access: lead rows, notes and history stay closed.
+  const columns = (await as(p.preparer, "SELECT * FROM app_appointment_contacts()")).fields.map((field) => field.name);
+  assert.deepEqual(columns, ["appointment_id", "contact_name"]);
+  for (const table of ["leads", "lead_events"]) assert.equal((await as(p.preparer, `SELECT * FROM ${table}`)).rowCount, 0);
+  await assert.rejects(as(p.preparer, "UPDATE leads SET name='x'"), refused("42501"));
+
+  // A past appointment and a suspended account reveal nothing.
+  await admin.query("UPDATE appointments SET starts_at=now()-interval '2 hours',ends_at=now()-interval '1 hour' WHERE id=$1", [mine]);
+  assert.deepEqual(await names(p.preparer), {});
+  await admin.query("UPDATE users SET is_active=false WHERE id=$1", [p.otherPreparer]);
+  assert.deepEqual(await names(p.otherPreparer), {});
+}));
+
 test("invoice ledger stays balanced under duplicates, concurrency and cancellation", { skip }, () => scenario(async ({ as, one, p }) => {
   const invoice = uuid();
   const create = () => as(p.administrator, "SELECT app_create_invoice($1,$2,NULL,'Synthetic service',20000)", [invoice, p.customer]);

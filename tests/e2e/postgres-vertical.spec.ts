@@ -53,9 +53,12 @@ test("PostgreSQL customer registration, profile, tax-year application and questi
   await expect(page.getByText("Filing workspace created.")).toBeVisible();
 
   await page.goto("/questionnaire");
-  await expect(page.getByText("Tax-year questionnaire")).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Questionnaire steps" })).toBeVisible();
   await page.getByLabel("Filing status").selectOption("Single");
+  await page.getByRole("button", { name: "Save and continue" }).click();
   await page.getByLabel("W-2 wages").check();
+  await page.getByRole("button", { name: "Save and continue" }).click();
+  await page.getByRole("button", { name: "Save and continue" }).click();
   await page.getByLabel("Notes for your preparer").fill("PostgreSQL persistence check");
   await page.getByRole("button", { name: "Save and resume later" }).click();
   await expect(page.getByText("Questionnaire answers saved.")).toBeVisible();

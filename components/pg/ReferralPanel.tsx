@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import Pager, { type PageInfo } from "@/components/Pager";
+import { Loading, SectionNav } from "@/components/portal/ui";
 import ReferralShare from "@/components/portal/ReferralShare";
 import { Empty, StatusBadge, panel } from "@/components/portal/widgets";
 import { formatTime } from "@/lib/format-time";
@@ -29,10 +30,11 @@ export default function ReferralPanel() {
   const [page, setPage] = useState(1);
   const [ledgerPage, setLedgerPage] = useState(1);
   const { data, error } = useWorkflow<Data>(`resource=referrals&page=${page}&ledgerPage=${ledgerPage}`);
-  if (!data) return <div className="mt-7"><Feedback error={error} message="" />{!error && <p className="text-sm text-slate-600">Loading referrals…</p>}</div>;
+  if (!data) return <div className="mt-7"><Feedback error={error} message="" />{!error && <Loading>Loading referrals…</Loading>}</div>;
   return (
     <div className="mt-7 space-y-5">
       <Feedback error={error} message="" />
+      <SectionNav label="Referral sections" items={[{ href: "#conditions", label: "Conditions" }, { href: "#signups", label: "Sign-ups" }, { href: "#ledger", label: "Credit ledger" }]} />
       {data.referralCode && <ReferralShare code={data.referralCode} />}
       <section aria-label="Credit summary" className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-navy/10 bg-navy/10 lg:grid-cols-4">
         {([["Earned", data.totals.earned], ["Available", data.balanceCents], ["Redeemed", data.totals.redeemed], ["Reversed", data.totals.reversed]] as const).map(([name, cents]) => (
@@ -40,7 +42,7 @@ export default function ReferralPanel() {
         ))}
       </section>
       <p className="text-sm text-slate-700">Referral credit is not cash, a payment method, or a tax credit. <Link href="/payments" className="font-semibold text-brand-800 underline">Apply it to an invoice</Link>.</p>
-      <section aria-label="Eligibility and conditions" className={panel}>
+      <section id="conditions" aria-label="Eligibility and conditions" className={`${panel} scroll-mt-24`}>
         <h2 className={heading}>Eligibility and conditions</h2>
         {data.conditions ? <>
           <p className="mt-2 text-sm font-bold">{data.conditions.campaign_name}</p>
@@ -53,12 +55,12 @@ export default function ReferralPanel() {
           <li>Approved credit can be reversed, for example if the qualifying record is cancelled.</li>
         </ul>
       </section>
-      <section className={panel}>
+      <section id="signups" className={`${panel} scroll-mt-24`}>
         <h2 className={heading}>Referral status history</h2>
         {!data.referrals.length ? <div className="mt-3"><Empty>No referred sign-ups yet.</Empty></div> : <ul className="mt-3 divide-y divide-navy/5">{data.referrals.map((item) => <li key={item.id} className="flex flex-wrap justify-between gap-2 py-2 text-sm"><span>{item.referred_name} · {formatTime(item.created_at)}</span><StatusBadge status={item.status} /></li>)}</ul>}
         <Pager info={data.pagination} onPage={setPage} label="Sign-up" />
       </section>
-      <section className={panel}>
+      <section id="ledger" className={`${panel} scroll-mt-24`}>
         <h2 className={heading}>Credit ledger</h2>
         {!data.ledger.length ? <div className="mt-3"><Empty>No credit entries yet.</Empty></div> : <ul className="mt-3 divide-y divide-navy/5">{data.ledger.map((item) => <li key={item.id} className="flex flex-wrap justify-between gap-2 py-2 text-sm"><span>{item.kind.replaceAll("_", " ")} · {item.note} · {formatTime(item.created_at)}</span><span className="font-mono">{money(item.amount_cents)}</span></li>)}</ul>}
         <Pager info={data.ledgerPagination} onPage={setLedgerPage} label="Ledger" />

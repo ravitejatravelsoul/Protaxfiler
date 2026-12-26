@@ -119,10 +119,10 @@ jobs:
       - run: npm run test:storage
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e:postgres
-      # The three portals again in the other two engines.
+      # The portals and the acceptance journey again in the other two engines.
       - run: npx playwright install --with-deps firefox webkit
-      - run: PLAYWRIGHT_BROWSER=firefox npm run test:e2e:postgres -- postgres-portal --output=test-results/postgres-firefox
-      - run: PLAYWRIGHT_BROWSER=webkit npm run test:e2e:postgres -- postgres-portal --output=test-results/postgres-webkit
+      - run: PLAYWRIGHT_BROWSER=firefox npm run test:e2e:postgres -- postgres-portal postgres-acceptance --output=test-results/postgres-firefox
+      - run: PLAYWRIGHT_BROWSER=webkit npm run test:e2e:postgres -- postgres-portal postgres-acceptance --output=test-results/postgres-webkit
       - name: Upload PostgreSQL browser evidence
         if: always()
         uses: actions/upload-artifact@v4

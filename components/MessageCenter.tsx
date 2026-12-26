@@ -115,9 +115,9 @@ export default function MessageCenter({ staff = false, filingId: fixedFilingId }
         ))}</ul>
       )}
       {!staff && current && !current.assigned ? <p className="mt-4 rounded-lg bg-slate-50 p-3 text-sm text-slate-600">Messaging opens once a tax professional is assigned to this application.</p> : (
-        <form onSubmit={(event) => void send(event)} className="mt-4">
+        <form method="post" onSubmit={(event) => void send(event)} className="mt-4">
           <label className="block text-sm font-semibold text-slate-700">Message
-            <textarea value={body} onChange={(event) => setBody(event.target.value)} required maxLength={4000} rows={3} className="mt-2 w-full rounded-lg border border-slate-300 p-3 font-normal" placeholder="Use fictional demo data only" />
+            <textarea disabled={!filingId} value={body} onChange={(event) => setBody(event.target.value)} required maxLength={4000} rows={3} className="mt-2 w-full rounded-lg border border-slate-300 p-3 font-normal" placeholder="Use fictional demo data only" />
           </label>
           {staff && <label className="mt-2 flex items-center gap-2 text-sm font-semibold text-slate-700"><input type="checkbox" checked={internal} onChange={(event) => setInternal(event.target.checked)} />Internal note (hidden from the customer)</label>}
           <button disabled={busy || !filingId} className="mt-3 rounded-lg bg-brand-600 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-60">{staff && internal ? "Save internal note" : "Send message"}</button>
