@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 
 const baseURL = "http://localhost:3100";
-const dataDirectory = path.join(os.tmpdir(), `protaxfiler-playwright-${process.pid}`);
+const dataDirectory = path.join(os.tmpdir(), `protaxfiler-playwright-${process.pid}-${Date.now()}`);
 
 export default defineConfig({
   testDir: "./tests/e2e",

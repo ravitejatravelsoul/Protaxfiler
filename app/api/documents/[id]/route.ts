@@ -31,7 +31,8 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     return NextResponse.json({ error: "Prepared returns are available to customers only after staff approval." }, { status: 403 });
   }
 
-  const bytes = readStoredDocument(document.object_name);
+  const bytes = await readStoredDocument(document.object_name);
+  if (!bytes) return NextResponse.json({ error: "This stored file is missing, so it was not sent." }, { status: 409 });
   const preview = request.nextUrl.searchParams.get("preview") === "1" && document.mime_type !== "application/pdf";
   recordAudit(actor.id, preview ? "document.previewed" : "document.downloaded", document.id);
   return new NextResponse(new Uint8Array(bytes), {

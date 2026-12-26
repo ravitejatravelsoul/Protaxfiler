@@ -1,0 +1,42 @@
+# Local private object storage (S3 compatible) and a real ClamAV daemon. Loopback only.
+name: protaxfiler-storage
+services:
+  object-storage:
+    image: chrislusf/seaweedfs:4.59
+    container_name: protaxfiler-object-storage
+    restart: unless-stopped
+    command: ["server", "-dir=/data", "-s3", "-s3.config=/etc/seaweedfs/s3.json", "-master.volumeSizeLimitMB=512", "-volume.max=40"]
+    environment:
+      WEED_S3_SSE_KEK: ${S3_SSE_KEK:?Run node scripts/configure-storage-local.mjs first}
+    ports:
+      - "127.0.0.1:54390:8333"
+    volumes:
+      - protaxfiler-object-data:/data
+      - ./s3.json:/etc/seaweedfs/s3.json:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8333/healthz"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+      start_period: 5s
+  clamav:
+    image: clamav/clamav:stable
+    container_name: protaxfiler-clamav
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:54391:3310"
+    volumes:
+      # Signature databases persist and are updated by freshclam inside the container.
+      - protaxfiler-clamav-db:/var/lib/clamav
+    healthcheck:
+      test: ["CMD", "clamdcheck.sh"]
+      interval: 10s
+      timeout: 10s
+      retries: 30
+      start_period: 60s
+
+volumes:
+  protaxfiler-object-data:
+    name: protaxfiler-object-data
+  protaxfiler-clamav-db:
+    name: protaxfiler-clamav-db

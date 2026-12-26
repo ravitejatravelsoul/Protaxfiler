@@ -2,11 +2,17 @@ import { spawn, type ChildProcess } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { testStorageEnvironment } from "../../lib/object-store.mjs";
 
 const baseURL = "http://localhost:3101";
-export const testDataDirectory = path.join(os.tmpdir(), "protaxfiler-playwright-postgres");
+// New for each run, so "no document was written to local files" can be asserted.
+export const testDataDirectory = path.join(os.tmpdir(), `protaxfiler-playwright-postgres-${Date.now()}`);
+// Every document goes to the running object-storage service (test buckets) and is
+// scanned by the ClamAV daemon. Run npm run storage:up and storage:init first.
 const serverEnvironment = {
   ...process.env,
+  ...testStorageEnvironment(process.env),
+  PROTAXFILER_CLAMD_ADDRESS: process.env.CLAMD_TEST_ADDRESS,
   DATABASE_URL: process.env.DATABASE_TEST_URL,
   NEXT_DIST_DIR: ".next-e2e-postgres",
   ENABLE_DEMO_SEED: "false",

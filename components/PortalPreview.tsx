@@ -26,6 +26,7 @@ import MfaRecoveryPanel from "@/components/pg/MfaRecoveryPanel";
 import PublicContent from "@/components/pg/PublicContent";
 import ReferralAdminPanel from "@/components/pg/ReferralAdminPanel";
 import ReferralPanel from "@/components/pg/ReferralPanel";
+import ProfileForm from "@/components/ProfileForm";
 import type { UserRole } from "@/lib/auth";
 import {
   adminNavigation,
@@ -351,7 +352,8 @@ export default function PortalPreview({ slug, page: preview, actorRole, messageF
             </section>
           )}
 
-          {page.fields && !conversations && !ownPanel && slug !== "documents" && slug !== "questionnaire" && slug !== "help" && (
+          {slug === "profile" && actorRole === "customer" && <ProfileForm onSaved={() => void fetchSavedItems("profile").then(setSavedItems)} />}
+          {page.fields && !conversations && !ownPanel && slug !== "profile" && slug !== "documents" && slug !== "questionnaire" && slug !== "help" && (
             <form onSubmit={handleSubmit} className="mt-7 rounded-xl border border-slate-200 bg-white p-5 md:p-6">
               <h2 className="font-bold text-[#102a43]">{slug === "documents" ? "Document upload unavailable" : slug === "messages" ? "Write a secure message" : page.submitLabel ?? "Demo form"}</h2>
               <div className="mt-5 grid gap-4 sm:grid-cols-2">

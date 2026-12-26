@@ -57,7 +57,7 @@ jobs:
 
   postgres:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     services:
       postgres:
         image: postgres:17-alpine
@@ -93,23 +93,22 @@ jobs:
           ENABLE_LOCAL_WORKFLOWS=true
           ENABLE_DEMO_SEED=false
           ENV
-      - name: Start a local ClamAV daemon
+      # Private S3-compatible storage and a ClamAV daemon, both published on loopback only.
+      # Credentials are random for each run and are appended to .env.local.
+      - name: Start object storage and ClamAV
         run: |
-          sudo apt-get update
-          sudo apt-get install -y clamav clamav-daemon
-          sudo systemctl stop clamav-freshclam
-          sudo freshclam
-          sudo systemctl start clamav-daemon
-          timeout 180 sh -c 'until clamdscan --ping 1 >/dev/null 2>&1; do sleep 3; done'
-          # --fdpass lets the daemon read files that only the application user can open.
-          printf '#!/bin/sh\nexec clamdscan --fdpass "$@"\n' > "$RUNNER_TEMP/clamscan"
-          chmod +x "$RUNNER_TEMP/clamscan"
-          echo "PROTAXFILER_CLAMSCAN_PATH=$RUNNER_TEMP/clamscan" >> "$GITHUB_ENV"
+          npm run storage:configure
+          npm run storage:up
+          npm run storage:init
+          echo "PROTAXFILER_CLAMD_ADDRESS=127.0.0.1:54391" >> "$GITHUB_ENV"
+          docker exec protaxfiler-clamav clamdscan --version
       - run: npm run db:pg:migrate
       - run: npm run db:pg:migrate:test
       - run: npm run test:postgres
       # Creates and drops its own throwaway databases: transfer, rollback, reconciliation and upgrade.
       - run: npm run test:import
+      # Test buckets only: access restrictions, scan lifecycle, transfer, import and reconciliation.
+      - run: npm run test:storage
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e:postgres
       - name: Upload PostgreSQL browser evidence

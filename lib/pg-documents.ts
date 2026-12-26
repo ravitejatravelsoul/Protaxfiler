@@ -3,11 +3,12 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import type { Actor } from "@/lib/auth";
 import {
-  InfectedDocumentError, maximumDocumentBytes, quarantineAndStore, readStoredDocument,
+  documentStore, InfectedDocumentError, maximumDocumentBytes, quarantineAndStore, readStoredDocument,
   removeStoredDocument, ScannerUnavailableError, validateDocument,
 } from "@/lib/document-storage";
+import { StorageUnavailableError } from "@/lib/object-store.mjs";
 import { pgRefusal } from "@/lib/pg-errors";
-import { withPgActor } from "@/lib/postgres";
+import { pgQuery, withPgActor } from "@/lib/postgres";
 
 const optionalId = z.union([z.literal(""), z.string().uuid()]);
 const fields = z.object({
@@ -51,25 +52,45 @@ export async function uploadPostgresDocument(actor: Actor, request: NextRequest,
     if (bytes.length !== upload.size || !validateDocument(bytes, upload.type)) {
       return fail(415, "File content must match a supported PDF, JPEG, or PNG type.");
     }
-    const stored = await quarantineAndStore(bytes);
+    const installation = (await pgQuery<{ id: string }>("SELECT id FROM storage_installation")).rows[0].id;
+    let stored;
+    try {
+      stored = await quarantineAndStore(bytes, { installation });
+    } catch (error) {
+      const reason = error instanceof InfectedDocumentError ? "infected" : error instanceof ScannerUnavailableError ? "scanner_unavailable" : null;
+      if (reason) await withPgActor(actor.id, (client) => client.query("SELECT app_record_upload_rejection($1,$2)", [applicationId, reason]));
+      throw error;
+    }
     try {
       await withPgActor(actor.id, (client) =>
-        client.query("SELECT app_register_document($1,$2,$3,$4,$5,$6,$7,$8,$9)", [
+        client.query("SELECT app_register_document($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)", [
           stored.id, applicationId, category, replaces, requestId, upload.type, bytes.length, stored.sha256, stored.scanEngine,
+          documentStore().kind,
         ]));
     } catch (error) {
-      await discardUnrecorded(actor, stored.id);
+      if (isDefiniteRollback(error)) await discardUnrecorded(actor, stored.id);
+      else console.error("Upload outcome unknown; stored object left for reconciliation", { documentId: stored.id });
       throw error;
     }
     return NextResponse.json({ ok: true, documentId: stored.id, status: "pending_review", message: "Document scanned and saved for staff review." }, { status: 201 });
   } catch (error) {
     if (error instanceof ScannerUnavailableError) return fail(503, "Upload stopped: a trusted local malware scanner is unavailable or could not verify a clean file. No document was saved.");
     if (error instanceof InfectedDocumentError) return fail(422, "The local malware scanner detected a threat. The file was not saved.");
+    if (error instanceof StorageUnavailableError) return fail(503, "Private document storage is unavailable. No document was saved.");
     const refusal = pgRefusal(error);
     if (refusal) return refusal;
     console.error("PostgreSQL document upload failed", { errorName: error instanceof Error ? error.name : "UnknownError" });
     return fail(503, "The document could not be saved. No document was recorded.");
   }
+}
+
+/**
+ * True when the server itself reported the failure, so the transaction did not commit.
+ * A dropped connection or a shutdown can hide a commit, and is never treated as certain.
+ */
+function isDefiniteRollback(error: unknown): boolean {
+  const code = typeof error === "object" && error !== null && "severity" in error && "code" in error ? String(error.code) : "";
+  return code !== "" && !code.startsWith("08") && !code.startsWith("57") && code !== "40003";
 }
 
 /**
@@ -80,7 +101,7 @@ export async function uploadPostgresDocument(actor: Actor, request: NextRequest,
 async function discardUnrecorded(actor: Actor, documentId: string): Promise<void> {
   try {
     const recorded = await withPgActor(actor.id, (client) => client.query("SELECT 1 FROM documents WHERE id=$1", [documentId]));
-    if (!recorded.rowCount) removeStoredDocument(`${documentId}.blob`);
+    if (!recorded.rowCount) await removeStoredDocument(`${documentId}.blob`);
   } catch {
     console.error("Upload outcome unknown; stored object left for reconciliation", { documentId });
   }
@@ -90,19 +111,18 @@ export async function downloadPostgresDocument(actor: Actor, id: string, wantsPr
   if (!z.string().uuid().safeParse(id).success) return fail(404, "Document not found.");
   try {
     const document = await withPgActor(actor.id, async (client) => {
-      const result = await client.query<{ object_name: string; mime_type: string; safe_name: string; sha256: string; byte_size: number }>(
-        "SELECT object_name,mime_type,safe_name,sha256,byte_size FROM app_authorize_document($1)", [id]);
+      const result = await client.query<{ object_name: string; mime_type: string; safe_name: string; sha256: string; byte_size: number; storage_backend: string }>(
+        "SELECT object_name,mime_type,safe_name,sha256,byte_size,storage_backend FROM app_authorize_document($1)", [id]);
       return result.rows[0];
     });
     if (!document) return fail(404, "Document not found.");
     const record = (action: string) => withPgActor(actor.id, (client) =>
       client.query("SELECT app_record_document_access($1,$2)", [id, action]));
-    let bytes: Buffer | null = null;
-    try {
-      bytes = readStoredDocument(document.object_name);
-    } catch {
-      bytes = null;
+    // A record held by the other adapter is never looked for elsewhere.
+    if (document.storage_backend !== documentStore().kind) {
+      return fail(409, "This file has not been transferred to the configured document storage, so it was not sent.");
     }
+    const bytes = await readStoredDocument(document.object_name);
     if (!bytes || bytes.length !== document.byte_size || createHash("sha256").update(bytes).digest("hex") !== document.sha256) {
       await record("document.integrity_failed");
       return fail(409, "This stored file is missing or failed its integrity check, so it was not sent.");
@@ -121,6 +141,7 @@ export async function downloadPostgresDocument(actor: Actor, id: string, wantsPr
       },
     });
   } catch (error) {
+    if (error instanceof StorageUnavailableError) return fail(503, "Private document storage is unavailable.");
     console.error("PostgreSQL document access failed", { errorName: error instanceof Error ? error.name : "UnknownError" });
     return pgRefusal(error) ?? fail(503, "The document could not be retrieved.");
   }

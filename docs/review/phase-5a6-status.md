@@ -181,7 +181,7 @@ Local scans used Microsoft Defender. CI uses ClamAV.
 - The import is a local, synthetic-data tool. Moving real data needs a separate approved procedure, identity verification and a delivery channel for activation links.
 - Some per-person or summary lists remain capped without paging: invoices on a filing page or customer record (200), conversations and tasks (300), campaigns, recovery requests and report balances (100).
 - SQLite mode keeps its earlier list limits.
-- The profile edit form starts blank in both modes (saved values appear under saved records). Saving it replaces the optional fields with what is in the form.
+- The blank profile edit form that overwrote optional fields is fixed in [phase-5b-status.md](./phase-5b-status.md).
 - Paging is offset based.
 
 ## Remaining production blockers

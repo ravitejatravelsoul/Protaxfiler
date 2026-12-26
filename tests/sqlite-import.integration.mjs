@@ -97,10 +97,13 @@ describe("SQLite to PostgreSQL import", { concurrency: false }, () => {
 
   test("a missing scanner stops the import", async () => {
     const env = target.env.PROTAXFILER_CLAMSCAN_PATH;
+    const daemon = target.env.PROTAXFILER_CLAMD_ADDRESS;
+    target.env.PROTAXFILER_CLAMD_ADDRESS = "";
     target.env.PROTAXFILER_CLAMSCAN_PATH = path.join(target.directory, "no-such-scanner");
     const result = target.importData(dataset, fixture);
     if (env === undefined) delete target.env.PROTAXFILER_CLAMSCAN_PATH;
     else target.env.PROTAXFILER_CLAMSCAN_PATH = env;
+    target.env.PROTAXFILER_CLAMD_ADDRESS = daemon ?? "";
     assert.equal(result.status, 1);
     assert.match(result.stderr, /no trusted malware scanner/);
     assert.equal(await total("SELECT count(*) AS total FROM users"), 1);

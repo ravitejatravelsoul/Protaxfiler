@@ -99,7 +99,7 @@ export async function POST(request: NextRequest) {
         recordAudit(actor.id, "document.uploaded", stored.id, { applicationId: filing.id, category, sha256: stored.sha256 });
       })();
     } catch (error) {
-      removeStoredDocument(`${stored.id}.blob`);
+      await removeStoredDocument(`${stored.id}.blob`);
       throw error;
     }
     return NextResponse.json({ ok: true, documentId: stored.id, status: "pending_review", message: "Document scanned and saved for staff review." }, { status: 201 });

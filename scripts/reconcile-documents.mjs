@@ -1,50 +1,56 @@
-// Finds stored PostgreSQL-mode files that no database row references, for example after a
-// crash between storing a file and recording it. Lists them by default; --delete removes them.
-// Usage: node --env-file=.env.local scripts/reconcile-documents.mjs [--test] [--delete]
-import { readdir, rm, stat } from "node:fs/promises";
-import os from "node:os";
-import path from "node:path";
-import pg from "pg";
+// Compares document records with the configured storage (filesystem or object storage).
+// Reports by default and changes nothing. --delete removes unreferenced files only.
+// Usage: node --env-file=.env.local scripts/reconcile-documents.mjs [--test] [--delete] [--min-age-minutes N] [--report <file>]
+import fs from "node:fs";
+import { sha256 } from "../lib/document-lifecycle.mjs";
+import { argument, connectLocalAdmin } from "./local-database.mjs";
+import { maintenanceStorage } from "./storage.mjs";
 
-const connectionString = process.argv.includes("--test")
-  ? process.env.DATABASE_TEST_MIGRATION_URL
-  : process.env.DATABASE_MIGRATION_URL;
-if (!connectionString) throw new Error("A PostgreSQL migration URL is required.");
-
-const root = path.join(process.env.PROTAXFILER_DATA_DIR ?? path.join(os.homedir(), ".protaxfiler"), "private-documents-postgres");
-// Recent files may belong to an upload that is still in progress.
-const minimumAgeMs = 15 * 60 * 1000;
-
-async function list(directory) {
-  try {
-    return await readdir(directory);
-  } catch (error) {
-    if (error.code === "ENOENT") return [];
-    throw error;
-  }
+const remove = process.argv.includes("--delete");
+// Recent objects may belong to an upload that has not committed yet.
+const minimumAge = argument("min-age-minutes") === undefined ? 15 : Number(argument("min-age-minutes"));
+if (!Number.isFinite(minimumAge) || minimumAge < 0 || (minimumAge < 15 && !process.argv.includes("--test"))) {
+  throw new Error("--min-age-minutes may only be lowered below 15 with --test.");
 }
 
-const client = new pg.Client({ connectionString });
-await client.connect();
+const { store } = maintenanceStorage();
+const client = await connectLocalAdmin();
 try {
-  const recorded = new Set((await client.query("SELECT object_name FROM documents")).rows.map((row) => row.object_name));
-  const orphans = [];
-  for (const folder of ["quarantine", "objects"]) {
-    for (const name of await list(path.join(root, folder))) {
-      if (folder === "objects" && recorded.has(name)) continue;
-      const file = path.join(root, folder, name);
-      if (Date.now() - (await stat(file)).mtimeMs >= minimumAgeMs) orphans.push(file);
+  await store.check();
+  const installation = (await client.query("SELECT id FROM storage_installation")).rows[0].id;
+  const records = (await client.query("SELECT id,object_name,sha256,byte_size,storage_backend FROM documents")).rows;
+  const referenced = new Set(records.map((row) => row.object_name));
+  const report = { adapter: store.kind, records: records.length, onOtherAdapter: 0, verified: 0, missing: [], corrupted: [],
+    unreferenced: [], tooRecent: [], otherDatabase: [], removed: [] };
+
+  for (const record of records) {
+    if (record.storage_backend !== store.kind) { report.onOtherAdapter += 1; continue; }
+    const bytes = await store.get("documents", record.object_name);
+    if (!bytes) report.missing.push(record.id);
+    else if (bytes.length !== record.byte_size || sha256(bytes) !== record.sha256) report.corrupted.push(record.id);
+    else report.verified += 1;
+  }
+
+  for (const area of ["quarantine", "documents"]) {
+    for (const object of await store.list(area)) {
+      if (area === "documents" && referenced.has(object.key)) continue;
+      const label = `${area}/${object.key}`;
+      const metadata = await store.metadata(area, object.key);
+      // Objects written for another database are never touched.
+      if (metadata && metadata.installation !== installation) { report.otherDatabase.push(label); continue; }
+      if (Date.now() - object.modified.getTime() < minimumAge * 60_000) { report.tooRecent.push(label); continue; }
+      report.unreferenced.push(label);
+      if (!remove) continue;
+      // Looked up again immediately before removal: a record may have appeared meanwhile.
+      if ((await client.query("SELECT 1 FROM documents WHERE object_name=$1", [object.key])).rowCount && area === "documents") continue;
+      await store.delete(area, object.key);
+      await client.query("INSERT INTO audit_logs(action,target_id) VALUES('document.storage_object_removed',$1)", [label]);
+      report.removed.push(label);
     }
   }
-  const missing = [];
-  const present = new Set(await list(path.join(root, "objects")));
-  for (const name of recorded) if (!present.has(name)) missing.push(name);
-  console.log(`Recorded documents: ${recorded.size}. Unreferenced files: ${orphans.length}. Records missing a file: ${missing.length}.`);
-  for (const file of orphans) {
-    if (process.argv.includes("--delete")) await rm(file, { force: true });
-    console.log(`${process.argv.includes("--delete") ? "Removed" : "Unreferenced"}: ${file}`);
-  }
-  for (const name of missing) console.log(`Missing file for record: ${name}`);
+  const output = JSON.stringify({ mode: remove ? "cleanup" : "dry-run", ...report }, null, 2);
+  if (argument("report")) fs.writeFileSync(argument("report"), `${output}\n`);
+  console.log(output);
 } finally {
   await client.end();
 }

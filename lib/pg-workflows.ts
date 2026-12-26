@@ -6,6 +6,7 @@ import { getPostgresBusinessResource, invoicesFor, isBusinessAction, isBusinessR
 import { getPostgresFilingResource, isFilingAction, isFilingResource, postPostgresFilingAction } from "@/lib/pg-filings";
 import { getPostgresStaffWorkflow, isStaffAdministrationAction, postPostgresStaffAdministration, unsupported } from "@/lib/pg-staff";
 import { withPgActor } from "@/lib/postgres";
+import { mergeProfile } from "@/lib/profile";
 
 export async function getPostgresWorkflow(actor: Actor, request: NextRequest): Promise<NextResponse> {
   const resource = request.nextUrl.searchParams.get("resource");
@@ -20,7 +21,7 @@ export async function getPostgresWorkflow(actor: Actor, request: NextRequest): P
         const result = await client.query("SELECT data_json::text AS data_json,updated_at FROM profiles WHERE user_id=$1", [actor.id]);
         return result.rows[0] ?? null;
       });
-      return NextResponse.json({ profile });
+      return NextResponse.json({ profile, account: { name: actor.name, email: actor.email } });
     }
     if (resource === "filings") {
       const data = await withPgActor(actor.id, async (client) => {
@@ -85,33 +86,21 @@ export async function postPostgresWorkflow(actor: Actor, raw: unknown, origin: s
   if (actor.role !== "customer") return unsupported();
   try {
     if (action === "profile.update") {
-      const firstName = text(data, "firstName", 80);
-      const lastName = text(data, "lastName", 80);
-      const email = text(data, "email", 254);
-      if (!firstName || !lastName || !email || !z.string().email().safeParse(email).success) {
-        return NextResponse.json({ error: "First name, last name, and a valid email are required." }, { status: 400 });
-      }
-      if (email.toLowerCase() !== actor.email.toLowerCase()) {
-        return NextResponse.json({ error: "Email changes require a separate verified account-email flow." }, { status: 409 });
-      }
-      const profile = {
-        firstName,
-        lastName,
-        email: actor.email,
-        phone: text(data, "phone", 40) ?? "",
-        occupation: text(data, "occupation", 120) ?? "",
-        address: text(data, "address", 180) ?? "",
-        city: text(data, "city", 100) ?? "",
-        state: text(data, "state", 80) ?? "",
-        postalCode: text(data, "postalCode", 20) ?? "",
-      };
-      await withPgActor(actor.id, async (client) => {
-        await client.query("UPDATE users SET name=$1 WHERE id=$2", [`${firstName} ${lastName}`, actor.id]);
+      const rejection = await withPgActor(actor.id, async (client) => {
+        // The account row lock serialises two saves of the same profile.
+        const account = await client.query<{ name: string }>("SELECT name FROM users WHERE id=$1 FOR UPDATE", [actor.id]);
+        const current = await client.query<{ data_json: Record<string, unknown> }>("SELECT data_json FROM profiles WHERE user_id=$1", [actor.id]);
+        const merged = mergeProfile(current.rows[0]?.data_json ?? {}, data, { name: account.rows[0].name, email: actor.email });
+        if ("error" in merged) return merged;
+        await client.query("UPDATE users SET name=$1 WHERE id=$2", [merged.name, actor.id]);
         await client.query(`INSERT INTO profiles(user_id,data_json) VALUES($1,$2::jsonb)
-          ON CONFLICT(user_id) DO UPDATE SET data_json=EXCLUDED.data_json,updated_at=now()`, [actor.id, JSON.stringify(profile)]);
+          ON CONFLICT(user_id) DO UPDATE SET data_json=EXCLUDED.data_json,updated_at=now()`, [actor.id, JSON.stringify(merged.profile)]);
         await audit(client, actor.id, "profile.updated", actor.id);
+        return null;
       });
-      return NextResponse.json({ ok: true, message: "Profile saved." });
+      return rejection
+        ? NextResponse.json({ error: rejection.error }, { status: rejection.status })
+        : NextResponse.json({ ok: true, message: "Profile saved." });
     }
     if (action === "filing.create") {
       const taxYear = Number(data.taxYear);

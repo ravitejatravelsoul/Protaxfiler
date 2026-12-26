@@ -1,5 +1,5 @@
-// Phase 5A.4: the complete customer → preparer → reviewer workflow against PostgreSQL, with
-// real files in private local storage scanned by the configured local antivirus engine.
+// The complete customer → preparer → reviewer workflow against PostgreSQL, with real files
+// in the running object-storage service, scanned by the ClamAV daemon.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -9,6 +9,7 @@ import {
   accept, address, api, assign, connectDatabase, database, enroll, invite, password, person,
   screenshot, signIn, totp, workflow, type Person,
 } from "./postgres-helpers";
+import { objectUrl, overwriteObject, readObject, storedObjects } from "../support/object-inspect.mjs";
 import { startApplication, stopApplication, testDataDirectory, type ApplicationServer } from "./postgres-server";
 
 let server: ApplicationServer;
@@ -46,9 +47,13 @@ const documents = async (filingId: string) => (await database.query<DocumentRow>
   "SELECT id,category,safe_name,status,sha256,object_name FROM documents WHERE application_id=$1 ORDER BY created_at", [filingId])).rows;
 const filingState = async (filingId: string) =>
   (await database.query<{ status: string }>("SELECT status FROM applications WHERE id=$1", [filingId])).rows[0].status;
-const storedFiles = (folder: "objects" | "quarantine") => {
-  const directory = path.join(testDataDirectory, "private-documents-postgres", folder);
-  return fs.existsSync(directory) ? fs.readdirSync(directory).sort() : [];
+const installation = async () => (await database.query<{ id: string }>("SELECT id FROM storage_installation")).rows[0].id;
+/** Lists what the storage service itself holds for this database. */
+const storedFiles = async (area: "documents" | "quarantine") => storedObjects(await installation(), area);
+// The antivirus test string inside a PDF stream, assembled at run time so no source file contains it.
+const eicarPdf = () => {
+  const test = ["X5O!P%@AP[4\\PZX54(P^)7CC)7}$", "EICAR-STANDARD-ANTIVIRUS-TEST-FILE", "!$H+H*"].join("");
+  return Buffer.from(`%PDF-1.4\n1 0 obj\n<< /Length ${test.length} >>\nstream\n${test}\nendstream\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n`);
 };
 
 /** Posts the same multipart request the browser UI sends, for cases the UI does not offer. */
@@ -183,6 +188,16 @@ test("PostgreSQL customer, preparer and reviewer complete a tax-year application
     await page.getByLabel("City").fill("Testville");
     await page.getByRole("button", { name: "Save local profile" }).click();
     await expect(page.getByText("Profile saved.")).toBeVisible();
+    // Regression: a later edit of one field keeps the rest.
+    const profile = async () => JSON.parse((await database.query<{ data_json: string }>(
+      "SELECT p.data_json::text AS data_json FROM profiles p JOIN users u ON u.id=p.user_id WHERE u.email=$1", [customer.email])).rows[0].data_json);
+    const first = await profile();
+    await page.reload();
+    await expect(page.getByLabel("City")).toHaveValue("Testville");
+    await page.getByLabel("Occupation").fill("Synthetic engineer");
+    await page.getByRole("button", { name: "Save local profile" }).click();
+    await expect(page.getByText("Profile saved.")).toBeVisible();
+    expect(await profile()).toEqual({ ...first, occupation: "Synthetic engineer" });
 
     await page.goto("/new-filing");
     await page.locator('select[name="taxYear"]').selectOption("2025");
@@ -222,8 +237,12 @@ test("PostgreSQL customer, preparer and reviewer complete a tax-year application
     await uploadInDocumentCentre(page, "Other supporting document", file("receipt.jpg", jpeg, "image/jpeg"));
     const saved = await documents(filingId);
     expect(saved.map((item) => item.category)).toEqual(["W-2", "W-2", "1099", "Other supporting document"]);
-    expect(storedFiles("objects")).toEqual(expect.arrayContaining(saved.map((item) => item.object_name)));
-    expect(storedFiles("quarantine")).toEqual([]);
+    expect(await storedFiles("documents")).toEqual(expect.arrayContaining(saved.map((item) => item.object_name)));
+    expect(await storedFiles("quarantine")).toEqual([]);
+    for (const item of saved) expect(createHash("sha256").update(await readObject(item.object_name)).digest("hex")).toBe(item.sha256);
+    // The storage service itself refuses anyone without a credential.
+    expect((await fetch(objectUrl(saved[0].object_name))).status).toBe(403);
+    expect(fs.existsSync(path.join(testDataDirectory, "private-documents-postgres"))).toBe(false);
     firstW2 = saved[0].id;
     const fetched = await download(customer, firstW2);
     expect(fetched).toMatchObject({ status: 200, sha256: saved[0].sha256 });
@@ -234,14 +253,21 @@ test("PostgreSQL customer, preparer and reviewer complete a tax-year application
   });
 
   await test.step("invalid, oversized and unauthenticated document requests are refused", async () => {
-    const before = storedFiles("objects");
+    const before = await storedFiles("documents");
     const fields = { applicationId: filingId, category: "W-2" };
     expect((await upload(customer, fields, Buffer.from("not a PDF"))).status).toBe(415);
     expect((await upload(customer, fields, Buffer.from("MZ synthetic"), "application/x-msdownload")).status).toBe(415);
     expect((await upload(customer, fields, pdf("mismatch"), "image/png")).status).toBe(415);
     expect((await upload(customer, fields, Buffer.alloc(10 * 1024 * 1024 + 1, 0x20))).status).toBe(413);
     expect((await upload(customer, { applicationId: filingId, category: "Prepared return" }, pdf("forged"))).status).toBe(403);
-    expect(storedFiles("objects")).toEqual(before);
+    expect(await storedFiles("documents")).toEqual(before);
+
+    // Real ClamAV detection through the application, not a fixture.
+    const infected = await upload(customer, fields, eicarPdf());
+    expect(infected.status).toBe(422);
+    expect(await storedFiles("documents")).toEqual(before);
+    expect(await storedFiles("quarantine")).toEqual([]);
+    expect((await database.query("SELECT 1 FROM audit_logs WHERE action='document.upload_rejected_infected' AND target_id=$1", [filingId])).rowCount).toBe(1);
     await anonymous.page.goto("/login");
     expect((await download(anonymous, firstW2)).status).toBe(401);
     expect((await upload(anonymous, fields, pdf("anonymous"))).status).toBe(401);
@@ -446,6 +472,47 @@ test("PostgreSQL customer, preparer and reviewer complete a tax-year application
     await page.screenshot({ path: screenshot("customer-review-receipt"), fullPage: true });
   });
 
+  let correctedReturn = "";
+  await test.step("21. the administrator reopens the return and the corrected version is reviewed again", async () => {
+    await openFiling(admin, filingId);
+    await admin.page.getByLabel("Reason for reopening").fill("Synthetic correction after acknowledgement.");
+    await admin.page.getByRole("button", { name: "Reopen return" }).click();
+    await expect.poll(() => filingState(filingId)).toBe("In Preparation");
+    await openFiling(preparer, filingId);
+    correctedReturn = await uploadReturn(preparer, filingId, "v4");
+    await setStatus(preparer, filingId, "Ready for Quality Review");
+    // The acknowledged version stays available; the new one is hidden until approved.
+    expect((await download(customer, finalReturn)).status).toBe(200);
+    expect((await download(customer, correctedReturn)).status).toBe(404);
+    await approveReturn(reviewer, filingId, correctedReturn);
+    await customer.page.goto("/filing-review");
+    await customer.page.getByRole("button", { name: "Acknowledge receipt of review copy" }).click();
+    await expect(customer.page.getByText("Version 4 · Review receipt recorded")).toBeVisible();
+    await customer.page.screenshot({ path: screenshot("object-corrected-return"), fullPage: true });
+  });
+
+  await test.step("storage outage fails closed, and files survive application and storage restarts", async () => {
+    const files = await storedFiles("documents");
+    await restart(browser, { S3_ENDPOINT: "http://127.0.0.1:1" });
+    expect((await download(customer, correctedReturn)).status).toBe(503);
+    expect((await upload(preparer, { applicationId: filingId, category: "Prepared return" }, pdf("outage"))).status).not.toBe(201);
+    const health = await (await fetch("http://localhost:3101/api/health")).json();
+    expect(health.documentStorage).toEqual({ kind: "s3", available: false });
+    expect((await fetch("http://localhost:3101/api/health?readiness=1")).status).toBe(503);
+    expect(fs.existsSync(path.join(testDataDirectory, "private-documents-postgres"))).toBe(false);
+
+    execFileSync("docker", ["restart", "protaxfiler-object-storage"], { stdio: "ignore" });
+    await expect.poll(() => fetch(`${process.env.S3_ENDPOINT}/healthz`).then((response) => response.status, () => 0), { timeout: 90_000 }).toBe(200);
+    await restart(browser);
+    await expect.poll(async () => (await download(customer, correctedReturn)).status, { timeout: 60_000 }).toBe(200);
+    expect(await storedFiles("documents")).toEqual(files);
+    for (const item of (await documents(filingId)).filter((row) => row.id === correctedReturn || row.id === replacementW2)) {
+      expect((await download(admin, item.id)).sha256).toBe(item.sha256);
+    }
+    const ready = await (await fetch("http://localhost:3101/api/health?readiness=1")).json();
+    expect(ready.checks).toMatchObject({ documentStorage: true, objectStorageSelected: true, managedStorageApproval: false });
+  });
+
   await test.step("another customer cannot reach these documents, even across their own tax years", async () => {
     await register(otherCustomer);
     const create = async (taxYear: number) => (await workflow(otherCustomer, "filing.create", { taxYear, filingType: "Original return", filingScope: "Federal" })).body.filingId as string;
@@ -462,14 +529,14 @@ test("PostgreSQL customer, preparer and reviewer complete a tax-year application
     expect((await api(otherCustomer, `/api/workflows?resource=documents&applicationId=${prior}`)).body.documents).toEqual([]);
 
     // Concurrent replacement of the same version: one winner, no orphaned file.
-    const before = storedFiles("objects").length;
+    const before = (await storedFiles("documents")).length;
     const replace = { applicationId: current, category: "W-2", replaceDocumentId: own };
     const results = await Promise.all([upload(otherCustomer, replace, pdf("race one")), upload(otherCustomer, replace, pdf("race two"))]);
     expect(results.map((result) => result.status).sort()).toEqual([201, 409]);
-    expect(storedFiles("objects").length).toBe(before + 1);
+    expect((await storedFiles("documents")).length).toBe(before + 1);
 
     await test.step("a database failure during upload leaves no file and no record", async () => {
-      const files = storedFiles("objects");
+      const files = await storedFiles("documents");
       const rows = (await documents(current)).length;
       await database.query("CREATE OR REPLACE FUNCTION e2e_fail_documents() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'synthetic database failure'; END $$");
       await database.query("CREATE TRIGGER e2e_fail_documents BEFORE INSERT ON documents FOR EACH ROW EXECUTE FUNCTION e2e_fail_documents()");
@@ -479,38 +546,41 @@ test("PostgreSQL customer, preparer and reviewer complete a tax-year application
         await database.query("DROP TRIGGER e2e_fail_documents ON documents");
         await database.query("DROP FUNCTION e2e_fail_documents()");
       }
-      expect(storedFiles("objects")).toEqual(files);
-      expect(storedFiles("quarantine")).toEqual([]);
+      expect(await storedFiles("documents")).toEqual(files);
+      expect(await storedFiles("quarantine")).toEqual([]);
       expect((await documents(current)).length).toBe(rows);
     });
 
     // Fixtures, not antivirus results: they stand in for a broken scanner and for a detection.
     await test.step("scanner failure and detection fixtures block the upload and discard the quarantined file", async () => {
-      const files = storedFiles("objects");
+      const files = await storedFiles("documents");
       const rows = (await documents(current)).length;
       for (const [scanner, status] of [
         [path.join(testDataDirectory, "missing-scanner"), 503],
         // Node cannot run a PDF and exits 1, which is ClamAV's "virus found" exit code.
         [process.execPath, 422],
       ] as const) {
-        await restart(browser, { PROTAXFILER_CLAMSCAN_PATH: scanner });
+        await restart(browser, { PROTAXFILER_CLAMD_ADDRESS: "", PROTAXFILER_CLAMSCAN_PATH: scanner });
         const blocked = await upload(otherCustomer, { applicationId: current, category: "1099" }, pdf(`scanner ${status}`));
         expect(blocked.status).toBe(status);
         expect(blocked.body.error).toContain("scanner");
-        expect(storedFiles("objects")).toEqual(files);
-        expect(storedFiles("quarantine")).toEqual([]);
+        expect(await storedFiles("documents")).toEqual(files);
+        expect(await storedFiles("quarantine")).toEqual([]);
         expect((await documents(current)).length).toBe(rows);
       }
+      // A scanner daemon that cannot be reached is also a refusal.
+      await restart(browser, { PROTAXFILER_CLAMD_ADDRESS: "127.0.0.1:1" });
+      expect((await upload(otherCustomer, { applicationId: current, category: "1099" }, pdf("daemon down"))).status).toBe(503);
+      expect(await storedFiles("documents")).toEqual(files);
       await restart(browser);
     });
 
     await test.step("a modified stored file fails integrity verification", async () => {
       const target = (await documents(current)).find((item) => item.id === own)!;
-      const stored = path.join(testDataDirectory, "private-documents-postgres", "objects", target.object_name);
-      const original = fs.readFileSync(stored);
-      fs.writeFileSync(stored, pdf("tampered"));
+      const original = await readObject(target.object_name);
+      await overwriteObject(target.object_name, pdf("tampered"), await installation());
       expect((await otherCustomer.page.request.get(`/api/documents/${own}`)).status()).toBe(409);
-      fs.writeFileSync(stored, original);
+      await overwriteObject(target.object_name, original, await installation());
       expect((await download(otherCustomer, own)).status).toBe(200);
     });
   });
@@ -523,7 +593,7 @@ test("PostgreSQL customer, preparer and reviewer complete a tax-year application
     expect((await download(reviewer, finalReturn)).status).toBe(401);
   });
 
-  await test.step("21. after a restart every record is still served from PostgreSQL", async () => {
+  await test.step("22. after a restart every record is still served from PostgreSQL", async () => {
     await restart(browser);
     await customer.page.goto("/filing-review");
     await expect(customer.page.getByText("Review receipt recorded. No tax authority submission")).toBeVisible();
@@ -535,11 +605,11 @@ test("PostgreSQL customer, preparer and reviewer complete a tax-year application
     await expect(preparer.page.getByRole("region", { name: "Preparation task list" }).getByText("Reconcile synthetic wages")).toBeVisible();
 
     const count = async (sql: string) => (await database.query<{ count: number }>(`SELECT count(*)::int AS count FROM ${sql}`, [filingId])).rows[0].count;
-    expect(await count("documents WHERE application_id=$1")).toBe(8);
-    expect(await count("return_reviews WHERE application_id=$1")).toBe(5);
+    expect(await count("documents WHERE application_id=$1")).toBe(9);
+    expect(await count("return_reviews WHERE application_id=$1")).toBe(7);
     expect(await count("application_messages WHERE application_id=$1")).toBe(3);
     expect(await count("preparation_tasks WHERE application_id=$1 AND status='completed'")).toBe(2);
-    expect(await count("application_events WHERE application_id=$1 AND to_status='Customer Acknowledged Review'")).toBe(1);
+    expect(await count("application_events WHERE application_id=$1 AND to_status='Customer Acknowledged Review'")).toBe(2);
     const audited = (await database.query<{ action: string }>(
       "SELECT DISTINCT action FROM audit_logs WHERE details_json->>'applicationId'=$1 OR target_id IN (SELECT id::text FROM documents WHERE application_id=$1::uuid)", [filingId])).rows.map((row) => row.action);
     expect(audited).toEqual(expect.arrayContaining(["document.uploaded", "document.downloaded", "document.reviewed", "filing.status_changed", "customer.review_acknowledged"]));

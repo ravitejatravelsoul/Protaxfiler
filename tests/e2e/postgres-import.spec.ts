@@ -5,6 +5,8 @@ import { api, enroll, person, screenshot, signIn, type Person } from "./postgres
 import { startApplication, stopApplication, type ApplicationServer } from "./postgres-server";
 import { buildLegacyDataset, datasetFingerprint, emails, password } from "../support/legacy-fixture.mjs";
 import { createImportTarget } from "../support/import-target.mjs";
+import { deleteObject, storedObjects } from "../support/object-inspect.mjs";
+import { testStorageEnvironment } from "../../lib/object-store.mjs";
 
 test.describe.configure({ mode: "serial" });
 
@@ -16,6 +18,7 @@ let server: ApplicationServer;
 let operator: Person;
 const people = {} as Record<"maria" | "noah" | "preparer" | "reviewer" | "admin", Person>;
 let fingerprint = "";
+const installation = async () => (await rows("SELECT id FROM storage_installation"))[0].id as string;
 
 const start = () => startApplication({ DATABASE_URL: target.appUrl, PROTAXFILER_DATA_DIR: target.dataDirectory });
 const rows = async (sql: string, values: unknown[] = []) => (await target.database.query(sql, values)).rows;
@@ -71,6 +74,7 @@ async function walk(who: Person, resource: string, key: string, extra = "") {
 test.beforeAll(async ({ browser }) => {
   test.setTimeout(900_000);
   target = await createImportTarget();
+  Object.assign(target.env, testStorageEnvironment(process.env), { PROTAXFILER_CLAMD_ADDRESS: process.env.CLAMD_TEST_ADDRESS });
   address = emails(target.run);
   fixture = buildLegacyDataset({ directory: target.directory, run: target.run, operatorEmail: target.operatorEmail, bulk });
   fingerprint = datasetFingerprint(fixture);
@@ -85,6 +89,7 @@ test.beforeAll(async ({ browser }) => {
 
 test.afterAll(async () => {
   if (server) await stopApplication(server);
+  if (target) for (const key of await storedObjects(await installation())) await deleteObject(key);
   await target?.drop();
 });
 
@@ -110,6 +115,16 @@ test("an imported customer sees their profile, filings, documents, messages, ref
   const { maria } = people;
   await maria.page.goto("/profile");
   await expect(main(maria).getByRole("listitem").filter({ hasText: "Occupation" })).toContainText("Synthetic designer");
+  // Regression: editing one field of an imported profile keeps everything else.
+  const profile = async () => JSON.parse((await rows(
+    "SELECT p.data_json::text AS data_json FROM profiles p JOIN users u ON u.id=p.user_id WHERE u.email=$1", [address.maria]))[0].data_json);
+  const imported = await profile();
+  await expect(maria.page.getByLabel("Occupation")).toHaveValue("Synthetic designer");
+  await maria.page.getByLabel("City").fill("Sampleton");
+  await maria.page.getByRole("button", { name: "Save local profile" }).click();
+  await expect(maria.page.getByText("Profile saved.")).toBeVisible();
+  // The first save also records the account's own email address, which the source profile lacked.
+  expect(await profile()).toEqual({ email: address.maria, ...imported, city: "Sampleton" });
 
   await maria.page.goto("/dashboard");
   await expect(main(maria)).toContainText("2025");
@@ -257,4 +272,9 @@ test("imported records persist across an application restart, and no SQLite data
   const stored = fs.readdirSync(target.dataDirectory, { recursive: true }).map(String);
   expect(stored.filter((name) => /\.(sqlite|db)(-wal|-shm)?$/.test(name))).toEqual([]);
   expect(datasetFingerprint(fixture)).toBe(fingerprint);
+  // The imported files are in object storage, not on the local disk.
+  const documents = await rows("SELECT object_name,storage_backend FROM documents ORDER BY object_name");
+  expect(documents.every((item) => item.storage_backend === "s3")).toBe(true);
+  expect(await storedObjects(await installation())).toEqual(documents.map((item) => item.object_name));
+  expect(stored.filter((name) => name.includes("private-documents"))).toEqual([]);
 });

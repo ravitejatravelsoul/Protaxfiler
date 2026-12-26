@@ -54,7 +54,7 @@ Never use the existing local database for synthetic tests or remove it as cleanu
 
 ## PostgreSQL mode
 
-Setting `DATABASE_URL` (in `.env.local`) switches the application to PostgreSQL. Start the database with `npm run db:pg:up`, apply migrations with `npm run db:pg:migrate`, and provision the first staff account as described in [phase-5a3-status.md](./phase-5a3-status.md). Demo accounts do not exist in this mode. The workflow and its statuses are described in [phase-5a4-status.md](./phase-5a4-status.md), and the business modules in [phase-5a5-status.md](./phase-5a5-status.md). To move a synthetic SQLite dataset into PostgreSQL, see [phase-5a6-status.md](./phase-5a6-status.md).
+Setting `DATABASE_URL` (in `.env.local`) switches the application to PostgreSQL. Start the database with `npm run db:pg:up`, apply migrations with `npm run db:pg:migrate`, and provision the first staff account as described in [phase-5a3-status.md](./phase-5a3-status.md). Demo accounts do not exist in this mode. The workflow and its statuses are described in [phase-5a4-status.md](./phase-5a4-status.md), and the business modules in [phase-5a5-status.md](./phase-5a5-status.md). To move a synthetic SQLite dataset into PostgreSQL, see [phase-5a6-status.md](./phase-5a6-status.md). Private object storage for PostgreSQL-mode documents is described in [phase-5b-status.md](./phase-5b-status.md).
 
 ## Production boundary
 

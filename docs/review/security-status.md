@@ -1,6 +1,6 @@
 # Security status
 
-The statements below describe SQLite mode. PostgreSQL identity controls are in [phase-5a3-status.md](./phase-5a3-status.md); document, workflow and messaging controls, and the trust boundary, are in [phase-5a4-status.md](./phase-5a4-status.md); business-module, financial, public-form and MFA recovery controls are in [phase-5a5-status.md](./phase-5a5-status.md); data import, imported-account activation and list paging are in [phase-5a6-status.md](./phase-5a6-status.md).
+The statements below describe SQLite mode. PostgreSQL identity controls are in [phase-5a3-status.md](./phase-5a3-status.md); document, workflow and messaging controls, and the trust boundary, are in [phase-5a4-status.md](./phase-5a4-status.md); business-module, financial, public-form and MFA recovery controls are in [phase-5a5-status.md](./phase-5a5-status.md); data import, imported-account activation and list paging are in [phase-5a6-status.md](./phase-5a6-status.md). Private object storage for PostgreSQL-mode documents is described in [phase-5b-status.md](./phase-5b-status.md).
 
 ## Local protections implemented
 

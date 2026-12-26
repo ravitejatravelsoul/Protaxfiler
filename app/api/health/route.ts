@@ -1,5 +1,6 @@
 import { connection, NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
+import { documentStore } from "@/lib/document-storage";
 import { isPostgresRuntime, pgQuery } from "@/lib/postgres";
 
 export async function GET(request: NextRequest) {
@@ -10,8 +11,25 @@ export async function GET(request: NextRequest) {
         pgQuery<{ healthy: number }>("SELECT 1 AS healthy"),
         pgQuery<{ version: number | null }>("SELECT MAX(version) AS version FROM schema_migrations"),
       ]);
+      const storage = documentStore();
+      const storageAvailable = await storage.check().then(() => true, () => false);
+      if (request.nextUrl.searchParams.get("readiness") === "1") {
+        const production = process.env.NODE_ENV === "production";
+        // Production stays blocked until hosted storage and an independent review exist.
+        const ready = storageAvailable && !production;
+        return NextResponse.json({
+          status: ready ? "ready" : "not_ready",
+          checks: {
+            databaseConnectivity: true,
+            documentStorage: storageAvailable,
+            objectStorageSelected: storage.kind === "s3",
+            managedStorageApproval: false,
+          },
+        }, { status: ready ? 200 : 503, headers: { "Cache-Control": "no-store" } });
+      }
       return NextResponse.json({
         status: "ok",
+        documentStorage: { kind: storage.kind, available: storageAvailable },
         environment: "local-postgres",
         database: database.rows[0]?.healthy === 1 ? "postgresql" : "unhealthy",
         migrationVersion: migration.rows[0]?.version ?? null,

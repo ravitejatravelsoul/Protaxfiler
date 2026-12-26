@@ -1,9 +1,9 @@
-import { createHash, randomUUID } from "node:crypto";
-import fs from "node:fs";
+import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { dataDirectory } from "@/lib/db";
+import { scanAndPromote } from "@/lib/document-lifecycle.mjs";
+import { createDocumentStore, StorageConfigurationError, storageConfig } from "@/lib/object-store.mjs";
 import { isPostgresRuntime } from "@/lib/postgres";
-import { scanFile } from "@/lib/scanner.mjs";
 
 export const maximumDocumentBytes = 10 * 1024 * 1024;
 const allowedTypes = new Set(["application/pdf", "image/jpeg", "image/png"]);
@@ -40,64 +40,37 @@ export function validateDocument(bytes: Buffer, claimedType: string): string | n
   return bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff ? claimedType : null;
 }
 
-function storagePaths() {
-  // PostgreSQL and SQLite records never share a directory, so reconciliation stays safe.
-  const root = path.resolve(dataDirectory, isPostgresRuntime ? "private-documents-postgres" : "private-documents");
-  const projectRelative = path.relative(path.resolve(/*turbopackIgnore: true*/ process.cwd()), root);
-  if (projectRelative === "" || (!projectRelative.startsWith("..") && !path.isAbsolute(projectRelative))) {
-    throw new Error("Private document storage must be outside the application project directory.");
+let store: ReturnType<typeof createDocumentStore> | null = null;
+
+export function documentStore(): ReturnType<typeof createDocumentStore> {
+  if (!store) {
+    if (!isPostgresRuntime && storageConfig(process.env).kind !== "filesystem") {
+      throw new StorageConfigurationError("Object storage requires PostgreSQL mode.");
+    }
+    // PostgreSQL and SQLite records never share a directory, so reconciliation stays safe.
+    store = createDocumentStore(process.env, path.resolve(dataDirectory, isPostgresRuntime ? "private-documents-postgres" : "private-documents"));
   }
-  const quarantine = path.join(root, "quarantine");
-  const objects = path.join(root, "objects");
-  for (const directory of [root, quarantine, objects]) {
-    fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
-    if (fs.lstatSync(directory).isSymbolicLink()) throw new Error("Private document storage cannot use symbolic links.");
-  }
-  const realRoot = fs.realpathSync(root);
-  if (realRoot !== root && path.relative(realRoot, root) !== "") throw new Error("Private document storage path is invalid.");
-  return { root, quarantine, objects };
+  return store;
 }
 
-async function requireCleanScan(filePath: string): Promise<string> {
-  const result = await scanFile(filePath);
-  if (result.verdict === "clean") return result.engine;
-  throw result.verdict === "infected" ? new InfectedDocumentError() : new ScannerUnavailableError();
-}
-
-export async function quarantineAndStore(bytes: Buffer): Promise<{
+export async function quarantineAndStore(bytes: Buffer, metadata?: Record<string, string>): Promise<{
   id: string;
   objectName: string;
   sha256: string;
   scanEngine: string;
-  paths: { quarantine: string; object: string };
 }> {
-  const paths = storagePaths();
   const id = randomUUID();
   const objectName = `${id}.blob`;
-  const quarantinePath = path.join(paths.quarantine, `${id}.blob`);
-  const objectPath = path.join(paths.objects, objectName);
-  try {
-    fs.writeFileSync(quarantinePath, bytes, { flag: "wx", mode: 0o600 });
-    const scanEngine = await requireCleanScan(quarantinePath);
-    fs.renameSync(quarantinePath, objectPath);
-    return { id, objectName, sha256: createHash("sha256").update(bytes).digest("hex"), scanEngine, paths: { quarantine: quarantinePath, object: objectPath } };
-  } catch (error) {
-    fs.rmSync(quarantinePath, { force: true });
-    fs.rmSync(objectPath, { force: true });
-    throw error;
-  }
+  const result = await scanAndPromote(documentStore(), objectName, bytes, metadata);
+  if (result.verdict !== "clean") throw result.verdict === "infected" ? new InfectedDocumentError() : new ScannerUnavailableError();
+  return { id, objectName, sha256: result.sha256, scanEngine: result.engine };
 }
 
-export function readStoredDocument(objectName: string): Buffer {
-  if (!/^[0-9a-f-]{36}\.blob$/i.test(objectName)) throw new Error("Stored document key is invalid.");
-  const { objects } = storagePaths();
-  const filePath = path.resolve(objects, objectName);
-  if (path.dirname(filePath) !== objects) throw new Error("Stored document path is invalid.");
-  return fs.readFileSync(filePath);
+/** Null when the object does not exist; throws when storage cannot be reached. */
+export function readStoredDocument(objectName: string): Promise<Buffer | null> {
+  return documentStore().get("documents", objectName);
 }
 
-export function removeStoredDocument(objectName: string): void {
-  if (!/^[0-9a-f-]{36}\.blob$/i.test(objectName)) return;
-  const { objects } = storagePaths();
-  fs.rmSync(path.resolve(objects, objectName), { force: true });
+export async function removeStoredDocument(objectName: string): Promise<void> {
+  await documentStore().delete("documents", objectName);
 }

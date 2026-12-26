@@ -11,9 +11,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import Database from "better-sqlite3";
-import { scanFile } from "../lib/scanner.mjs";
+import { scanBytes } from "../lib/scanner.mjs";
 import { argument, connectLocalAdmin } from "./local-database.mjs";
 import { checkSourceSchema, planImport } from "./sqlite-import/plan.mjs";
+import { maintenanceStorage } from "./storage.mjs";
 
 const flag = (name) => process.argv.includes(`--${name}`);
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
@@ -45,7 +46,8 @@ async function main() {
   if (!/^[a-z0-9-]{3,40}$/.test(dataset)) throw new Error("--dataset must be 3 to 40 lower-case letters, digits or hyphens.");
   if (!fs.existsSync(source)) throw new Error("The source database does not exist.");
   const dryRun = flag("dry-run");
-  const targetRoot = path.resolve(process.env.PROTAXFILER_DATA_DIR ?? path.join(os.homedir(), ".protaxfiler"), "private-documents-postgres");
+  // Documents go to the adapter the application is configured to read.
+  const { root: targetRoot, store } = maintenanceStorage();
   const relative = path.relative(process.cwd(), targetRoot);
   if (relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative))) throw new Error("Private document storage must be outside the project.");
   if (path.resolve(documentsDirectory) === targetRoot) throw new Error("The source documents directory is the PostgreSQL storage directory.");
@@ -78,16 +80,10 @@ async function main() {
       };
       await repeat();
 
-      // Scans happen in quarantine inside private storage (a temporary directory for dry runs).
-      const quarantine = dryRun ? snapshot : path.join(targetRoot, "quarantine");
-      fs.mkdirSync(quarantine, { recursive: true, mode: 0o700 });
-      const scan = async (bytes) => {
-        const file = path.join(quarantine, `${randomUUID()}.blob`);
-        fs.writeFileSync(file, bytes, { flag: "wx", mode: 0o600 });
-        try { return await scanFile(file); } finally { fs.rmSync(file, { force: true }); }
-      };
+      if (!dryRun) await store.check();
 
       const batchId = randomUUID();
+      let committing = false;
       await client.query("BEGIN");
       try {
         // One import at a time, including the duplicate checks.
@@ -96,9 +92,10 @@ async function main() {
         const users = (await client.query("SELECT email,referral_code FROM users")).rows;
         const plan = await planImport(sqlite, {
           dataset, operatorId: operator.id, documentsDirectory: path.resolve(documentsDirectory), acceptLegacyPaid: flag("accept-legacy-paid-status"),
-          existing: { emails: new Set(users.map((user) => user.email)), referralCodes: new Set(users.map((user) => user.referral_code).filter(Boolean)) }, scan,
+          existing: { emails: new Set(users.map((user) => user.email)), referralCodes: new Set(users.map((user) => user.referral_code).filter(Boolean)) }, scan: scanBytes,
         });
 
+        for (const row of plan.rows.documents ?? []) row.values.storage_backend = store.kind;
         for (const table of quietTables) await client.query(`ALTER TABLE ${table} DISABLE TRIGGER USER`);
         const mapping = [];
         for (const table of order) {
@@ -115,16 +112,12 @@ async function main() {
 
         const reconciliation = await reconcile(client, plan, mapping);
         if (!dryRun) {
-          const objects = path.join(targetRoot, "objects");
-          fs.mkdirSync(objects, { recursive: true, mode: 0o700 });
+          const installation = (await client.query("SELECT id FROM storage_installation")).rows[0].id;
           for (const file of plan.files) {
-            const destination = path.join(objects, file.objectName);
-            // A killed run can leave a file behind with no database row. It is reused only if identical.
-            if (!fs.existsSync(destination)) {
-              fs.writeFileSync(destination, file.bytes, { flag: "wx", mode: 0o600 });
-              created.push(destination);
-            }
-            if (sha256(fs.readFileSync(destination)) !== file.sha256) throw new Error("A stored document does not match its source after copying.");
+            // A killed run can leave an object with no database row. It is reused only if identical.
+            if ((await store.put("documents", file.objectName, file.bytes, { installation })).created) created.push(file.objectName);
+            const stored = await store.get("documents", file.objectName);
+            if (!stored || sha256(stored) !== file.sha256) throw new Error("A stored document does not match its source after copying.");
           }
         }
         if (fingerprint(source) !== sourceHash) throw new Error("The source changed during the import.");
@@ -146,12 +139,15 @@ async function main() {
             await client.query("INSERT INTO import_id_map(batch_id,source_table,legacy_id,target_id) VALUES($1,$2,$3,$4)", [batchId, table, legacyId, targetId]);
           }
           await client.query("INSERT INTO audit_logs(actor_id,action,target_id) VALUES($1,'data.imported',$2)", [operator.id, batchId]);
+          committing = true;
           await client.query("COMMIT");
         }
         return report;
       } catch (error) {
         await client.query("ROLLBACK").catch(() => {});
-        for (const file of created) fs.rmSync(file, { force: true });
+        // A commit whose outcome is unknown keeps its files; reconciliation reports any that are unused.
+        const uncertain = committing && !(error.severity && !/^(08|57|40003)/.test(error.code ?? ""));
+        if (!uncertain) for (const name of created) await store.delete("documents", name).catch(() => {});
         if (!dryRun) {
           await client.query(`INSERT INTO import_batches(id,dataset,source_sha256,status,operator_id,report) VALUES($1,$2,$3,'failed',$4,$5)`,
             [batchId, dataset, sourceHash, operator.id, JSON.stringify({ error: error.message })]).catch(() => {});

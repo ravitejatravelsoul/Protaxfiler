@@ -5,6 +5,7 @@ import { AuthorizationError, getActor, recordAudit, requireRole, revokeUserSessi
 import { db } from "@/lib/db";
 import { createNotification } from "@/lib/notifications";
 import { isPostgresRuntime } from "@/lib/postgres";
+import { mergeProfile } from "@/lib/profile";
 import { createPostgresLead } from "@/lib/pg-business";
 import { getPostgresWorkflow, postPostgresWorkflow } from "@/lib/pg-workflows";
 
@@ -51,7 +52,7 @@ export async function GET(request: NextRequest) {
       requireRole(actor, [...customerRoles]);
       if (resource === "profile") {
         const profile = db.prepare("SELECT data_json,updated_at FROM profiles WHERE user_id=?").get(actor.id);
-        return NextResponse.json({ profile: profile ?? null });
+        return NextResponse.json({ profile: profile ?? null, account: { name: actor.name, email: actor.email } });
       }
       if (resource === "invoices") {
         const invoices = db.prepare("SELECT id,application_id,amount_cents,description,status,created_at FROM invoices WHERE customer_id=? ORDER BY created_at DESC LIMIT 100")
@@ -343,31 +344,18 @@ export async function POST(request: NextRequest) {
     switch (action) {
       case "profile.update": {
         requireRole(actor, [...customerRoles]);
-        const firstName = text(data, "firstName", 80);
-        const lastName = text(data, "lastName", 80);
-        const email = text(data, "email", 254);
-        const phone = text(data, "phone", 40);
-        const occupation = text(data, "occupation", 120);
-        const address = text(data, "address", 180) ?? "";
-        const city = text(data, "city", 100) ?? "";
-        const state = text(data, "state", 80) ?? "";
-        const postalCode = text(data, "postalCode", 20) ?? "";
-        if (!firstName || !lastName || !email || !z.string().email().safeParse(email).success) {
-          return NextResponse.json({ error: "First name, last name, and a valid email are required." }, { status: 400 });
-        }
-        if (email.toLowerCase() !== actor.email.toLowerCase()) {
-          return NextResponse.json({ error: "Email changes require a separate verified account-email flow." }, { status: 409 });
-        }
-        const current = db.prepare("SELECT data_json FROM profiles WHERE user_id=?").get(actor.id) as { data_json: string } | undefined;
-        const profile = current ? JSON.parse(current.data_json) as Record<string, unknown> : {};
-        const updated = { ...profile, firstName, lastName, phone: phone ?? "", occupation: occupation ?? "", address, city, state, postalCode };
-        const save = db.transaction(() => {
-          db.prepare("UPDATE users SET name=? WHERE id=?").run(`${firstName} ${lastName}`, actor.id);
+        let refused: { status: number; error: string } | null = null;
+        db.transaction(() => {
+          const current = db.prepare("SELECT data_json FROM profiles WHERE user_id=?").get(actor.id) as { data_json: string } | undefined;
+          const merged = mergeProfile(current ? JSON.parse(current.data_json) as Record<string, unknown> : {}, data, actor);
+          if ("error" in merged) { refused = merged; return; }
+          db.prepare("UPDATE users SET name=? WHERE id=?").run(merged.name, actor.id);
           db.prepare("INSERT INTO profiles (user_id,data_json) VALUES (?,?) ON CONFLICT(user_id) DO UPDATE SET data_json=excluded.data_json,updated_at=CURRENT_TIMESTAMP")
-            .run(actor.id, JSON.stringify(updated));
+            .run(actor.id, JSON.stringify(merged.profile));
           recordAudit(actor.id, "profile.updated", actor.id);
-        });
-        save();
+        })();
+        const rejection = refused as { status: number; error: string } | null;
+        if (rejection) return NextResponse.json({ error: rejection.error }, { status: rejection.status });
         return NextResponse.json({ ok: true, message: "Profile saved." });
       }
       case "filing.create": {
