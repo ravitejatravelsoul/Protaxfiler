@@ -21,7 +21,9 @@ decision. The SQLite demo copies the profile into the filing when it is created.
 - Questionnaire: four steps; changes are saved when moving between steps. Read-only after submission.
 - Documents: checklist from the questionnaire answers, requests to act on, upload, history.
 - Return review: progress through preparation, quality review, your review and receipt.
-- Support, invoices and referrals: status indicators, empty and loading states, shared form styling.
+- Invoices: summary figures, next step, settlement progress, breakdown and ledger table per invoice.
+- Referrals: next step and a three-stage indicator on each sign-up.
+- Support: plain next-step text, status indicators, shared form styling.
 
 ## Appointment contact names
 

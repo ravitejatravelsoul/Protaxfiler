@@ -20,6 +20,15 @@ type Data = {
   ledgerPagination: PageInfo;
 };
 
+// Where a sign-up stands on the way to credit: how far along (of 3) and what that means.
+const stages: Record<string, { step: number; text: string }> = {
+  pending: { step: 1, text: "Signed up. Waiting for the qualifying step." },
+  qualified: { step: 2, text: "Qualified. Waiting for company review." },
+  approved: { step: 3, text: "Approved. Credit was added to your ledger." },
+  rejected: { step: 0, text: "Not approved. No credit was added." },
+  reversed: { step: 0, text: "Reversed. The credit was taken back." },
+};
+
 const events: Record<string, string> = {
   account_verified: "the referred person verifies their account",
   return_acknowledged: "the referred person acknowledges a reviewed return",
@@ -41,7 +50,15 @@ export default function ReferralPanel() {
           <div key={name} className="bg-white p-4"><p className="text-sm font-semibold text-slate-600">{name}</p><p className="display mt-1 text-2xl font-semibold" data-testid={name === "Available" ? "credit-balance" : `credit-${name.toLowerCase()}`}>{money(cents)}</p></div>
         ))}
       </section>
-      <p className="text-sm text-slate-700">Referral credit is not cash, a payment method, or a tax credit. <Link href="/payments" className="font-semibold text-brand-800 underline">Apply it to an invoice</Link>.</p>
+      <section aria-label="Your next step" className={panel}>
+        <h2 className={heading}>Your next step</h2>
+        <p className="mt-2 text-sm text-slate-700">
+          {data.balanceCents > 0 ? <>You have {money(data.balanceCents)} of credit ready. <Link href="/payments" className="font-semibold text-brand-800 underline">Apply it to an invoice</Link>.</>
+            : !data.conditions ? "No campaign is open, so there is nothing to do right now."
+              : data.pagination.total ? "Your sign-ups are listed below with where each one stands." : "Share your link to invite someone."}
+        </p>
+        <p className="mt-2 text-xs text-slate-600">Referral credit is not cash, a payment method, or a tax credit.</p>
+      </section>
       <section id="conditions" aria-label="Eligibility and conditions" className={`${panel} scroll-mt-24`}>
         <h2 className={heading}>Eligibility and conditions</h2>
         {data.conditions ? <>
@@ -57,7 +74,16 @@ export default function ReferralPanel() {
       </section>
       <section id="signups" className={`${panel} scroll-mt-24`}>
         <h2 className={heading}>Referral status history</h2>
-        {!data.referrals.length ? <div className="mt-3"><Empty>No referred sign-ups yet.</Empty></div> : <ul className="mt-3 divide-y divide-navy/5">{data.referrals.map((item) => <li key={item.id} className="flex flex-wrap justify-between gap-2 py-2 text-sm"><span>{item.referred_name} · {formatTime(item.created_at)}</span><StatusBadge status={item.status} /></li>)}</ul>}
+        {!data.referrals.length ? <div className="mt-3"><Empty>No referred sign-ups yet.</Empty></div> : <ul className="mt-3 divide-y divide-navy/5">{data.referrals.map((item) => {
+          const stage = stages[item.status];
+          return (
+            <li key={item.id} className="py-3 text-sm">
+              <div className="flex flex-wrap justify-between gap-2"><span className="font-semibold text-navy">{item.referred_name} · {formatTime(item.created_at)}</span><StatusBadge status={item.status} /></div>
+              {stage && <p className="mt-1 text-slate-600">{stage.step ? `Step ${stage.step} of 3 · ` : ""}{stage.text}</p>}
+              {stage && stage.step > 0 && <div aria-hidden="true" className="mt-2 grid max-w-xs grid-cols-3 gap-1">{[1, 2, 3].map((step) => <span key={step} className={`h-1.5 rounded ${step <= stage.step ? "bg-brand-600" : "bg-slate-200"}`} />)}</div>}
+            </li>
+          );
+        })}</ul>}
         <Pager info={data.pagination} onPage={setPage} label="Sign-up" />
       </section>
       <section id="ledger" className={`${panel} scroll-mt-24`}>
