@@ -170,7 +170,7 @@ Local scans used Microsoft Defender. CI uses ClamAV.
 
 ## Hosted CI
 
-Recorded after the push.
+[Run 51875475724](https://github.com/ravitejatravelsoul/Protaxfiler/actions/runs/51875475724) on `a48f97a` passed both jobs: `validate` (lint, Node tests, SQLite browser tests, build, audit) and `postgres` (migrations, integration, import and upgrade, and browser tests with ClamAV).
 
 ## Screenshots
 
