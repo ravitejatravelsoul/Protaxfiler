@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import MessageCenter from "@/components/MessageCenter";
+import Pager, { SearchBox, type PageInfo } from "@/components/Pager";
 import type { UserRole } from "@/lib/auth";
 
 type FilingSummary = {
@@ -28,6 +29,9 @@ export default function StaffWorkflowPanel({ role }: { role: UserRole }) {
   const isAdmin = role === "administrator" || role === "super_administrator";
   const [applications, setApplications] = useState<FilingSummary[]>([]);
   const [applicationId, setApplicationId] = useState("");
+  const [queuePage, setQueuePage] = useState(1);
+  const [queueSearch, setQueueSearch] = useState("");
+  const [queueInfo, setQueueInfo] = useState<PageInfo | null>(null);
   const [application, setApplication] = useState<ApplicationDetails | null>(null);
   const [household, setHousehold] = useState<HouseholdRow[]>([]);
   const [history, setHistory] = useState<HistoryRow[]>([]);
@@ -55,14 +59,20 @@ export default function StaffWorkflowPanel({ role }: { role: UserRole }) {
   const [reopenReason, setReopenReason] = useState("");
   const [checklistVerified, setChecklistVerified] = useState(false);
 
-  const loadQueue = useCallback(async () => {
-    const response = await fetch("/api/workflows?resource=queue", { cache: "no-store" });
+  const fetchQueue = useCallback(async (include: string) => {
+    const parameters = new URLSearchParams({ resource: "queue", page: String(queuePage), q: queueSearch, include });
+    const response = await fetch(`/api/workflows?${parameters}`, { cache: "no-store" });
     const result = await response.json();
     if (!response.ok) throw new Error(result.error ?? "Could not load assigned applications.");
-    const rows = (result.applications ?? []) as FilingSummary[];
+    return { rows: (result.applications ?? []) as FilingSummary[], info: (result.pagination ?? null) as PageInfo | null };
+  }, [queuePage, queueSearch]);
+
+  const loadQueue = useCallback(async () => {
+    const { rows, info } = await fetchQueue(applicationId);
     setApplications(rows);
+    setQueueInfo(info);
     if (!rows.some((item) => item.id === applicationId)) setApplicationId(rows[0]?.id ?? "");
-  }, [applicationId]);
+  }, [applicationId, fetchQueue]);
 
   const loadSelected = useCallback(async () => {
     if (!applicationId) {
@@ -92,20 +102,19 @@ export default function StaffWorkflowPanel({ role }: { role: UserRole }) {
 
   useEffect(() => {
     let active = true;
-    fetch("/api/workflows?resource=queue", { cache: "no-store" }).then(async (response) => {
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error ?? "Could not load assigned applications.");
+    // Reports and the customer directory link straight to one filing.
+    const linked = new URLSearchParams(window.location.search).get("applicationId") ?? "";
+    const include = queuePage === 1 && !queueSearch ? linked : "";
+    fetchQueue(include).then(({ rows, info }) => {
       if (!active) return;
-      const rows = (result.applications ?? []) as FilingSummary[];
       setApplications(rows);
-      // Reports and the customer directory link straight to one filing.
-      const linked = new URLSearchParams(window.location.search).get("applicationId");
-      setApplicationId(rows.find((item) => item.id === linked)?.id ?? rows[0]?.id ?? "");
+      setQueueInfo(info);
+      setApplicationId(rows.find((item) => item.id === include)?.id ?? rows[0]?.id ?? "");
     }).catch((reason: unknown) => {
       if (active) setError(reason instanceof Error ? reason.message : "Could not load the queue.");
     });
     return () => { active = false; };
-  }, []);
+  }, [fetchQueue, queuePage, queueSearch]);
 
   useEffect(() => {
     if (!applicationId) return;
@@ -201,6 +210,7 @@ export default function StaffWorkflowPanel({ role }: { role: UserRole }) {
     <div className="mt-7 space-y-5">
       <section className="rounded-xl border border-slate-200 bg-white p-5 md:p-6">
         <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-bold text-[#102a43]">Assigned tax applications</h2><p className="mt-1 text-sm text-slate-600">Only your assigned preparer/reviewer applications are available here.</p></div><button type="button" onClick={() => void loadQueue()} className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold">Refresh queue</button></div>
+        {queueInfo && <div className="mt-4"><SearchBox label="Find an application (customer or tax year)" onSearch={(value) => { setQueueSearch(value); setQueuePage(1); }} /></div>}
         {applications.length === 0 ? <p className="mt-4 rounded-lg bg-slate-50 p-4 text-sm text-slate-600">No applications are currently assigned to this workspace.</p> : (
           <label className="mt-4 block text-sm font-semibold text-slate-700">Application
             <select value={applicationId} onChange={(event) => setApplicationId(event.target.value)} className="mt-2 h-11 w-full rounded-lg border border-slate-300 bg-white px-3">
@@ -208,6 +218,7 @@ export default function StaffWorkflowPanel({ role }: { role: UserRole }) {
             </select>
           </label>
         )}
+        <Pager info={queueInfo} onPage={setQueuePage} label="Application" />
       </section>
 
       {application && (

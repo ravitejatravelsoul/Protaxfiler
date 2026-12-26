@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useState } from "react";
+import Pager, { type PageInfo } from "@/components/Pager";
 import { card, Feedback, heading, input, label, money, useWorkflow } from "@/components/pg/shared";
 
 type Count = { status: string; count: number };
@@ -18,12 +19,14 @@ type Data = {
     notifications: Array<{ category: string; total: number; unread: number }>;
   };
   filings: Array<{ id: string; customer_name: string; tax_year: number; filing_type: string; status: string }>;
+  pagination: PageInfo | null;
 };
 
 export default function AdminReports() {
   const [taxYear, setTaxYear] = useState("");
   const [status, setStatus] = useState("");
-  const { data, error } = useWorkflow<Data>(`resource=reports&taxYear=${taxYear}&status=${encodeURIComponent(status)}`);
+  const [page, setPage] = useState(1);
+  const { data, error } = useWorkflow<Data>(`resource=reports&taxYear=${taxYear}&status=${encodeURIComponent(status)}&page=${page}`);
   if (!data) return <div className="mt-7"><Feedback error={error} message="" />{!error && <p className="text-sm text-slate-600">Loading reports…</p>}</div>;
   const metrics = data.metrics;
   const cards = [
@@ -48,11 +51,11 @@ export default function AdminReports() {
       <section className={card}>
         <h2 className={heading}>Filing report</h2>
         <div className="mt-3 grid gap-3 sm:grid-cols-2">
-          <label className={label}>Tax year<select value={taxYear} onChange={(event) => setTaxYear(event.target.value)} className={input}><option value="">All years</option>{["2026", "2025", "2024", "2023", "2022"].map((item) => <option key={item}>{item}</option>)}</select></label>
-          <label className={label}>Filing status<select value={status} onChange={(event) => setStatus(event.target.value)} className={input}><option value="">All statuses</option>{[...new Set(metrics.filingStatuses.map((item) => item.status).concat(status ? [status] : []))].map((item) => <option key={item}>{item}</option>)}</select></label>
+          <label className={label}>Tax year<select value={taxYear} onChange={(event) => { setTaxYear(event.target.value); setPage(1); }} className={input}><option value="">All years</option>{["2026", "2025", "2024", "2023", "2022"].map((item) => <option key={item}>{item}</option>)}</select></label>
+          <label className={label}>Filing status<select value={status} onChange={(event) => { setStatus(event.target.value); setPage(1); }} className={input}><option value="">All statuses</option>{[...new Set(metrics.filingStatuses.map((item) => item.status).concat(status ? [status] : []))].map((item) => <option key={item}>{item}</option>)}</select></label>
         </div>
-        <ul className="mt-3 divide-y divide-slate-100">{metrics.filingStatuses.map((item) => <li key={`${item.tax_year}-${item.status}`} className="flex justify-between gap-3 py-2 text-sm"><button type="button" onClick={() => { setTaxYear(String(item.tax_year)); setStatus(item.status); }} className="font-semibold text-blue-800 underline">{item.tax_year} · {item.status}</button><strong>{item.count}</strong></li>)}</ul>
-        {data.filings.length > 0 && <div className="mt-4"><h3 className="text-sm font-bold text-slate-700">Matching filings</h3><ul className="mt-2 space-y-1 text-sm">{data.filings.map((item) => <li key={item.id}><Link href={`/admin?applicationId=${item.id}`} className="text-blue-800 underline">{item.customer_name} · {item.tax_year} {item.filing_type} · {item.status}</Link></li>)}</ul></div>}
+        <ul className="mt-3 divide-y divide-slate-100">{metrics.filingStatuses.map((item) => <li key={`${item.tax_year}-${item.status}`} className="flex justify-between gap-3 py-2 text-sm"><button type="button" onClick={() => { setTaxYear(String(item.tax_year)); setStatus(item.status); setPage(1); }} className="font-semibold text-blue-800 underline">{item.tax_year} · {item.status}</button><strong>{item.count}</strong></li>)}</ul>
+        {data.filings.length > 0 && <div className="mt-4"><h3 className="text-sm font-bold text-slate-700">Matching filings</h3><ul className="mt-2 space-y-1 text-sm">{data.filings.map((item) => <li key={item.id}><Link href={`/admin?applicationId=${item.id}`} className="text-blue-800 underline">{item.customer_name} · {item.tax_year} {item.filing_type} · {item.status}</Link></li>)}</ul><Pager info={data.pagination} onPage={setPage} label="Filing report" /></div>}
       </section>
       <div className="grid gap-5 md:grid-cols-2">
         {list("Staff workload", "/staff", metrics.staffWorkload.map((item) => [`${item.name} · ${item.role.replaceAll("_", " ")}`, item.assigned_applications]), "No preparers or reviewers yet.")}

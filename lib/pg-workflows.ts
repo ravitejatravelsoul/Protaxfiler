@@ -78,6 +78,10 @@ export async function postPostgresWorkflow(actor: Actor, raw: unknown, origin: s
   if (isFilingAction(action)) return postPostgresFilingAction(actor, action, data);
   if (isBusinessAction(action)) return postPostgresBusinessAction(actor, action, data, origin);
   if (action === "document.upload") return NextResponse.json({ error: "Upload files through /api/documents." }, { status: 400 });
+  if (action === "referral.redeem") {
+    // Credit is only spendable against a specific invoice, so the ledger entry and the balance move together.
+    return NextResponse.json({ error: "Apply referral credit to a specific invoice from the billing page (invoice.redeem-credit)." }, { status: 410 });
+  }
   if (actor.role !== "customer") return unsupported();
   try {
     if (action === "profile.update") {

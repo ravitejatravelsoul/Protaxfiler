@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import Pager, { SearchBox, type PageInfo } from "@/components/Pager";
 import type { UserRole } from "@/lib/auth";
 
 type Staff = { id: string; name: string; email: string; role: UserRole; is_active: number | boolean; assigned_applications: number; mfa_enabled?: boolean };
@@ -9,19 +10,24 @@ export default function AdminStaffPanel({ actorRole }: { actorRole: UserRole }) 
   const [staff, setStaff] = useState<Staff[]>([]);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
+  const [page, setPage] = useState(1);
+  const [search, setSearch] = useState("");
+  const [info, setInfo] = useState<PageInfo | null>(null);
   const [management, setManagement] = useState({ actorId: "seed-current-user", managementEnabled: false, invitationsEnabled: false });
 
   const load = useCallback(async () => {
-    const response = await fetch("/api/workflows?resource=staff", { cache: "no-store" });
+    const parameters = new URLSearchParams({ resource: "staff", page: String(page), q: search });
+    const response = await fetch(`/api/workflows?${parameters}`, { cache: "no-store" });
     const result = await response.json();
     if (!response.ok) throw new Error(result.error ?? "Could not load staff accounts.");
     setStaff(result.staff ?? []);
+    setInfo(result.pagination ?? null);
     setManagement({
       actorId: result.actorId ?? "seed-current-user",
       managementEnabled: result.managementEnabled === true,
       invitationsEnabled: result.invitationsEnabled === true,
     });
-  }, []);
+  }, [page, search]);
 
   useEffect(() => {
     void Promise.resolve().then(load).catch((reason: unknown) => setError(reason instanceof Error ? reason.message : "Could not load staff."));
@@ -51,7 +57,8 @@ export default function AdminStaffPanel({ actorRole }: { actorRole: UserRole }) 
   return (
     <section className="mt-7 rounded-xl border border-slate-200 bg-white p-5 md:p-6">
       <div><h2 className="font-bold text-[#102a43]">Staff accounts and access</h2><p className="mt-1 text-sm text-slate-600">Manage active staff roles and access. Administrators cannot grant administrator or super-administrator privileges.</p></div>
-      {!staff.length && <p className="mt-4 text-sm text-slate-600">No staff accounts exist.</p>}
+      {info && <div className="mt-4"><SearchBox label="Search staff" onSearch={(value) => { setSearch(value); setPage(1); }} /></div>}
+      {!staff.length && <p className="mt-4 text-sm text-slate-600">{search ? "No staff accounts match this search." : "No staff accounts exist."}</p>}
       <ul className="mt-4 divide-y divide-slate-100">{staff.map((person) => {
         const canEdit = person.id !== management.actorId && (management.managementEnabled || person.role !== "super_administrator") && (actorRole === "super_administrator" || !["administrator", "super_administrator"].includes(person.role));
         return <li key={person.id} className="flex flex-wrap items-center justify-between gap-4 py-4">
@@ -65,6 +72,7 @@ export default function AdminStaffPanel({ actorRole }: { actorRole: UserRole }) 
           </div>
         </li>;
       })}</ul>
+      <Pager info={info} onPage={setPage} label="Staff" />
       {management.invitationsEnabled ? <form onSubmit={invite} className="mt-4 flex flex-wrap items-end gap-3 border-t border-slate-100 pt-4">
         <label className="text-sm font-semibold text-slate-700">Invite email<input name="email" type="email" maxLength={254} required className="mt-2 block h-10 rounded-lg border border-slate-300 px-3"/></label>
         <label className="text-sm font-semibold text-slate-700">Invite role<select name="role" className="mt-2 block h-10 rounded-lg border border-slate-300 bg-white px-2"><option value="tax_preparer">Tax preparer</option><option value="tax_reviewer">Tax reviewer</option>{actorRole === "super_administrator" && <><option value="administrator">Administrator</option><option value="super_administrator">Super-administrator</option></>}</select></label>

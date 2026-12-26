@@ -1,4 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
+import { paginate, pageRequest, pagination } from "@/lib/pg-pagination";
 import { NextRequest, NextResponse } from "next/server";
 import type { PoolClient } from "pg";
 import { z } from "zod";
@@ -295,6 +296,35 @@ export async function invoicesFor(client: PoolClient, customerId: string | null)
   }));
 }
 
+// Status is derived from the ledger, so it can be filtered and paged in the database.
+const invoiceList = `SELECT * FROM (
+  SELECT i.id,i.customer_id,i.customer_name,i.application_id,i.description,i.created_at,i.cancelled_at,i.cancel_reason,
+    COALESCE(sum(e.amount_cents) FILTER (WHERE e.kind IN ('charge','adjustment','discount')),0)::float8 AS amount_cents,
+    COALESCE(-sum(e.amount_cents) FILTER (WHERE e.kind IN ('payment','payment_reversal')),0)::float8 AS paid_cents,
+    COALESCE(-sum(e.amount_cents) FILTER (WHERE e.kind IN ('credit_applied','credit_reversal')),0)::float8 AS credit_cents,
+    COALESCE(sum(e.amount_cents),0)::float8 AS balance_cents,
+    CASE WHEN i.cancelled_at IS NOT NULL THEN 'void' WHEN COALESCE(sum(e.amount_cents),0)=0 THEN 'paid'
+      WHEN COALESCE(sum(e.amount_cents) FILTER (WHERE e.kind IN ('payment','payment_reversal','credit_applied','credit_reversal')),0)<0 THEN 'partially_paid'
+      ELSE 'outstanding' END AS status
+  FROM invoices i JOIN invoice_entries e ON e.invoice_id=i.id
+  WHERE $1='' OR strpos(lower(i.description||' '||i.customer_name),lower($1))>0
+  GROUP BY i.id) listed WHERE $2='' OR status=$2`;
+
+async function invoicePage(client: PoolClient, query: (key: string) => string) {
+  const request = pageRequest(query, { created: "created_at", balance: "balance_cents", customer: "customer_name" }, "created");
+  const values = [query("q"), query("status")];
+  const page = await paginate(client, request, invoiceList, values);
+  const entries = (await client.query(`SELECT e.id,e.invoice_id,e.kind,e.amount_cents::float8 AS amount_cents,e.description,e.created_at
+    FROM invoice_entries e WHERE e.invoice_id=ANY($1::uuid[]) ORDER BY e.created_at,e.id`, [page.rows.map((row) => row.id)])).rows;
+  // Totals cover every match, not only the visible page.
+  const outstanding = (await client.query(`SELECT COALESCE(sum(balance_cents),0)::float8 AS cents FROM (${invoiceList}) totals WHERE status<>'void'`, values)).rows[0].cents;
+  return {
+    invoices: page.rows.map((invoice) => ({ ...invoice, entries: entries.filter((entry) => entry.invoice_id === invoice.id) })),
+    pagination: page.pagination,
+    outstandingCents: outstanding as number,
+  };
+}
+
 const adminResources = ["leads", "referral-admin", "reports", "audit", "content", "mfa-recovery", "customer"];
 const customerResources = ["referrals"];
 const businessResources = [...adminResources, ...customerResources, "support", "notifications", "invoices"];
@@ -327,54 +357,72 @@ async function read(client: PoolClient, actor: Actor, resource: string, query: (
   const admin = actor.role === "administrator" || actor.role === "super_administrator";
   switch (resource) {
     case "support": {
-      const supportRequests = await rows(`SELECT id,customer_id,customer_name,subject,body,status,category,priority,
-          assigned_staff_id,created_at,resolved_at FROM support_requests
-        ORDER BY CASE priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,created_at DESC LIMIT 200`);
+      const request = pageRequest(query, { priority: "priority_rank", created: "created_at", status: "status" }, "priority");
+      // Priority reads urgent first; ties show the newest case.
+      if (request.sort === "priority") request.orderBy = `priority_rank ${request.dir === "asc" ? "DESC" : "ASC"}, created_at DESC, id`;
+      const page = await paginate(client, request, `SELECT id,customer_id,customer_name,subject,body,status,category,priority,
+          assigned_staff_id,created_at,resolved_at,
+          CASE priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END AS priority_rank
+        FROM support_requests WHERE ($1='' OR strpos(lower(subject||' '||customer_name),lower($1))>0) AND ($2='' OR status=$2)`,
+      [query("q"), query("status")]);
       const replies = await rows(`SELECT id,request_id,author_id,author_name,visibility,body,created_at
-        FROM support_messages WHERE request_id=ANY($1::uuid[]) ORDER BY created_at`, [supportRequests.map((item) => item.id)]);
-      return { supportRequests, replies };
+        FROM support_messages WHERE request_id=ANY($1::uuid[]) ORDER BY created_at`, [page.rows.map((item) => item.id)]);
+      return { supportRequests: page.rows, replies, pagination: page.pagination };
     }
     case "notifications": {
-      const notifications = await rows(`SELECT id,category,title,message,href,read_at,created_at
-        FROM user_notifications ORDER BY created_at DESC LIMIT 100`);
+      const page = await paginate(client, pageRequest(query, { created: "created_at" }, "created"),
+        `SELECT id,category,title,message,href,read_at,created_at FROM user_notifications
+          WHERE ($1='' OR category=$1) AND ($2<>'1' OR read_at IS NULL)`, [query("category"), query("unread")]);
       const unread = await rows("SELECT count(*)::int AS count FROM user_notifications WHERE read_at IS NULL");
       const preferences = await rows("SELECT category,enabled FROM notification_preferences ORDER BY category");
-      return { notifications, unreadCount: unread[0].count, preferences, appointments: actor.role !== "customer" };
+      return { notifications: page.rows, pagination: page.pagination, unreadCount: unread[0].count, preferences, appointments: actor.role !== "customer" };
     }
     case "invoices": {
-      const invoices = await invoicesFor(client, null);
+      const page = await invoicePage(client, query);
+      // Customers see their own balance even when a page is empty; administrators only those on the page.
       const creditBalances = await rows(`SELECT user_id,sum(amount_cents)::float8 AS balance_cents
-        FROM referral_ledger GROUP BY user_id`);
+        FROM referral_ledger WHERE $1::uuid[] IS NULL OR user_id=ANY($1::uuid[]) GROUP BY user_id`,
+      [admin ? [...new Set(page.invoices.map((item) => item.customer_id))] : null]);
       return {
-        invoices,
+        ...page,
         creditBalances: Object.fromEntries(creditBalances.map((row) => [row.user_id, row.balance_cents])),
-        customers: admin ? await rows("SELECT id,name,email FROM users WHERE role='customer' AND is_active ORDER BY created_at DESC LIMIT 500") : [],
+        customers: admin ? await rows(`SELECT id,name,email FROM users WHERE role='customer' AND is_active
+          AND ($1='' OR strpos(lower(name||' '||email),lower($1))>0) ORDER BY created_at DESC,id LIMIT 50`, [query("customerQuery")]) : [],
         paymentProviders: { enabled: false },
       };
     }
     case "referrals": {
       const own = await rows("SELECT referral_code FROM users WHERE id=$1", [actor.id]);
-      const referrals = await rows("SELECT id,referred_name,status,created_at FROM referrals ORDER BY created_at DESC LIMIT 200");
-      const ledger = await rows(`SELECT id,kind,amount_cents::float8 AS amount_cents,note,created_at
-        FROM referral_ledger ORDER BY created_at DESC,id LIMIT 200`);
+      const referrals = await paginate(client, pageRequest(query, { created: "created_at", status: "status" }, "created"),
+        "SELECT id,referred_name,status,created_at FROM referrals");
+      const ledger = await paginate(client, pageRequest((key) => (key === "page" ? query("ledgerPage") : ""), { created: "created_at" }, "created"),
+        "SELECT id,kind,amount_cents::float8 AS amount_cents,note,created_at FROM referral_ledger");
       const balance = await rows("SELECT COALESCE(sum(amount_cents),0)::float8 AS cents FROM referral_ledger");
-      return { referralCode: own[0]?.referral_code ?? null, referrals, ledger, balanceCents: balance[0].cents };
+      return { referralCode: own[0]?.referral_code ?? null, referrals: referrals.rows, pagination: referrals.pagination,
+        ledger: ledger.rows, ledgerPagination: ledger.pagination, balanceCents: balance[0].cents };
     }
-    case "referral-admin": return {
-      campaigns: await rows(`SELECT id,name,terms,reward_type,reward_value,qualifying_event,max_rewards,enabled,created_at
-        FROM referral_campaigns ORDER BY created_at DESC LIMIT 100`),
-      referrals: await rows(`SELECT r.id,r.status,r.referrer_name,r.referred_name,c.name AS campaign_name,c.qualifying_event,r.created_at
-        FROM referrals r JOIN referral_campaigns c ON c.id=r.campaign_id ORDER BY r.created_at DESC LIMIT 200`),
-      rewardsAllowed: localEmailWorkflowsEnabled(),
-    };
-    case "leads": {
-      const leads = await rows(`SELECT l.id,l.name,l.email,l.phone,l.service,l.note,l.status,l.created_at,
-          l.assigned_staff_id,s.name AS assigned_staff_name,s.email AS assigned_staff_email
-        FROM leads l LEFT JOIN users s ON s.id=l.assigned_staff_id
-        WHERE $1='' OR l.status=$1 ORDER BY l.created_at DESC LIMIT 200`, [query("status")]);
-      const ids = leads.map((lead) => lead.id);
+    case "referral-admin": {
+      const page = await paginate(client, pageRequest(query, { created: "created_at", referrer: "referrer_name", status: "status" }, "created"),
+        `SELECT r.id,r.status,r.referrer_name,r.referred_name,c.name AS campaign_name,c.qualifying_event,r.created_at
+          FROM referrals r JOIN referral_campaigns c ON c.id=r.campaign_id
+          WHERE ($1='' OR strpos(lower(r.referrer_name||' '||r.referred_name),lower($1))>0) AND ($2='' OR r.status=$2)`,
+        [query("q"), query("status")]);
       return {
-        leads,
+        campaigns: await rows(`SELECT id,name,terms,reward_type,reward_value,qualifying_event,max_rewards,enabled,created_at
+          FROM referral_campaigns ORDER BY created_at DESC,id LIMIT 100`),
+        referrals: page.rows, pagination: page.pagination,
+        rewardsAllowed: localEmailWorkflowsEnabled(),
+      };
+    }
+    case "leads": {
+      const page = await paginate(client, pageRequest(query, { created: "created_at", name: "name", status: "status" }, "created"),
+        `SELECT l.id,l.name,l.email,l.phone,l.service,l.note,l.status,l.created_at,
+            l.assigned_staff_id,s.name AS assigned_staff_name,s.email AS assigned_staff_email
+          FROM leads l LEFT JOIN users s ON s.id=l.assigned_staff_id
+          WHERE ($1='' OR l.status=$1) AND ($2='' OR strpos(lower(l.name||' '||l.email),lower($2))>0)`, [query("status"), query("q")]);
+      const ids = page.rows.map((lead) => lead.id);
+      return {
+        leads: page.rows, pagination: page.pagination,
         appointments: await rows(`SELECT id,lead_id,status,timezone,
             to_char(starts_at AT TIME ZONE timezone,'YYYY-MM-DD HH24:MI') AS local_time,
             (EXTRACT(epoch FROM ends_at-starts_at)/60)::int AS minutes
@@ -389,8 +437,13 @@ async function read(client: PoolClient, actor: Actor, resource: string, query: (
     };
     case "audit": {
       const date = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value)) ? value : null;
-      return { events: await rows("SELECT * FROM app_audit_history($1,$2,$3,$4)",
-        [query("action"), query("actor"), date(query("from")), date(query("to"))]) };
+      const request = pageRequest(query, { time: "id" }, "time");
+      const found = await rows("SELECT * FROM app_audit_page($1,$2,$3,$4,$5,$6,$7)", [query("action"), query("actor"), date(query("from")),
+        date(query("to")), request.pageSize, (request.page - 1) * request.pageSize, request.dir === "asc"]);
+      return {
+        events: found.filter((row) => row.id !== null).map(({ total, ...event }) => (void total, event)),
+        pagination: pagination(request, Number(found[0]?.total ?? 0)),
+      };
     }
     case "mfa-recovery": return {
       policy: (await rows("SELECT version,methods,approved_by,approved_at FROM identity_verification_policies WHERE retired_at IS NULL"))[0] ?? null,
@@ -434,6 +487,10 @@ async function report(client: PoolClient, query: (key: string) => string) {
       (SELECT count(*) FROM support_requests WHERE status NOT IN ('resolved','closed'))::int AS "openSupport",
       (SELECT COALESCE(-sum(amount_cents),0) FROM invoice_entries WHERE kind IN ('payment','payment_reversal'))::float8 AS "revenueCollectedCents",
       (SELECT COALESCE(sum(amount_cents),0) FROM invoice_entries)::float8 AS "accountsReceivableCents"`))[0];
+  const filings = year === null && !status ? null : await paginate(client, pageRequest(query, { updated: "updated_at", customer: "customer_name" }, "updated"),
+    `SELECT a.id,c.customer_name,a.tax_year,a.filing_type,a.status,a.updated_at
+      FROM applications a JOIN app_filing_contacts() c ON c.application_id=a.id
+      WHERE ($1::int IS NULL OR a.tax_year=$1) AND ($2='' OR a.status=$2)`, [year, status]);
   return {
     metrics: {
       ...totals,
@@ -456,8 +513,7 @@ async function report(client: PoolClient, query: (key: string) => string) {
         HAVING sum(e.amount_cents)>0 ORDER BY 3 DESC LIMIT 100`),
       notifications: await rows("SELECT * FROM app_notification_stats()"),
     },
-    filings: year === null && !status ? [] : await rows(`SELECT a.id,c.customer_name,a.tax_year,a.filing_type,a.status
-      FROM applications a JOIN app_filing_contacts() c ON c.application_id=a.id
-      WHERE ($1::int IS NULL OR a.tax_year=$1) AND ($2='' OR a.status=$2) ORDER BY a.updated_at DESC LIMIT 200`, [year, status]),
+    filings: filings?.rows ?? [],
+    pagination: filings?.pagination ?? null,
   };
 }

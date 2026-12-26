@@ -101,6 +101,8 @@ No earlier run on this branch had started a job, because GitHub rejected the wor
 
 ## Limitations
 
+The list caps, the missing data transfer and the replaced action below are addressed in [phase-5a6-status.md](./phase-5a6-status.md).
+
 - Lists are capped (for example 200 invoices or leads, 500 audit events) and have no paging.
 - Appointments are managed by staff; customers cannot book or change them.
 - The SQLite customer action `referral.redeem` is replaced by `invoice.redeem-credit`.

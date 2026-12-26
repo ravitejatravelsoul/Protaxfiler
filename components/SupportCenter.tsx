@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import Pager, { SearchBox, type PageInfo } from "@/components/Pager";
 import type { UserRole } from "@/lib/auth";
 import { formatTime } from "@/lib/format-time";
 
@@ -35,17 +36,23 @@ export default function SupportCenter({ role }: { role: UserRole }) {
   const [internal, setInternal] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
+  // Only PostgreSQL pages this list; SQLite responses carry no pagination.
+  const [page, setPage] = useState(1);
+  const [search, setSearch] = useState("");
+  const [info, setInfo] = useState<PageInfo | null>(null);
   const selected = cases.find((item) => item.id === selectedId);
 
   const refresh = useCallback(async () => {
-    const response = await fetch("/api/workflows?resource=support", { cache: "no-store" });
+    const parameters = new URLSearchParams({ resource: "support", page: String(page), q: search });
+    const response = await fetch(`/api/workflows?${parameters}`, { cache: "no-store" });
     const result = await response.json();
     if (!response.ok) throw new Error(result.error ?? "Could not load support cases.");
     const rows = (result.supportRequests ?? []) as SupportCase[];
     setCases(rows);
+    setInfo(result.pagination ?? null);
     setReplies((result.replies ?? []) as Reply[]);
     setSelectedId((current) => rows.some((item) => item.id === current) ? current : rows[0]?.id ?? "");
-  }, []);
+  }, [page, search]);
 
   useEffect(() => {
     void Promise.resolve().then(refresh).catch((reason: unknown) => setError(reason instanceof Error ? reason.message : "Could not load support cases."));
@@ -74,7 +81,7 @@ export default function SupportCenter({ role }: { role: UserRole }) {
   async function createCase(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const ok = await submit("support.create", { subject, category, message: body });
-    if (ok) { setSubject(""); setBody(""); }
+    if (ok) { setSubject(""); setBody(""); setPage(1); }
   }
 
   async function sendReply(event: React.FormEvent<HTMLFormElement>) {
@@ -101,6 +108,7 @@ export default function SupportCenter({ role }: { role: UserRole }) {
       <section className="grid gap-5 lg:grid-cols-[minmax(250px,.7fr)_minmax(0,1.3fr)]">
         <div className="rounded-xl border border-slate-200 bg-white p-4">
           <h2 className="font-bold text-[#102a43]">{customer ? "Your support cases" : "Support queue"}</h2>
+          {info && <div className="mt-3"><SearchBox label="Search cases" onSearch={(value) => { setSearch(value); setPage(1); }} /></div>}
           {!cases.length && <p className="mt-4 text-sm text-slate-600">No support cases are available.</p>}
           <ul className="mt-3 space-y-2">{cases.map((item) => (
             <li key={item.id}><button type="button" onClick={() => { setSelectedId(item.id); setStatus(item.status); setPriority(item.priority); }} className={`w-full rounded-lg border p-3 text-left ${selectedId === item.id ? "border-blue-300 bg-blue-50" : "border-slate-100 hover:bg-slate-50"}`}>
@@ -108,6 +116,7 @@ export default function SupportCenter({ role }: { role: UserRole }) {
               <span className="mt-1 block text-xs text-slate-600">{item.customer_name ? `${item.customer_name} · ` : ""}{item.category} · {item.priority} · {item.status}</span>
             </button></li>
           ))}</ul>
+          <Pager info={info} onPage={setPage} label="Support case" />
         </div>
         <div className="rounded-xl border border-slate-200 bg-white p-5">
           {selected ? <>

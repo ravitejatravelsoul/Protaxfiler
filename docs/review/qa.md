@@ -32,7 +32,7 @@ The homepage redesign, mobile navigation, referral workflows, CRM/lead intake, a
 
 ## PostgreSQL mode
 
-PostgreSQL commands, counts and scanner evidence are recorded per phase; the latest is [phase-5a5-status.md](./phase-5a5-status.md).
+PostgreSQL commands, counts and scanner evidence are recorded per phase; the latest is [phase-5a6-status.md](./phase-5a6-status.md).
 
 ## CI investigation
 

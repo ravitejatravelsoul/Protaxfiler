@@ -302,7 +302,8 @@ test("C: website inquiry to customer, and a support case from opening to reopeni
   await lead.getByText("History and internal notes").click();
   await admin.page.screenshot({ path: screenshot("crm-lead"), fullPage: true });
 
-  const subject = "Synthetic document question";
+  // Unique per run: a reused local test database still holds earlier cases.
+  const subject = `Synthetic document question ${Date.now()}`;
   await customer.page.goto("/help");
   await customer.page.getByLabel("Subject").fill(subject);
   await customer.page.getByLabel("How can we help?").fill("Where do I upload a synthetic form?");

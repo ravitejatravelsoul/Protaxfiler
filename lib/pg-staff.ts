@@ -1,4 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
+import { paginate, pageRequest } from "@/lib/pg-pagination";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { createSessionToken, hashPassword, type Actor } from "@/lib/auth";
@@ -33,16 +34,26 @@ export async function getPostgresStaffWorkflow(actor: Actor, resource: string | 
   if (actor.role === "customer" || ((resource === "staff" || resource === "customers") && !isAdmin(actor))) {
     return NextResponse.json({ error: "You are not authorized to perform this action." }, { status: 403 });
   }
+  const query = (key: string) => request.nextUrl.searchParams.get(key)?.trim().slice(0, 100) ?? "";
   if (resource === "queue") {
-    const applications = await withPgActor(actor.id, async (client) => {
-      const result = await client.query(`SELECT a.id,a.customer_id,c.customer_name,a.tax_year,a.filing_type,a.status,
-          a.assigned_preparer_id,a.assigned_reviewer_id,a.submitted_at
-        FROM applications a JOIN app_filing_contacts() c ON c.application_id=a.id
-        ORDER BY a.updated_at DESC LIMIT 300`);
-      const unread = new Map((await conversationSummaries(client, actor)).map((item) => [item.id, item.unread]));
-      return result.rows.map((row) => ({ ...row, unread: unread.get(row.id) ?? 0 }));
+    // A deep link from a report or customer record stays selectable even when it is on another page.
+    const included = z.string().uuid().safeParse(query("include"));
+    const data = await withPgActor(actor.id, async (client) => {
+      const list = `SELECT a.id,a.customer_id,c.customer_name,a.tax_year,a.filing_type,a.status,
+          a.assigned_preparer_id,a.assigned_reviewer_id,a.submitted_at,a.updated_at
+        FROM applications a JOIN app_filing_contacts() c ON c.application_id=a.id`;
+      const page = await paginate(client,
+        pageRequest(query, { updated: "updated_at", customer: "customer_name", year: "tax_year", status: "status" }, "updated"),
+        `${list} WHERE ($1='' OR strpos(lower(c.customer_name||' '||a.tax_year::text),lower($1))>0) AND ($2='' OR a.status=$2)`,
+        [query("q"), query("status")]);
+      const rows = page.rows;
+      if (included.success && !rows.some((row) => row.id === included.data)) {
+        rows.push(...(await client.query(`${list} WHERE a.id=$1`, [included.data])).rows);
+      }
+      const unread = new Map((await conversationSummaries(client, actor, rows.map((row) => row.id))).map((item) => [item.id, item.unread]));
+      return { applications: rows.map((row) => ({ ...row, unread: unread.get(row.id) ?? 0 })), pagination: page.pagination };
     });
-    return NextResponse.json({ applications, tasks: [], postgres: true });
+    return NextResponse.json({ ...data, tasks: [], postgres: true });
   }
   if (resource === "application") {
     const applicationId = z.string().uuid().safeParse(request.nextUrl.searchParams.get("applicationId"));
@@ -64,25 +75,26 @@ export async function getPostgresStaffWorkflow(actor: Actor, resource: string | 
       : NextResponse.json({ error: "Filing not found or not assigned to you." }, { status: 404 });
   }
   if (resource === "customers") {
-    const customers = await withPgActor(actor.id, async (client) => {
-      const result = await client.query(`SELECT u.id,u.name,u.email,u.is_active,
+    const page = await withPgActor(actor.id, (client) => paginate(client,
+      pageRequest(query, { created: "created_at", name: "name", email: "email" }, "created"),
+      `SELECT u.id,u.name,u.email,u.is_active,u.created_at,
           (SELECT count(*)::int FROM applications a WHERE a.customer_id=u.id) AS filing_count,
           latest.tax_year AS latest_tax_year,latest.status AS latest_status
         FROM users u LEFT JOIN LATERAL (
           SELECT tax_year,status FROM applications a WHERE a.customer_id=u.id ORDER BY updated_at DESC LIMIT 1
         ) latest ON true
-        WHERE u.role='customer' ORDER BY latest.tax_year IS NULL,u.name LIMIT 500`);
-      return result.rows;
-    });
-    return NextResponse.json({ customers });
+        WHERE u.role='customer' AND ($1='' OR strpos(lower(u.name||' '||u.email),lower($1))>0)
+          AND ($2='' OR u.is_active=($2='active'))`, [query("q"), query("status")]));
+    return NextResponse.json({ customers: page.rows, pagination: page.pagination });
   }
   if (resource === "staff") {
-    const staff = await withPgActor(actor.id, async (client) => {
-      const result = await client.query(`SELECT id,name,email,role,is_active,
-        assigned_applications::int AS assigned_applications,mfa_enabled FROM app_staff_directory()`);
-      return result.rows;
-    });
-    return NextResponse.json({ staff, actorId: actor.id, managementEnabled: true, invitationsEnabled: localEmailWorkflowsEnabled() });
+    const page = await withPgActor(actor.id, (client) => paginate(client,
+      pageRequest(query, { created: "created_at", name: "name", email: "email", role: "role" }, "created"),
+      `SELECT d.id,d.name,d.email,d.role,d.is_active,d.assigned_applications::int AS assigned_applications,d.mfa_enabled,u.created_at
+        FROM app_staff_directory() d JOIN users u ON u.id=d.id
+        WHERE ($1='' OR strpos(lower(d.name||' '||d.email),lower($1))>0) AND ($2='' OR d.role=$2) AND ($3='' OR d.is_active=($3='active'))`,
+      [query("q"), query("role"), query("status")]));
+    return NextResponse.json({ staff: page.rows, pagination: page.pagination, actorId: actor.id, managementEnabled: true, invitationsEnabled: localEmailWorkflowsEnabled() });
   }
   return unsupported();
 }

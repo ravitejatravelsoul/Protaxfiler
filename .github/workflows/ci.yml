@@ -108,6 +108,8 @@ jobs:
       - run: npm run db:pg:migrate
       - run: npm run db:pg:migrate:test
       - run: npm run test:postgres
+      # Creates and drops its own throwaway databases: transfer, rollback, reconciliation and upgrade.
+      - run: npm run test:import
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e:postgres
       - name: Upload PostgreSQL browser evidence

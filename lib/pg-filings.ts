@@ -150,15 +150,15 @@ export async function getPostgresFilingResource(actor: Actor, resource: string |
 }
 
 /** One row per filing the actor can see, with the number of messages not yet read. */
-export async function conversationSummaries(client: PoolClient, actor: Actor) {
+export async function conversationSummaries(client: PoolClient, actor: Actor, filingIds: string[] | null = null) {
   const result = await client.query<{ id: string; tax_year: number; filing_type: string; status: string; assigned: boolean; unread: number }>(
     `SELECT a.id,a.tax_year,a.filing_type,a.status,(a.assigned_preparer_id IS NOT NULL) AS assigned,
         (count(m.id) FILTER (WHERE m.sender_id<>$1 AND (r.last_read_at IS NULL OR m.created_at>r.last_read_at)))::int AS unread
       FROM applications a
       LEFT JOIN application_messages m ON m.application_id=a.id
       LEFT JOIN message_reads r ON r.application_id=a.id AND r.user_id=$1
-      WHERE $2 OR a.customer_id=$1
+      WHERE ($2 OR a.customer_id=$1) AND ($3::uuid[] IS NULL OR a.id=ANY($3::uuid[]))
       GROUP BY a.id ORDER BY a.tax_year DESC,a.created_at DESC LIMIT 300`,
-    [actor.id, actor.role !== "customer"]);
+    [actor.id, actor.role !== "customer", filingIds]);
   return result.rows;
 }

@@ -17,6 +17,8 @@
     "db:pg:provision-staff": "node --env-file=.env.local scripts/provision-local-staff.mjs",
     "dev:mail": "node --env-file=.env.local scripts/show-local-mail.mjs",
     "test:postgres": "node --env-file=.env.local --test tests/postgres.integration.mjs tests/postgres-identity.integration.mjs tests/postgres-workflow.integration.mjs tests/postgres-business.integration.mjs",
+    "db:import-sqlite": "node --env-file=.env.local scripts/import-sqlite.mjs",
+    "test:import": "node --env-file=.env.local --test tests/sqlite-import.integration.mjs tests/postgres-upgrade.integration.mjs",
     "test:e2e:postgres": "node --env-file=.env.local ./node_modules/@playwright/test/cli.js test --config=playwright.postgres.config.ts"
   },
   "dependencies": {

@@ -1,10 +1,9 @@
-import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { dataDirectory } from "@/lib/db";
 import { isPostgresRuntime } from "@/lib/postgres";
-import { scannerConfirmedClean, scannerDetectedThreat } from "@/lib/scanner-verdict.mjs";
+import { scanFile } from "@/lib/scanner.mjs";
 
 export const maximumDocumentBytes = 10 * 1024 * 1024;
 const allowedTypes = new Set(["application/pdf", "image/jpeg", "image/png"]);
@@ -59,54 +58,10 @@ function storagePaths() {
   return { root, quarantine, objects };
 }
 
-function runScanner(command: string, args: string[]): Promise<{ exitCode: number; output: string }> {
-  return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { windowsHide: true, shell: false, stdio: ["ignore", "pipe", "pipe"] });
-    let output = "";
-    let failed = false;
-    const timeout = setTimeout(() => {
-      failed = true;
-      child.kill();
-    }, 60_000);
-    const append = (chunk: Buffer) => {
-      if (output.length >= 128_000) return;
-      output += chunk.toString("utf8", 0, Math.min(chunk.length, 128_000 - output.length));
-    };
-    child.stdout.on("data", append);
-    child.stderr.on("data", append);
-    child.once("error", (error) => {
-      clearTimeout(timeout);
-      reject(error);
-    });
-    child.once("close", (code) => {
-      clearTimeout(timeout);
-      if (failed) reject(new Error("Malware scan timed out."));
-      else resolve({ exitCode: code ?? -1, output });
-    });
-  });
-}
-
-async function scanFile(filePath: string): Promise<string> {
-  const configuredClam = process.env.PROTAXFILER_CLAMSCAN_PATH;
-  const defenderPath = path.join(process.env.ProgramFiles ?? "C:\\Program Files", "Windows Defender", "MpCmdRun.exe");
-  const command = configuredClam ?? (process.platform === "win32" && fs.existsSync(defenderPath) ? defenderPath : null);
-  if (!command) throw new ScannerUnavailableError();
-  let result: { exitCode: number; output: string };
-  try {
-    result = configuredClam
-      // The clean verdict requires the "Infected files: 0" summary line.
-      ? await runScanner(command, [filePath])
-      : await runScanner(command, ["-Scan", "-ScanType", "3", "-File", filePath, "-DisableRemediation", "-ReturnHR"]);
-  } catch {
-    throw new ScannerUnavailableError();
-  }
-  if (scannerDetectedThreat(result.exitCode, result.output)) {
-    throw new InfectedDocumentError();
-  }
-  if (!scannerConfirmedClean(configuredClam ? "ClamAV" : "Microsoft Defender", result.exitCode, result.output)) {
-    throw new ScannerUnavailableError();
-  }
-  return configuredClam ? "ClamAV" : "Microsoft Defender";
+async function requireCleanScan(filePath: string): Promise<string> {
+  const result = await scanFile(filePath);
+  if (result.verdict === "clean") return result.engine;
+  throw result.verdict === "infected" ? new InfectedDocumentError() : new ScannerUnavailableError();
 }
 
 export async function quarantineAndStore(bytes: Buffer): Promise<{
@@ -123,7 +78,7 @@ export async function quarantineAndStore(bytes: Buffer): Promise<{
   const objectPath = path.join(paths.objects, objectName);
   try {
     fs.writeFileSync(quarantinePath, bytes, { flag: "wx", mode: 0o600 });
-    const scanEngine = await scanFile(quarantinePath);
+    const scanEngine = await requireCleanScan(quarantinePath);
     fs.renameSync(quarantinePath, objectPath);
     return { id, objectName, sha256: createHash("sha256").update(bytes).digest("hex"), scanEngine, paths: { quarantine: quarantinePath, object: objectPath } };
   } catch (error) {

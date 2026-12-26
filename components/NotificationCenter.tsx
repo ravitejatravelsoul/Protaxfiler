@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
+import Pager, { type PageInfo } from "@/components/Pager";
 import { formatTime } from "@/lib/format-time";
 
 type Notification = {
@@ -23,15 +24,20 @@ export default function NotificationCenter() {
   const [message, setMessage] = useState("");
   // PostgreSQL accounts also choose appointment alerts.
   const [extra, setExtra] = useState<string[]>([]);
+  const [page, setPage] = useState(1);
+  const [filter, setFilter] = useState("");
+  const [info, setInfo] = useState<PageInfo | null>(null);
 
   const refresh = useCallback(async () => {
-    const response = await fetch("/api/workflows?resource=notifications", { cache: "no-store" });
+    const parameters = new URLSearchParams({ resource: "notifications", page: String(page), category: filter });
+    const response = await fetch(`/api/workflows?${parameters}`, { cache: "no-store" });
     const result = await response.json();
     if (!response.ok) throw new Error(result.error ?? "Could not load notifications.");
     setNotifications(result.notifications ?? []);
+    setInfo(result.pagination ?? null);
     setExtra(result.appointments ? ["appointments"] : []);
     setPreferences(Object.fromEntries((result.preferences ?? []).map((item: { category: string; enabled: number }) => [item.category, Boolean(item.enabled)])));
-  }, []);
+  }, [page, filter]);
 
   useEffect(() => {
     void Promise.resolve().then(refresh).catch((reason: unknown) => setError(reason instanceof Error ? reason.message : "Could not load notifications."));
@@ -62,6 +68,7 @@ export default function NotificationCenter() {
           <div><h2 className="font-bold text-[#102a43]">Notification inbox</h2><p className="mt-1 text-sm text-slate-600">Private, in-app updates only. No email is sent.</p></div>
           <button type="button" onClick={() => void mutate("notification.read-all", {})} className="rounded-lg border border-blue-200 px-3 py-2 text-sm font-semibold text-blue-800">Mark all read</button>
         </div>
+        {info && <label className="mt-3 block text-sm font-semibold text-slate-700">Category<select value={filter} onChange={(event) => { setFilter(event.target.value); setPage(1); }} className="ml-2 h-10 rounded-lg border border-slate-300 bg-white px-2 font-normal"><option value="">All categories</option>{[...categories, ...extra].map((item) => <option key={item}>{item}</option>)}</select></label>}
         {!notifications.length && <p className="mt-5 rounded-lg bg-slate-50 p-4 text-sm text-slate-600">You are all caught up. New application, document, message, support, billing, or referral updates will appear here.</p>}
         <ul className="mt-4 divide-y divide-slate-100">
           {notifications.map((item) => (
@@ -81,6 +88,7 @@ export default function NotificationCenter() {
             </li>
           ))}
         </ul>
+        <Pager info={info} onPage={setPage} label="Notification" />
       </section>
       <section className="rounded-xl border border-slate-200 bg-white p-5 md:p-6">
         <h2 className="font-bold text-[#102a43]">In-app notification preferences</h2>

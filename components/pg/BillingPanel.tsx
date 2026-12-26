@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Pager, { SearchBox, type PageInfo } from "@/components/Pager";
 import { formatTime } from "@/lib/format-time";
 import { card, danger, Feedback, heading, input, label, money, primary, secondary, toCents, useWorkflow } from "@/components/pg/shared";
 
@@ -9,11 +10,15 @@ type Invoice = {
   id: string; customer_id: string; customer_name: string; description: string; status: string; created_at: string;
   amount_cents: number; paid_cents: number; credit_cents: number; balance_cents: number; cancel_reason: string | null; entries: Entry[];
 };
-type Data = { invoices: Invoice[]; creditBalances: Record<string, number>; customers: Array<{ id: string; name: string; email: string }> };
+type Data = { invoices: Invoice[]; creditBalances: Record<string, number>; customers: Array<{ id: string; name: string; email: string }>; pagination: PageInfo; outstandingCents: number };
 
 export default function BillingPanel({ admin }: { admin: boolean }) {
-  const { data, error, message, busy, post, setError } = useWorkflow<Data>("resource=invoices");
   const [filter, setFilter] = useState("");
+  const [search, setSearch] = useState("");
+  const [customerQuery, setCustomerQuery] = useState("");
+  const [page, setPage] = useState(1);
+  const { data, error, message, busy, post, setError } = useWorkflow<Data>(
+    `resource=invoices&page=${page}&status=${filter}&q=${encodeURIComponent(search)}&customerQuery=${encodeURIComponent(customerQuery)}`);
 
   /** Each submission carries its own identifier, so a retried request is recorded once. */
   async function submit(event: React.FormEvent<HTMLFormElement>, action: string, extra: Record<string, string> = {}) {
@@ -30,14 +35,14 @@ export default function BillingPanel({ admin }: { admin: boolean }) {
   }
 
   if (!data) return <div className="mt-7"><Feedback error={error} message="" />{!error && <p className="text-sm text-slate-600">Loading invoices…</p>}</div>;
-  const invoices = data.invoices.filter((item) => !filter || item.status === filter);
-  const outstanding = invoices.filter((item) => item.status !== "void").reduce((sum, item) => sum + item.balance_cents, 0);
+  const invoices = data.invoices;
   const ownCredit = Object.values(data.creditBalances)[0] ?? 0;
 
   return (
     <div className="mt-7 space-y-5">
       <Feedback error={error} message={message} />
       <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">Online payment is disabled: no payment provider is connected. Payments shown here are manual test records; no money moves.</p>
+      {admin && <SearchBox label="Find a customer to invoice" onSearch={setCustomerQuery} />}
       {admin && (
         <form onSubmit={(event) => void submit(event, "invoice.create")} className={card}>
           <h2 className={heading}>Create an invoice</h2>
@@ -56,12 +61,13 @@ export default function BillingPanel({ admin }: { admin: boolean }) {
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
             <h2 className={heading}>{admin ? "Invoices and balances" : "Invoice history"}</h2>
-            <p className="mt-1 text-sm text-slate-600">Outstanding total · <strong data-testid="outstanding-total">{money(outstanding)}</strong>{!admin && <> · Available referral credit · <strong>{money(ownCredit)}</strong></>}</p>
+            <p className="mt-1 text-sm text-slate-600">Outstanding total · <strong data-testid="outstanding-total">{money(data.outstandingCents)}</strong>{!admin && <> · Available referral credit · <strong>{money(ownCredit)}</strong></>}</p>
           </div>
-          <label className={label}>Show<select value={filter} onChange={(event) => setFilter(event.target.value)} className={input}>
+          <label className={label}>Show<select value={filter} onChange={(event) => { setFilter(event.target.value); setPage(1); }} className={input}>
             <option value="">All invoices</option><option value="outstanding">Outstanding</option><option value="partially_paid">Partially paid</option><option value="paid">Paid</option><option value="void">Cancelled</option>
           </select></label>
         </div>
+        <div className="mt-3"><SearchBox label="Search invoices" onSearch={(value) => { setSearch(value); setPage(1); }} /></div>
         {!invoices.length && <p className="mt-4 text-sm text-slate-600">No invoices to show.</p>}
         <ul className="mt-4 space-y-4">{invoices.map((invoice) => {
           const credit = data.creditBalances[invoice.customer_id] ?? 0;
@@ -103,6 +109,7 @@ export default function BillingPanel({ admin }: { admin: boolean }) {
             </li>
           );
         })}</ul>
+        <Pager info={data.pagination} onPage={setPage} label="Invoice" />
       </section>
     </div>
   );

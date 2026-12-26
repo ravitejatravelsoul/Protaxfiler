@@ -4,7 +4,7 @@ This status describes the local development implementation. It is not a producti
 
 Phase 4 changes and the current deployment decision are recorded in [phase-4-status.md](./phase-4-status.md). The Phase 3 items below remain the baseline; Phase 4 additionally implements local notification preferences/inbox, support case triage/replies, admin customer/staff/report/audit views, one-time MFA recovery codes, timezone-aware lead appointment conflict checks, and a fail-closed health/readiness endpoint.
 
-PostgreSQL mode covers the business modules as of Phase 5A.5; see [phase-5a5-status.md](./phase-5a5-status.md). The lists below describe the SQLite baseline.
+PostgreSQL mode covers the business modules as of Phase 5A.5 and can import synthetic SQLite datasets as of Phase 5A.6; see [phase-5a5-status.md](./phase-5a5-status.md) and [phase-5a6-status.md](./phase-5a6-status.md). The lists below describe the SQLite baseline.
 
 ## Implemented and verified locally
 

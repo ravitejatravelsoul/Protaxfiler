@@ -1,19 +1,22 @@
 "use client";
 
 import { useState } from "react";
+import Pager, { SearchBox, type PageInfo } from "@/components/Pager";
 import { formatTime } from "@/lib/format-time";
 import { area, card, danger, Feedback, heading, input, label, secondary, useWorkflow } from "@/components/pg/shared";
 
 type Lead = { id: string; name: string; email: string; phone: string; service: string; note: string; status: string; created_at: string; assigned_staff_name: string | null; assigned_staff_email: string | null };
 type Appointment = { id: string; lead_id: string; status: string; timezone: string; local_time: string; minutes: number };
 type Event = { id: string; lead_id: string; event_type: string; note: string; created_at: string; actor_name: string | null };
-type Data = { leads: Lead[]; appointments: Appointment[]; events: Event[] };
+type Data = { leads: Lead[]; appointments: Appointment[]; events: Event[]; pagination: PageInfo };
 
 const statuses = ["New", "Contacted", "Qualified", "Closed"];
 
 export default function CrmPanel() {
   const [filter, setFilter] = useState("");
-  const { data, error, message, busy, post } = useWorkflow<Data>(`resource=leads&status=${encodeURIComponent(filter)}`);
+  const [search, setSearch] = useState("");
+  const [page, setPage] = useState(1);
+  const { data, error, message, busy, post } = useWorkflow<Data>(`resource=leads&page=${page}&status=${encodeURIComponent(filter)}&q=${encodeURIComponent(search)}`);
 
   function values(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -23,10 +26,11 @@ export default function CrmPanel() {
   return (
     <div className="mt-7 space-y-5">
       <Feedback error={error} message={message} />
-      <section className={card}>
-        <label className={label}>Lead status filter<select value={filter} onChange={(event) => setFilter(event.target.value)} className={input}>
+      <section className={`${card} space-y-3`}>
+        <label className={label}>Lead status filter<select value={filter} onChange={(event) => { setFilter(event.target.value); setPage(1); }} className={input}>
           <option value="">All leads</option>{[...statuses, "Converted"].map((item) => <option key={item}>{item}</option>)}
         </select></label>
+        <SearchBox label="Search leads" onSearch={(value) => { setSearch(value); setPage(1); }} />
       </section>
       {data && !data.leads.length && <p className={`${card} text-sm text-slate-600`}>No leads match.</p>}
       {data?.leads.map((lead) => {
@@ -69,6 +73,7 @@ export default function CrmPanel() {
           </section>
         );
       })}
+      <Pager info={data?.pagination} onPage={setPage} label="Lead" />
     </div>
   );
 }
