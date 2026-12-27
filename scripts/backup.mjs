@@ -1,6 +1,8 @@
 // Encrypted, consistent backup of a local PostgreSQL database and its private documents.
 //
 //   node --env-file=.env.local scripts/backup.mjs keys --out <key file>
+//   node --env-file=.env.local scripts/backup.mjs keyring init|rotate|list|revoke --keyring <file> [--version n]
+// Wherever --key-file is accepted, --keyring <file> may be given instead.
 //   node --env-file=.env.local scripts/backup.mjs create --out <directory> --key-file <file> [--database <name>] [--test]
 //   node --env-file=.env.local scripts/backup.mjs verify --backup <directory> --key-file <file> [--database <name>] [--test]
 //   node --env-file=.env.local scripts/backup.mjs key-bundle --out <file> --recovery-key-file <file>
@@ -14,13 +16,18 @@ import { randomUUID } from "node:crypto";
 import { createDocumentStore, testStorageEnvironment } from "../lib/object-store.mjs";
 import { argument } from "./local-database.mjs";
 import {
-  applicationMfaKey, assertSameServer, connect, databaseName, fingerprint, format, localAdminUrl, pgTool, readBackup,
+  applicationMfaKey, assertSameServer, connect, databaseName, fingerprint, format, localAdminUrl, openBackup, pgDump,
   readKey, reconciliation, RecoveryError, recordCheck, repositoryMigrations, seal, sha256, writeNewKey,
 } from "./recovery/lib.mjs";
+import { initialiseKeyring, listKeys, loadKeys, revokeKey, rotateKeyring } from "./recovery/keys.mjs";
+import { encryptToFile } from "./recovery/stream.mjs";
 
 const command = process.argv[2];
 const started = Date.now();
 const seconds = () => Number(((Date.now() - started) / 1000).toFixed(2));
+/** The largest resident size this process reached; pg_dump runs in the database container. */
+const peakMemoryMiB = () => Math.round(process.resourceUsage().maxRSS / 1024);
+const keyArguments = () => ({ keyring: argument("keyring"), keyFile: argument("key-file") });
 
 /** Each record is read from the adapter that holds it; there is no fallback between them. */
 function stores() {
@@ -35,15 +42,12 @@ async function create() {
   if (!out) throw new RecoveryError("--out <directory> is required.");
   const backupId = `backup-${new Date().toISOString().replace(/[:.]/g, "-")}-${randomUUID().slice(0, 8)}`;
   const directory = path.resolve(out, backupId);
-  const key = readKey(argument("key-file"), "backup", path.resolve(out));
+  const { key, version: keyVersion } = loadKeys(keyArguments(), path.resolve(out)).active;
   const mfaKey = applicationMfaKey();
   const url = localAdminUrl(argument("database"));
   const partial = `${directory}.partial`;
   fs.mkdirSync(path.join(partial, "documents"), { recursive: true, mode: 0o700 });
-  const write = (name, bytes) => {
-    fs.writeFileSync(path.join(partial, name), seal(key, name, bytes), { flag: "wx", mode: 0o600 });
-    return { file: name, bytes: bytes.length, sha256: sha256(bytes) };
-  };
+  const write = async (name, source) => ({ file: name, ...await encryptToFile(key, name, source, path.join(partial, name)) });
 
   const client = await connect(url);
   try {
@@ -58,7 +62,18 @@ async function create() {
     const serverVersion = (await client.query("SHOW server_version_num")).rows[0].server_version_num;
     const figures = await reconciliation(client);
     const records = (await client.query("SELECT id,object_name,sha256,byte_size,storage_backend FROM documents ORDER BY id")).rows;
-    const dump = await pgTool("pg_dump", ["-d", databaseName(url), "--format=custom", `--snapshot=${snapshot}`]);
+    const legacyProfileCopies = applied.includes(1)
+      ? (await client.query("SELECT count(*)::int AS n FROM applications WHERE taxpayer_json<>'{}'::jsonb")).rows[0].n : 0;
+    // The dump is encrypted as it arrives; it is never held whole.
+    const dump = pgDump(["-d", databaseName(url), "--format=custom", `--snapshot=${snapshot}`]);
+    let databaseFile;
+    try {
+      databaseFile = await write("database.dump.enc", dump.output);
+      await dump.done;
+    } catch (error) {
+      dump.stop();
+      throw error;
+    }
     await client.query("COMMIT");
     const databaseSeconds = seconds();
 
@@ -72,25 +87,25 @@ async function create() {
         problems.push(record.id);
         continue;
       }
-      documents.push({ id: record.id, objectKey: record.object_name, ...write(`documents/${record.id}.enc`, bytes) });
+      // One document at a time; a stored document is at most 10 MiB.
+      documents.push({ id: record.id, objectKey: record.object_name, ...await write(`documents/${record.id}.enc`, [bytes]) });
     }
     if (problems.length) {
       throw new RecoveryError(`${problems.length} document(s) are missing or do not match their record, for example ${problems[0]}. Run db:reconcile-documents.`);
     }
-    const databaseFile = write("database.dump.enc", dump);
     const manifest = {
       format, backupId, createdAt: new Date().toISOString(), sourceDatabase: databaseName(url), installation, serverVersion,
       migrations: known.filter((item) => applied.includes(item.version)),
-      database: databaseFile, documents, reconciliation: figures,
+      database: databaseFile, documents, reconciliation: figures, legacyProfileCopies,
       applicationKeys: { mfa: fingerprint("mfa", mfaKey) },
     };
-    fs.writeFileSync(path.join(partial, "manifest.enc"), seal(key, "manifest.enc", Buffer.from(JSON.stringify(manifest))), { flag: "wx", mode: 0o600 });
-    fs.writeFileSync(path.join(partial, "header.json"), JSON.stringify({ format, backupId, keyId: fingerprint("backup", key) }), { flag: "wx", mode: 0o600 });
+    await write("manifest.enc", [Buffer.from(JSON.stringify(manifest))]);
+    fs.writeFileSync(path.join(partial, "header.json"), JSON.stringify({ format, backupId, keyId: fingerprint("backup", key), keyVersion }), { flag: "wx", mode: 0o600 });
     fs.renameSync(partial, directory);
     return {
       result: "created", backup: directory, documents: documents.length,
       documentBytes: documents.reduce((total, item) => total + item.bytes, 0), databaseBytes: databaseFile.bytes,
-      migrationVersion: applied.at(-1), databaseSeconds, seconds: seconds(),
+      migrationVersion: applied.at(-1), keyVersion, databaseSeconds, seconds: seconds(), peakMemoryMiB: peakMemoryMiB(),
     };
   } finally {
     await client.end();
@@ -103,14 +118,16 @@ async function verify() {
   const url = localAdminUrl(argument("database"));
   const subject = path.basename(path.resolve(directory));
   try {
-    const { manifest } = readBackup(path.resolve(directory), readKey(argument("key-file"), "backup", path.resolve(directory)));
+    const opened = await openBackup(path.resolve(directory), loadKeys(keyArguments(), path.resolve(directory)));
+    const { manifest } = opened;
+    await opened.verifyAll();
     const known = repositoryMigrations();
     for (const item of manifest.migrations) {
       if (!known.some((mine) => mine.version === item.version && mine.sha256 === item.sha256)) {
         throw new RecoveryError(`Migration ${item.file} in the backup does not match this checkout.`);
       }
     }
-    const summary = { documents: manifest.documents.length, migrationVersion: manifest.migrations.at(-1).version, seconds: seconds() };
+    const summary = { documents: manifest.documents.length, migrationVersion: manifest.migrations.at(-1).version, seconds: seconds(), peakMemoryMiB: peakMemoryMiB() };
     await recordCheck(url, "backup_verification", "passed", subject, summary);
     return { result: "verified", backup: path.resolve(directory), ...summary };
   } catch (error) {
@@ -140,10 +157,16 @@ try {
     if (!out) throw new RecoveryError("--out <key file> is required.");
     writeNewKey(out);
     console.log(JSON.stringify({ result: "key written", file: path.resolve(out) }));
+  } else if (command === "keyring") {
+    const file = argument("keyring");
+    const operation = process.argv[3];
+    const actions = { init: initialiseKeyring, rotate: rotateKeyring, list: listKeys, revoke: (name) => revokeKey(name, Number(argument("version"))) };
+    if (!file || !actions[operation]) throw new RecoveryError("Use: keyring init|rotate|list|revoke --keyring <file>.");
+    console.log(JSON.stringify({ result: operation, keys: actions[operation](file) }));
   } else if (command === "create") console.log(JSON.stringify(await create(), null, 2));
   else if (command === "verify") console.log(JSON.stringify(await verify(), null, 2));
   else if (command === "key-bundle") console.log(JSON.stringify(keyBundle(), null, 2));
-  else throw new RecoveryError("Use: keys | create | verify | key-bundle.");
+  else throw new RecoveryError("Use: keys | keyring | create | verify | key-bundle.");
 } catch (error) {
   console.error(error instanceof RecoveryError ? error.message : `Backup failed: ${error.code ?? error.name}: ${error.message}`);
   process.exitCode = 1;

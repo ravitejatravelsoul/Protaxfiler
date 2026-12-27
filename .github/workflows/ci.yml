@@ -61,7 +61,7 @@ jobs:
 
   postgres:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 75
     services:
       postgres:
         image: postgres:17-alpine
@@ -123,6 +123,11 @@ jobs:
         env:
           PROTAXFILER_PG_CONTAINER: ${{ job.services.postgres.id }}
         run: npm run test:recovery
+      # Scheduled backups, alerts and legacy data removal, against a throwaway synthetic database.
+      - name: Backup scheduler, alerts and legacy data remediation
+        env:
+          PROTAXFILER_PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: npm run test:operations
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e:postgres
       # The portals, the acceptance journey and filing information again in the other two engines.

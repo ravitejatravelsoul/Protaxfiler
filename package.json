@@ -29,7 +29,10 @@
     "test:recovery": "node --env-file=.env.local --test tests/recovery.integration.mjs",
     "test:storage": "node --env-file=.env.local --test tests/storage.integration.mjs",
     "test:import": "node --env-file=.env.local --test tests/sqlite-import.integration.mjs tests/postgres-upgrade.integration.mjs",
-    "test:e2e:postgres": "node --env-file=.env.local ./node_modules/@playwright/test/cli.js test --config=playwright.postgres.config.ts"
+    "test:e2e:postgres": "node --env-file=.env.local ./node_modules/@playwright/test/cli.js test --config=playwright.postgres.config.ts",
+    "backup:scheduler": "node --env-file=.env.local scripts/backup-scheduler.mjs",
+    "legacy:data": "node --env-file=.env.local scripts/legacy-data.mjs",
+    "test:operations": "node --env-file=.env.local --test tests/operations.integration.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1197.0",

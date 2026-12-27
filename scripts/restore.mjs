@@ -13,9 +13,10 @@ import { randomUUID } from "node:crypto";
 import { createDocumentStore } from "../lib/object-store.mjs";
 import { argument } from "./local-database.mjs";
 import {
-  connect, databaseName, differences, fingerprint, localAdminUrl, open, pgTool, readBackup, readKey, reconciliation,
+  connect, databaseName, differences, fingerprint, localAdminUrl, open, openBackup, pgRestore, readKey, reconciliation,
   RecoveryError, recordCheck, repositoryMigrations, sha256, assertSameServer,
 } from "./recovery/lib.mjs";
+import { loadKeys } from "./recovery/keys.mjs";
 
 const started = Date.now();
 const marker = ".protaxfiler-restore";
@@ -40,6 +41,10 @@ function restoreStorage() {
 /** Nothing restored may carry a way to sign in or to reset an account. */
 async function invalidateAccess(client) {
   const count = async (sql) => (await client.query(sql)).rowCount;
+  // Absent from backups taken before migration 0017.
+  if ((await client.query("SELECT to_regclass('public.mfa_step_up_grants') AS t")).rows[0].t) {
+    await client.query("DELETE FROM mfa_step_up_grants");
+  }
   return {
     sessionsRevoked: await count("UPDATE auth_sessions SET revoked_at=now() WHERE revoked_at IS NULL"),
     passwordResetsRemoved: await count("DELETE FROM password_resets"),
@@ -60,8 +65,11 @@ async function restore() {
   const reset = process.argv.includes("--reset-target");
 
   // 1. Everything about the backup and the keys is checked before anything is created.
-  const key = readKey(argument("key-file"), "backup", path.resolve(backup));
-  const { manifest, database, documents } = readBackup(path.resolve(backup), key, { keepContents: true });
+  const keys = loadKeys({ keyring: argument("keyring"), keyFile: argument("key-file") }, path.resolve(backup));
+  const opened = await openBackup(path.resolve(backup), keys);
+  const { manifest } = opened;
+  const documents = manifest.documents;
+  await opened.verifyAll();
   const known = repositoryMigrations();
   for (const item of manifest.migrations) {
     if (!known.some((mine) => mine.version === item.version && mine.sha256 === item.sha256)) {
@@ -113,7 +121,8 @@ async function restore() {
     await admin.query(`CREATE DATABASE "${target}"`);
     created = true;
     await admin.query(`REVOKE CONNECT ON DATABASE "${target}" FROM PUBLIC`);
-    await pgTool("pg_restore", ["-d", target, "--exit-on-error", "--single-transaction"], database);
+    // Authenticated again as it streams, in case a file changed after the first pass.
+    await pgRestore(["-d", target, "--exit-on-error", "--single-transaction"], opened.artifact(manifest.database));
     mark("databaseRestored");
 
     const client = await connect(targetUrl);
@@ -126,7 +135,9 @@ async function restore() {
       // 3. Documents, with a new installation identity so this copy can never clean up the source's objects.
       const installation = randomUUID();
       for (const item of documents) {
-        await store.put("documents", item.objectKey, item.contents, { installation });
+        const parts = [];
+        for await (const part of opened.artifact(item)) parts.push(part);
+        await store.put("documents", item.objectKey, Buffer.concat(parts), { installation });
         written.push(item.objectKey);
         const stored = await store.get("documents", item.objectKey);
         if (!stored || sha256(stored) !== item.sha256) throw new RecoveryError(`Restored document ${item.id} does not match.`);
@@ -162,6 +173,7 @@ async function restore() {
     fs.writeFileSync(path.join(dataDirectory, "mfa.encryption-key"), mfaKey, { mode: 0o600, flag: "wx" });
     mark("total");
     report.seconds = timings;
+    report.peakMemoryMiB = Math.round(process.resourceUsage().maxRSS / 1024);
     return report;
   } catch (error) {
     // A failed restore leaves nothing behind.

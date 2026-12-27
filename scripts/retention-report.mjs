@@ -5,7 +5,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { argument } from "./local-database.mjs";
-import { connect, localAdminUrl, readBackup, readKey, RecoveryError } from "./recovery/lib.mjs";
+import { loadKeys } from "./recovery/keys.mjs";
+import { connect, localAdminUrl, openBackup, RecoveryError } from "./recovery/lib.mjs";
 import { eligibility, eligibleBackups, validatePolicy } from "./recovery/retention.mjs";
 
 try {
@@ -27,10 +28,10 @@ try {
   const unreadable = [];
   const directory = argument("backups");
   if (directory) {
-    const key = readKey(argument("key-file"), "backup", path.resolve(directory));
+    const keys = loadKeys({ keyring: argument("keyring"), keyFile: argument("key-file") }, path.resolve(directory));
     for (const item of fs.readdirSync(directory, { withFileTypes: true }).filter((entry) => entry.isDirectory())) {
       try {
-        const { manifest } = readBackup(path.join(directory, item.name), key);
+        const { manifest } = await openBackup(path.join(directory, item.name), keys);
         backups.push({ backupId: manifest.backupId, createdAt: manifest.createdAt, documentIds: manifest.documents.map((entry) => entry.id) });
       } catch {
         unreadable.push(item.name);

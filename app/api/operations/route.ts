@@ -15,12 +15,15 @@ export async function GET() {
     if (actor.role !== "administrator" && actor.role !== "super_administrator") {
       return NextResponse.json({ error: "You are not authorized to perform this action." }, { status: 403, headers });
     }
-    const [health, checks] = await Promise.all([
+    const [health, records] = await Promise.all([
       dependencyHealth(),
-      withPgActor(actor.id, async (client) => (await client.query(
-        "SELECT kind,status,subject,summary,checked_at FROM app_operational_checks()")).rows),
+      withPgActor(actor.id, async (client) => ({
+        checks: (await client.query("SELECT kind,status,subject,summary,checked_at FROM app_operational_checks()")).rows,
+        backups: (await client.query("SELECT app_backup_status() AS status")).rows[0].status,
+        alerts: (await client.query("SELECT * FROM app_operational_alerts()")).rows,
+      })),
     ]);
-    return NextResponse.json({ health, checks, productionReady: false }, { headers });
+    return NextResponse.json({ health, ...records, productionReady: false }, { headers });
   } catch (error) {
     console.error("Operations view failed", { errorName: error instanceof Error ? error.name : "UnknownError" });
     return NextResponse.json({ error: "Operational health cannot be read. Check the public health endpoint." }, { status: 503, headers });

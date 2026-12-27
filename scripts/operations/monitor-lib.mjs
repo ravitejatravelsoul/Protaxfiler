@@ -1,0 +1,147 @@
+// Evaluates operational conditions and keeps one open alert for each that is failing.
+// Alerts are in-application notifications to administrators; nothing is sent externally.
+import fs from "node:fs";
+import path from "node:path";
+import { createDocumentStore, testStorageEnvironment } from "../../lib/object-store.mjs";
+import { scannerStatus } from "../../lib/scanner.mjs";
+import { loadKeys } from "../recovery/keys.mjs";
+import { applicationMfaKey, connect, localAdminUrl } from "../recovery/lib.mjs";
+import { readState, writeState } from "./journal.mjs";
+
+export const titles = {
+  "database-unavailable": "PostgreSQL is unavailable",
+  "storage-unavailable": "Private document storage is unavailable",
+  "scanner-unavailable": "Malware scanner is unavailable",
+  "scanner-signatures-outdated": "Malware signatures are out of date",
+  "backup-failed": "The last scheduled backup failed",
+  "backup-overdue": "A backup is overdue",
+  "restore-verification-failed": "Backup or restore verification failed",
+  "reconciliation-failed": "Document reconciliation found problems",
+  "configuration-missing": "Operational configuration is missing",
+};
+
+/** Settings that must exist for protection and recovery to work. Names only. */
+function missingConfiguration(env, config) {
+  const missing = [];
+  if (env.DOCUMENT_STORAGE === "s3") {
+    for (const name of ["S3_ENDPOINT", "S3_ACCESS_KEY_ID", "S3_SECRET_ACCESS_KEY", "S3_QUARANTINE_BUCKET", "S3_DOCUMENT_BUCKET"]) {
+      if (!env[name]) missing.push(name);
+    }
+  }
+  if (!env.PROTAXFILER_CLAMD_ADDRESS && !env.PROTAXFILER_CLAMSCAN_PATH) missing.push("malware scanner address");
+  try { applicationMfaKey(env); } catch { missing.push("MFA encryption key"); }
+  try { loadKeys({ keyring: config.keyring }); } catch { missing.push("readable backup keyring"); }
+  if (!config.secondaryDirectory) missing.push("secondary backup destination");
+  return missing;
+}
+
+/** Each entry is failing (true), healthy (false) or unknown (absent), with a safe detail. */
+async function observe(env, config, client) {
+  const found = {};
+  const set = (key, failing, detail = "") => { found[key] = { failing, detail }; };
+
+  try {
+    const root = path.resolve(env.PROTAXFILER_DATA_DIR ?? "unused", "private-documents-postgres");
+    await createDocumentStore(env, root).check();
+    set("storage-unavailable", false);
+  } catch {
+    set("storage-unavailable", true, "Uploads and downloads are refused until it returns.");
+  }
+
+  // Without a daemon address there is nothing to ask; missing configuration reports that.
+  const scanner = env.PROTAXFILER_CLAMD_ADDRESS ? await scannerStatus(env.PROTAXFILER_CLAMD_ADDRESS) : null;
+  if (scanner) set("scanner-unavailable", !scanner.reachable, "Uploads are refused until it returns.");
+  if (scanner?.reachable) {
+    const maximum = Number(env.PROTAXFILER_SIGNATURE_MAX_AGE_HOURS) || 72;
+    const age = scanner.signatureDate ? (Date.now() - Date.parse(scanner.signatureDate)) / 3_600_000 : null;
+    set("scanner-signatures-outdated", age === null || age > maximum,
+      age === null ? "The signature date is unknown." : `Signatures are ${Math.round(age)} hours old; the limit is ${maximum}.`);
+  }
+
+  const missing = missingConfiguration(env, config);
+  set("configuration-missing", missing.length > 0, `Missing: ${missing.join(", ")}.`);
+
+  if (!client) return found;
+  const latest = async (kind) => (await client.query(
+    "SELECT status FROM operational_checks WHERE kind=$1 ORDER BY checked_at DESC LIMIT 1", [kind])).rows[0]?.status;
+  const [verification, restore, reconciliation] = [await latest("backup_verification"), await latest("restore_test"), await latest("document_reconciliation")];
+  if (verification || restore) {
+    set("restore-verification-failed", verification === "failed" || restore === "failed",
+      `${verification === "failed" ? "Backup verification" : "Restore test"} did not pass.`);
+  }
+  if (reconciliation) set("reconciliation-failed", reconciliation === "failed", "Some records are missing, changed or unchecked.");
+
+  const job = (await client.query("SELECT status FROM backup_jobs WHERE status<>'running' ORDER BY started_at DESC LIMIT 1")).rows[0];
+  if (job) set("backup-failed", job.status !== "succeeded", "See the scheduled backup history.");
+  const due = (await client.query(`SELECT clock_timestamp() - COALESCE((SELECT max(started_at) FROM backup_jobs WHERE status='succeeded'),s.configured_at)
+    > make_interval(secs => ((s.interval_minutes+s.grace_minutes)*60)::double precision) AS overdue FROM backup_schedule s`)).rows[0];
+  if (due) set("backup-overdue", due.overdue, "No successful backup within the configured interval.");
+  return found;
+}
+
+async function notify(client, source, title, message) {
+  await client.query("SELECT app_notify_admins('security',$1,$2,'/operations',$3)", [title, message, source]);
+}
+
+async function open(client, key, detail, openedAt) {
+  const existing = await client.query(
+    "UPDATE operational_alerts SET last_seen_at=clock_timestamp(),occurrences=occurrences+1,detail=$2 WHERE alert_key=$1 AND resolved_at IS NULL", [key, detail]);
+  if (existing.rowCount) return false;
+  const id = (await client.query("INSERT INTO operational_alerts(alert_key,title,detail,opened_at) VALUES($1,$2,$3,COALESCE($4::timestamptz,clock_timestamp())) ON CONFLICT DO NOTHING RETURNING id",
+    [key, titles[key], detail, openedAt ?? null])).rows[0]?.id;
+  // Another monitor opened it at the same moment, and has notified.
+  if (!id) return false;
+  await notify(client, `alert:${id}`, titles[key], detail || titles[key]);
+  return true;
+}
+
+async function resolve(client, key) {
+  const closed = await client.query("UPDATE operational_alerts SET resolved_at=clock_timestamp() WHERE alert_key=$1 AND resolved_at IS NULL RETURNING id", [key]);
+  if (!closed.rowCount) return false;
+  await notify(client, `alert:${closed.rows[0].id}:recovered`, `Recovered: ${titles[key]}`, "The condition is no longer observed.");
+  return true;
+}
+
+/** One pass. Returns what was opened, resolved and is currently failing. */
+export async function monitorOnce(config, { test = false } = {}) {
+  const env = test ? { ...process.env, ...testStorageEnvironment(process.env) } : process.env;
+  let client = null;
+  try {
+    client = await connect(localAdminUrl(config.database));
+    client.on("error", () => {});
+    await client.query("SELECT 1");
+  } catch {
+    client = null;
+  }
+  try {
+    const conditions = await observe(env, config, client);
+    const failing = Object.entries(conditions).filter(([, value]) => value.failing).map(([key]) => key);
+    const outage = readState(config.stateDirectory, "database-outage.json", null);
+    if (!client) {
+      // Nothing can be stored or notified while the database is down, so it is written
+      // beside the backups and recorded once the database returns.
+      const since = outage?.since ?? new Date().toISOString();
+      writeState(config.stateDirectory, "database-outage.json", { since });
+      failing.unshift("database-unavailable");
+      writeState(config.stateDirectory, "active-alerts.json", { checkedAt: new Date().toISOString(), failing });
+      return { database: false, failing, opened: [], resolved: [] };
+    }
+    const opened = [];
+    const resolved = [];
+    if (outage) {
+      if (await open(client, "database-unavailable", "It was unreachable; the alert is recorded after its return.", outage.since)) opened.push("database-unavailable");
+    }
+    conditions["database-unavailable"] = { failing: false, detail: "" };
+    for (const [key, value] of Object.entries(conditions)) {
+      if (value.failing) {
+        if (await open(client, key, value.detail)) opened.push(key);
+      } else if (await resolve(client, key)) resolved.push(key);
+    }
+    if (outage) fs.rmSync(path.join(config.stateDirectory, "database-outage.json"), { force: true });
+    await client.query("INSERT INTO monitor_state(last_run_at) VALUES(clock_timestamp()) ON CONFLICT(singleton) DO UPDATE SET last_run_at=EXCLUDED.last_run_at");
+    writeState(config.stateDirectory, "active-alerts.json", { checkedAt: new Date().toISOString(), failing });
+    return { database: true, failing, opened, resolved };
+  } finally {
+    await client?.end().catch(() => {});
+  }
+}

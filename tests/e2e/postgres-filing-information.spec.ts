@@ -2,10 +2,13 @@
 // view and dependency outages, in the browser against PostgreSQL, object storage and ClamAV.
 import { execFileSync } from "node:child_process";
 import net from "node:net";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { expect, test, type Browser } from "@playwright/test";
 import { expectAccessible } from "../support/accessibility";
 import {
-  accept, address, api, connectDatabase, database, enroll, invite, openTab, password, person, screenshot, signIn, workflow, type Person,
+  accept, address, api, connectDatabase, database, enroll, invite, openTab, password, person, screenshot, signIn, totp, workflow, type Person,
 } from "./postgres-helpers";
 import { startApplication, stopApplication, type ApplicationServer } from "./postgres-server";
 
@@ -68,6 +71,7 @@ const read = (who: Person, id: string) => api(who, `/api/workflows?resource=fili
 const reveal = (who: Person, applicationId: string, field: string, revision: number) =>
   api(who, "/api/filing-information/reveal", { applicationId, field, revision });
 const download = (who: Person, id: string) => who.page.evaluate(async (url) => (await fetch(url)).status, `/api/documents/${id}`);
+const stepUp = async (who: Person, code?: string) => api(who, "/api/filing-information/step-up", { code: code ?? await totp(who) });
 const userId = async (who: Person) => (await database.query<{ id: string }>("SELECT id FROM users WHERE email=$1", [who.email])).rows[0].id;
 
 function hasNoSecrets(value: unknown, label: string) {
@@ -167,8 +171,22 @@ test("staff receive masked values and reveal one field at a time", async () => {
   hasNoSecrets(await preparer.page.content(), "staff page before reveal");
   await expectAccessible(preparer.page, "staff filing information");
   await preparer.page.screenshot({ path: screenshot("filing-information-staff"), fullPage: true });
+  // A signed-in session is not enough: the server asks for a current authenticator code.
+  expect((await reveal(preparer, filings.first2025, "phone", 1)).status).toBe(428);
   await card.getByRole("button", { name: "Show phone" }).click();
+  const prompt = card.getByLabel(/^Enter your current authenticator code/);
+  await expect(prompt).toBeVisible();
+  await prompt.fill("000000");
+  await card.getByRole("button", { name: "Verify and show" }).click();
+  await expect(card.getByRole("alert").filter({ hasText: "invalid" })).toBeVisible();
+  await expect(card.getByText(details.first2025.phone)).toHaveCount(0);
+  await expectAccessible(preparer.page, "authenticator prompt");
+  await preparer.page.screenshot({ path: screenshot("step-up-prompt"), fullPage: true });
+  const code = await totp(preparer);
+  await prompt.fill(code);
+  await card.getByRole("button", { name: "Verify and show" }).click();
   await expect(card.getByText(details.first2025.phone)).toBeVisible();
+  expect((await stepUp(preparer, code)).status, "a code is accepted once").toBe(400);
   await expect(card.getByText(details.first2025.address)).toHaveCount(0);
 
   // Nothing is left in the address bar or in browser storage.
@@ -185,6 +203,15 @@ test("staff receive masked values and reveal one field at a time", async () => {
 });
 
 test("unassigned, administrative, customer and cross-site requests are refused", async () => {
+  test.setTimeout(600_000);
+  expect((await stepUp(admin, "123456")).status).toBe(403);
+  expect((await stepUp(first, "123456")).status).toBe(403);
+  // A valid code gives no access to a filing that is not assigned.
+  expect((await stepUp(other)).status).toBe(200);
+  const forged = await preparer.page.context().request.post("/api/filing-information/step-up", {
+    headers: { Origin: "http://attacker.example" }, data: { code: "123456" },
+  });
+  expect(forged.status()).toBe(403);
   expect((await read(other, filings.first2025)).status).toBe(404);
   expect((await reveal(other, filings.first2025, "phone", 1)).status).toBeGreaterThanOrEqual(403);
   expect((await reveal(admin, filings.first2025, "phone", 1)).status).toBe(403);
@@ -253,6 +280,55 @@ test("only administrators see operational health, without credentials or custome
   await expect(admin.page.getByText("Connected", { exact: true })).toBeVisible();
   await expectAccessible(admin.page, "operational health");
   await admin.page.screenshot({ path: screenshot("operational-health"), fullPage: true });
+});
+
+test("administrators see alerts and backup history, and recovery resolves them", async () => {
+  test.setTimeout(600_000);
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "ptf-alerts-"));
+  const config = path.join(directory, "schedule.json");
+  fs.writeFileSync(config, JSON.stringify({
+    intervalMinutes: 240, graceMinutes: 30, retries: 0, outputDirectory: path.join(directory, "backups"),
+    secondaryDirectory: path.join(directory, "secondary"), stateDirectory: path.join(directory, "state"),
+    // No keyring exists here, so the scheduled backup fails.
+    keyring: path.join(directory, "keyring.json"),
+  }));
+  const run = (args: string[], extra: Record<string, string> = {}) => {
+    try {
+      execFileSync(process.execPath, ["scripts/backup-scheduler.mjs", ...args, "--config", config, "--test"], {
+        stdio: "pipe", env: { ...process.env, ENABLE_LOCAL_WORKFLOWS: "true", DOCUMENT_STORAGE: "s3",
+          PROTAXFILER_CLAMD_ADDRESS: process.env.CLAMD_TEST_ADDRESS!, PROTAXFILER_SIGNATURE_MAX_AGE_HOURS: "100000", ...extra },
+      });
+    } catch (error) {
+      // A failed backup is reported through the exit code.
+      if (args[0] !== "once") throw error;
+    }
+  };
+  await database.query("DELETE FROM operational_alerts");
+  await database.query("DELETE FROM backup_jobs");
+  run(["once", "--force"]);
+  run(["monitor"], { PROTAXFILER_CLAMD_ADDRESS: "127.0.0.1:1" });
+
+  await admin.page.goto("/operations");
+  const open = admin.page.getByRole("list", { name: "Open alerts" });
+  await expect(open.getByText("The last scheduled backup failed")).toBeVisible();
+  await expect(open.getByText("Malware scanner is unavailable")).toBeVisible();
+  await expect(admin.page.getByRole("list", { name: "Backup history" }).getByRole("listitem")).toHaveCount(1);
+  await expectAccessible(admin.page, "alerts and backup history");
+  await admin.page.screenshot({ path: screenshot("operational-alerts"), fullPage: true });
+  await admin.page.goto("/notifications");
+  await expect(admin.page.getByText("Malware scanner is unavailable").first()).toBeVisible();
+
+  // Fixture: the next scheduled backup succeeds, and the scanner answers again.
+  await database.query("INSERT INTO backup_jobs(id,status,attempts,finished_at,secondary_status) VALUES(gen_random_uuid(),'succeeded',1,now(),'verified')");
+  run(["monitor"]);
+  await admin.page.goto("/operations");
+  await expect(admin.page.getByText("The last scheduled backup failed")).toBeHidden();
+  await admin.page.getByText(/^Resolved alerts/).click();
+  const resolved = admin.page.getByRole("list", { name: "Resolved alerts" });
+  await expect(resolved.getByText("Malware scanner is unavailable")).toBeVisible();
+  await expect(resolved.getByText("The last scheduled backup failed")).toBeVisible();
+  for (const who of [preparer, first]) expect((await api(who, "/api/operations")).status).toBeGreaterThanOrEqual(401);
+  fs.rmSync(directory, { recursive: true, force: true });
 });
 
 /** A forwarder that can be taken down, so outages never touch the shared services. */

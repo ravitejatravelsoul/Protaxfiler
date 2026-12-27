@@ -1,0 +1,11 @@
+{
+  "note": "Four hours is a proposed interval for synthetic testing, not an approved service level. Keep every path outside the project.",
+  "intervalMinutes": 240,
+  "graceMinutes": 30,
+  "retries": 2,
+  "retryDelaySeconds": 60,
+  "outputDirectory": "C:/protaxfiler-operations/backups",
+  "secondaryDirectory": "D:/protaxfiler-secondary",
+  "stateDirectory": "C:/protaxfiler-operations/state",
+  "keyring": "C:/protaxfiler-keys/keyring.json"
+}

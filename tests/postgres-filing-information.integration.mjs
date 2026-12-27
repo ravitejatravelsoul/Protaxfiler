@@ -58,7 +58,15 @@ async function scenario(run) {
       return id;
     };
     const assign = (id, preparer = p.preparer, reviewer = p.reviewer) => as(p.administrator, "SELECT app_assign_customer_filing($1,$2,$3)", [id, preparer, reviewer]);
-    await run({ admin, as, p, sessions, read, confirm, reveal, filing, assign });
+    // Stands for a verified authenticator code: each time step is accepted once per account.
+    const steps = new Map();
+    const stepUp = async (actor, session = sessions.get(actor)) => {
+      const current = Math.floor(Date.now() / 30_000);
+      const step = Math.max(current - 1, (steps.get(actor) ?? 0) + 1);
+      steps.set(actor, step);
+      return (await as(actor, "SELECT app_grant_step_up($1,$2) AS until", [step, session])).rows[0].until;
+    };
+    await run({ admin, as, p, sessions, read, confirm, reveal, stepUp, filing, assign });
   } finally {
     await app.end();
     await admin.end();
@@ -142,10 +150,11 @@ test("each tax year keeps its own history when the profile or a later year chang
   assert.ok(logged.every((row) => !row.d.includes("Testville") && !row.d.includes("4477")), "audit records field names, not values");
 }));
 
-test("reveal is limited to assigned staff, allowed fields and live sessions, and is audited without values", { skip }, () => scenario(async ({ admin, as, p, filing, assign, confirm, reveal, sessions }) => {
+test("reveal is limited to assigned staff, allowed fields and live sessions, and is audited without values", { skip }, () => scenario(async ({ admin, as, p, filing, assign, confirm, reveal, sessions, stepUp }) => {
   const id = await filing();
   await assign(id);
   await confirm(p.customer, id, details, 0);
+  for (const who of [p.preparer, p.reviewer, p.otherPreparer]) assert.ok(await stepUp(who));
   assert.equal(await reveal(p.preparer, id, "phone", 1), details.phone);
   assert.equal(await reveal(p.reviewer, id, "address", 1), details.address);
   await assert.rejects(reveal(p.administrator, id, "phone", 1), refused("PT403"));
@@ -168,10 +177,11 @@ test("reveal is limited to assigned staff, allowed fields and live sessions, and
   assert.equal((await as(p.reviewer, "SELECT app_filing_information($1,$2) AS info", [id, sessions.get(p.reviewer)])).rows[0].info, null);
 }));
 
-test("repeated reveals are throttled", { skip }, () => scenario(async ({ p, filing, assign, confirm, reveal }) => {
+test("repeated reveals are throttled", { skip }, () => scenario(async ({ p, filing, assign, confirm, reveal, stepUp }) => {
   const id = await filing();
   await assign(id);
   await confirm(p.customer, id, details, 0);
+  await stepUp(p.preparer);
   for (let count = 0; count < 30; count += 1) await reveal(p.preparer, id, "phone", 1);
   await assert.rejects(reveal(p.preparer, id, "phone", 1), refused("PT429"));
 }));
@@ -218,4 +228,41 @@ test("submission and quality review require confirmed information; a change in r
   await as(p.reviewer, "SELECT app_review_document($1,'approved','',true)", [corrected]);
   await as(p.customer, "SELECT app_customer_return_decision($1,$2,'acknowledged','')", [id, corrected]);
   await assert.rejects(confirm(p.customer, id, details, 2, "Again"), refused("PT409"), "an acknowledged return keeps its information");
+}));
+
+test("a reveal needs a fresh code, granted to one session, that expires and follows access", { skip }, () => scenario(async ({ admin, as, p, filing, assign, confirm, reveal, stepUp, sessions }) => {
+  const id = await filing();
+  await assign(id);
+  await confirm(p.customer, id, details, 0);
+  await assert.rejects(reveal(p.preparer, id, "phone", 1), refused("PT428"));
+  // The runtime role can neither read a grant nor create one directly.
+  await assert.rejects(as(p.preparer, "SELECT * FROM mfa_step_up_grants"), refused("42501"));
+  await assert.rejects(as(p.preparer, "INSERT INTO mfa_step_up_grants(session_hash,user_id,expires_at) VALUES($1,$2,now())",
+    [sessions.get(p.preparer), p.preparer]), refused("42501"));
+  await assert.rejects(stepUp(p.administrator), refused("PT403"));
+  await assert.rejects(stepUp(p.customer), refused("PT403"));
+
+  const step = Math.floor(Date.now() / 30_000);
+  const grant = async (value) => (await as(p.preparer, "SELECT app_grant_step_up($1,$2) AS until", [value, sessions.get(p.preparer)])).rows[0].until;
+  const until = await grant(step);
+  assert.ok(until.getTime() - Date.now() <= 5 * 60_000 + 1_000, "the grant is short-lived");
+  assert.equal(await grant(step), null, "a code cannot be used twice");
+  assert.equal(await grant(step - 1), null, "nor an earlier one");
+  assert.equal(await grant(step + 10), null, "nor one far from now");
+  assert.equal(await reveal(p.preparer, id, "phone", 1), details.phone);
+
+  const second = await fixtureSession(admin, p.preparer);
+  await assert.rejects(reveal(p.preparer, id, "phone", 1, second), refused("PT428"), "another session is not covered");
+  await admin.query("UPDATE mfa_step_up_grants SET expires_at=clock_timestamp()-interval '1 second' WHERE user_id=$1", [p.preparer]);
+  await assert.rejects(reveal(p.preparer, id, "phone", 1), refused("PT428"));
+
+  await admin.query("UPDATE mfa_step_up_grants SET expires_at=clock_timestamp()+interval '5 minutes' WHERE user_id=$1", [p.preparer]);
+  await assign(id, p.otherPreparer);
+  await assert.rejects(reveal(p.preparer, id, "phone", 1), refused("PT404"), "a grant does not survive reassignment");
+  await assign(id, p.preparer);
+  await admin.query("UPDATE users SET is_active=false WHERE id=$1", [p.preparer]);
+  await assert.rejects(reveal(p.preparer, id, "phone", 1), refused("42501"), "nor suspension");
+  await admin.query("UPDATE users SET is_active=true WHERE id=$1", [p.preparer]);
+  await admin.query("UPDATE auth_sessions SET revoked_at=now() WHERE token_hash=$1", [sessions.get(p.preparer)]);
+  await assert.rejects(reveal(p.preparer, id, "phone", 1), refused("42501"), "nor revocation of the session");
 }));

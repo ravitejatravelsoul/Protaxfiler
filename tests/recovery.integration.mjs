@@ -10,7 +10,8 @@ import { after, before, describe, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import pg from "pg";
 import { createDocumentStore, testStorageEnvironment } from "../lib/object-store.mjs";
-import { open, readKey, seal, sha256 } from "../scripts/recovery/lib.mjs";
+import { fingerprint, readKey, seal, sha256 } from "../scripts/recovery/lib.mjs";
+import { decryptFile, encryptToFile } from "../scripts/recovery/stream.mjs";
 import { confirmFixtureInformation } from "./support/filing-information.mjs";
 import { createImportTarget } from "./support/import-target.mjs";
 
@@ -18,6 +19,16 @@ const env = process.env;
 // Larger runs for timing: the same assertions over more customers and bigger files.
 const customerCount = Math.max(2, Number(env.PROTAXFILER_RECOVERY_CUSTOMERS) || 2);
 const documentPadding = Number(env.PROTAXFILER_RECOVERY_DOCUMENT_BYTES) || 0;
+const bulkRows = Number(env.PROTAXFILER_RECOVERY_DATABASE_ROWS) || 0;
+// Damage and compatibility cases copy whole backups, so large timing runs leave them out.
+const large = documentPadding > 1_000_000;
+const sizeOf = (directory) => fs.readdirSync(directory, { recursive: true, withFileTypes: true }).filter((item) => item.isFile())
+  .reduce((total, item) => total + fs.statSync(path.join(item.parentPath, item.name)).size, 0);
+async function decrypted(key, name, file) {
+  const parts = [];
+  for await (const part of decryptFile(key, name, file)) parts.push(part);
+  return Buffer.concat(parts);
+}
 const port = 3102;
 const origin = `http://localhost:${port}`;
 const password = "Synthetic-Recovery-Password-2026!";
@@ -144,6 +155,12 @@ async function seed(mfaKey) {
     await admin.query("INSERT INTO email_capture(id,recipient,subject,body) VALUES($1,$2,'Reset','http://localhost/synthetic-link')", [randomUUID(), customer.email]);
   }
   await app.end();
+  // Bulk history, about 32 KiB a row, so the database dump itself is large.
+  if (bulkRows) {
+    await admin.query(`INSERT INTO audit_logs(action,target_id,details_json)
+      SELECT 'synthetic.bulk',g::text,jsonb_build_object('pad',(SELECT string_agg(md5(random()::text||g||'-'||h),'') FROM generate_series(1,1000) h))
+      FROM generate_series(1,$1::int) g`, [bulkRows]);
+  }
 }
 
 before(async () => {
@@ -159,7 +176,7 @@ before(async () => {
   fs.mkdirSync(source.dataDirectory, { recursive: true });
   fs.writeFileSync(path.join(source.dataDirectory, "mfa.encryption-key"), mfaKey);
   await seed(mfaKey);
-}, { timeout: 180_000 });
+}, { timeout: 900_000 });
 
 after(async () => {
   if (!source) return;
@@ -171,7 +188,7 @@ after(async () => {
   await source.drop();
 });
 
-describe("backup", { timeout: 300_000 }, () => {
+describe("backup", { timeout: 900_000 }, () => {
   test("keys are created outside the project and never overwritten", () => {
     for (const file of [files.key, files.recovery]) assert.equal(run("backup", ["keys", "--out", file]).status, 0);
     assert.equal(run("backup", ["keys", "--out", files.key]).status, 1, "an existing key is not replaced");
@@ -204,17 +221,20 @@ describe("backup", { timeout: 300_000 }, () => {
     backup = created.output.backup;
     const verified = run("backup", ["verify", "--backup", backup, "--key-file", files.key, "--test"]);
     assert.equal(verified.status, 0, verified.stderr);
-    console.log(`MEASURED backup ${created.output.seconds}s, verification ${verified.output.seconds}s`);
+    console.log(`MEASURED backup ${created.output.seconds}s peak ${created.output.peakMemoryMiB} MiB, verification ${verified.output.seconds}s peak ${verified.output.peakMemoryMiB} MiB, `
+      + `${created.output.documents} documents ${created.output.documentBytes} bytes, database dump ${created.output.databaseBytes} bytes, ${sizeOf(backup)} bytes on disk`);
+    for (const peak of [created.output.peakMemoryMiB, verified.output.peakMemoryMiB]) assert.ok(peak < 512, `memory is not bounded: ${peak} MiB`);
     for (const name of fs.readdirSync(backup, { recursive: true })) {
       const file = path.join(backup, name);
       if (fs.statSync(file).isDirectory() || name === "header.json") continue;
+      if (large && fs.statSync(file).size > 2_000_000) continue;
       const bytes = fs.readFileSync(file);
       for (const plain of ["%PDF", "Synthetic customer", "PGDMP", "synthetic.protaxfiler.test"]) assert.ok(!bytes.includes(plain), `${name} holds ${plain}`);
     }
   });
 });
 
-describe("restore refusals", { timeout: 300_000 }, () => {
+describe("restore refusals", { timeout: 300_000, skip: large }, () => {
   test("wrong backup key, wrong recovery key and a bundle for another installation", async () => {
     const other = at("keys/other.key");
     run("backup", ["keys", "--out", other]);
@@ -236,6 +256,12 @@ describe("restore refusals", { timeout: 300_000 }, () => {
       ["missing", /is missing/, (copy) => fs.rmSync(path.join(copy, document))],
       ["swapped", /failed authentication/, (copy) => fs.copyFileSync(path.join(copy, `documents/${seeded.documents[2].id}.enc`), path.join(copy, document))],
       ["truncated", /authentication|truncated/, (copy) => fs.truncateSync(path.join(copy, "database.dump.enc"), 100)],
+      ["corrupted-chunk", /database\.dump\.enc failed authentication/, (copy) => {
+        const file = path.join(copy, "database.dump.enc");
+        const bytes = fs.readFileSync(file);
+        bytes[Math.floor(bytes.length / 2)] ^= 1;
+        fs.writeFileSync(file, bytes);
+      }],
       ["no-manifest", /manifest\.enc is missing/, (copy) => fs.rmSync(path.join(copy, "manifest.enc"))],
       ["extra", /unexpected files/, (copy) => fs.writeFileSync(path.join(copy, "documents", "extra.enc"), "x")],
     ];
@@ -253,16 +279,17 @@ describe("restore refusals", { timeout: 300_000 }, () => {
 
   test("incompatible migrations and PostgreSQL version", async () => {
     const key = readKey(files.key, "backup");
-    const rewrite = (label, change) => {
+    const rewrite = async (label, change) => {
       const copy = copyBackup(label);
       const file = path.join(copy, "manifest.enc");
-      const manifest = JSON.parse(open(key, "manifest.enc", fs.readFileSync(file)).toString("utf8"));
+      const manifest = JSON.parse((await decrypted(key, "manifest.enc", file)).toString("utf8"));
       change(manifest);
-      fs.writeFileSync(file, seal(key, "manifest.enc", Buffer.from(JSON.stringify(manifest))));
+      fs.rmSync(file);
+      await encryptToFile(key, "manifest.enc", [Buffer.from(JSON.stringify(manifest))], file);
       return copy;
     };
-    await refusedRestore(/Incompatible backup/, { backup: rewrite("other-migration", (manifest) => { manifest.migrations[0].sha256 = "0".repeat(64); }) });
-    await refusedRestore(/newer PostgreSQL/, { backup: rewrite("newer-server", (manifest) => { manifest.serverVersion = "990000"; }) });
+    await refusedRestore(/Incompatible backup/, { backup: await rewrite("other-migration", (manifest) => { manifest.migrations[0].sha256 = "0".repeat(64); }) });
+    await refusedRestore(/newer PostgreSQL/, { backup: await rewrite("newer-server", (manifest) => { manifest.serverVersion = "990000"; }) });
   });
 
   test("working databases are never a target", async () => {
@@ -276,12 +303,14 @@ describe("restore refusals", { timeout: 300_000 }, () => {
   });
 });
 
-describe("isolated restore", { timeout: 600_000 }, () => {
+describe("isolated restore", { timeout: 1_200_000 }, () => {
   test("restores records, documents and money exactly, and revokes access", async () => {
     const result = run("restore", [...restoreArguments(), "--record-database", source.name]);
     assert.equal(result.status, 0, result.stderr);
     const report = result.output;
-    console.log(`MEASURED restore ${JSON.stringify(report.seconds)} for ${report.reconciliation.rows} rows and ${report.documentsVerified} documents`);
+    console.log(`MEASURED restore ${JSON.stringify(report.seconds)} peak ${report.peakMemoryMiB} MiB for ${report.reconciliation.rows} rows and ${report.documentsVerified} documents, `
+      + `${report.reconciliation.tables} tables, ${report.reconciliation.differences} differences, financial ${JSON.stringify(report.reconciliation.financial)}`);
+    assert.ok(report.peakMemoryMiB < 512, `memory is not bounded: ${report.peakMemoryMiB} MiB`);
     assert.equal(report.documentsVerified, seeded.documents.length);
     assert.equal(report.reconciliation.differences, 0);
     // Every filing has one invoice: 25000 - 2500 - 10000. Every customer has one award.
@@ -362,6 +391,93 @@ describe("isolated restore", { timeout: 600_000 }, () => {
   });
 });
 
+/** Starts a command and kills it as soon as `reached` is true. */
+async function interrupt(script, args, reached) {
+  const child = spawn(process.execPath, [`scripts/${script}.mjs`, ...args], { env: source.env, stdio: "ignore" });
+  const exited = new Promise((resolve) => child.once("exit", resolve));
+  const deadline = Date.now() + 120_000;
+  while (!await reached()) {
+    assert.ok(Date.now() < deadline && child.exitCode === null, "the command finished before it could be interrupted");
+    await delay(2);
+  }
+  child.kill("SIGKILL");
+  await exited;
+}
+
+describe("interruption", { timeout: 900_000 }, () => {
+  test("a killed backup is never presented as one, and the next attempt succeeds", async () => {
+    const out = at("interrupted");
+    const partial = () => fs.existsSync(out) ? fs.readdirSync(out).find((name) => name.endsWith(".partial")) : undefined;
+    const create = ["create", "--out", out, "--key-file", files.key, "--test"];
+    await interrupt("backup", create, () => partial() && fs.existsSync(path.join(out, partial(), "database.dump.enc")));
+    const left = path.join(out, partial());
+    assert.equal(fs.existsSync(path.join(left, "header.json")), false);
+    assert.equal(run("backup", ["verify", "--backup", left, "--key-file", files.key, "--test"]).status, 1);
+    const again = run("backup", create);
+    assert.equal(again.status, 0, again.stderr);
+    assert.equal(run("backup", ["verify", "--backup", again.output.backup, "--key-file", files.key, "--test"]).status, 0);
+    fs.rmSync(out, { recursive: true, force: true });
+  });
+
+  test("a killed restore is refused until reset, then completes", async () => {
+    const data = at("interrupted-data");
+    const args = restoreArguments({ "data-dir": data });
+    await source.database.query(`DROP DATABASE IF EXISTS "${restoreDatabase}" WITH (FORCE)`);
+    for (const object of await restoreStore.list("documents")) await restoreStore.delete("documents", object.key);
+    await interrupt("restore", args, () => databaseExists(restoreDatabase));
+    assert.equal(fs.existsSync(path.join(data, "mfa.encryption-key")), false, "an unfinished restore is not usable");
+    await delay(2_000);
+    assert.match(run("restore", args).stderr, /not empty/);
+    const again = run("restore", [...args, "--reset-target"]);
+    assert.equal(again.status, 0, again.stderr);
+    assert.equal(again.output.reconciliation.differences, 0);
+  });
+});
+
+describe("key rotation and earlier formats", { timeout: 600_000, skip: large }, () => {
+  const restoreWith = (location, keys) => run("restore", [...restoreArguments({ backup: location, "key-file": null, "data-dir": files.restoreData }),
+    ...keys, "--reset-target"]);
+  let keyring;
+  let sealedByFirst;
+
+  test("a backup sealed before rotation still restores; a revoked version does not", () => {
+    keyring = at("keys/keyring.json");
+    assert.equal(run("backup", ["keyring", "init", "--keyring", keyring]).status, 0);
+    const create = () => run("backup", ["create", "--out", at("versioned"), "--keyring", keyring, "--test"]);
+    const first = create();
+    assert.equal(first.output.keyVersion, 1, first.stderr);
+    sealedByFirst = first.output.backup;
+    const rotated = run("backup", ["keyring", "rotate", "--keyring", keyring]);
+    assert.deepEqual(rotated.output.keys.map((item) => item.status), ["retired", "active"]);
+    const second = create();
+    assert.equal(second.output.keyVersion, 2, second.stderr);
+    for (const location of [sealedByFirst, second.output.backup]) {
+      const result = restoreWith(location, ["--keyring", keyring]);
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(result.output.reconciliation.differences, 0);
+    }
+    assert.equal(run("backup", ["keyring", "revoke", "--keyring", keyring, "--version", "1"]).status, 0);
+    assert.match(restoreWith(sealedByFirst, ["--keyring", keyring]).stderr, /revoked/);
+    for (const file of fs.readdirSync(at("versioned"), { recursive: true })) assert.ok(!String(file).includes("keyring"));
+  });
+
+  test("a format 1 backup from before chunked encryption still restores", async () => {
+    const key = readKey(files.key, "backup");
+    const old = at(path.join("format-one", path.basename(backup)));
+    fs.mkdirSync(path.join(old, "documents"), { recursive: true });
+    const manifest = JSON.parse((await decrypted(key, "manifest.enc", path.join(backup, "manifest.enc"))).toString("utf8"));
+    for (const item of [manifest.database, ...manifest.documents]) {
+      fs.writeFileSync(path.join(old, item.file), seal(key, item.file, await decrypted(key, item.file, path.join(backup, item.file))));
+    }
+    manifest.format = 1;
+    fs.writeFileSync(path.join(old, "manifest.enc"), seal(key, "manifest.enc", Buffer.from(JSON.stringify(manifest))));
+    fs.writeFileSync(path.join(old, "header.json"), JSON.stringify({ format: 1, backupId: manifest.backupId, keyId: fingerprint("backup", key) }));
+    const result = restoreWith(old, ["--key-file", files.key]);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.output.reconciliation.differences, 0);
+  });
+});
+
 describe("retention dry run", () => {
   test("reports only closed, unheld, expired records and deletes nothing", async () => {
     const [closed] = seeded.filings;
@@ -379,7 +495,7 @@ describe("retention dry run", () => {
     assert.deepEqual(first.filingRecords.map((item) => item.id), [closed.id]);
     assert.equal(first.retained.legalHold, 2);
     assert.equal(first.retained.activeCase, seeded.filings.length - 3);
-    assert.deepEqual(first.backups.map((item) => [item.expired, item.eligible]), [[true, false]]);
+    assert.ok(first.backups.length === 1 && first.backups[0].expired && !first.backups[0].eligible);
 
     assert.equal(run("legal-hold", ["release", "--hold", hold.output.hold, "--test"]).status, 0);
     const second = report().output;

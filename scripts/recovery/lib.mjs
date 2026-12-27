@@ -4,18 +4,15 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { pipeline } from "node:stream/promises";
 import pg from "pg";
+import { RecoveryError } from "./errors.mjs";
+import { decryptFile } from "./stream.mjs";
 
-export const format = 1;
+export { RecoveryError };
+// Format 2 encrypts in chunks. Format 1 backups are still read.
+export const format = 2;
 const magic = Buffer.from("PTFB1");
-
-/** A refusal with a message that is safe to print; nothing has been partially applied. */
-export class RecoveryError extends Error {
-  constructor(message) {
-    super(message);
-    this.name = "RecoveryError";
-  }
-}
 
 export const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 export const fingerprint = (purpose, key) => sha256(Buffer.concat([Buffer.from(`${purpose}:`), key])).slice(0, 16);
@@ -26,10 +23,14 @@ const inside = (parent, child) => {
 };
 
 /** Keys are 32 random bytes as hex, kept apart from the backups and from the project. */
-export function readKey(file, label, backupDirectory) {
+export function assertKeyLocation(file, label, backupDirectory) {
   if (!file) throw new RecoveryError(`A ${label} key file is required.`);
   if (backupDirectory && inside(backupDirectory, file)) throw new RecoveryError(`The ${label} key must not be stored with the backup.`);
   if (inside(process.cwd(), file)) throw new RecoveryError(`The ${label} key must be kept outside the project directory.`);
+}
+
+export function readKey(file, label, backupDirectory) {
+  assertKeyLocation(file, label, backupDirectory);
   let text;
   try {
     text = fs.readFileSync(file, "utf8").trim();
@@ -101,20 +102,53 @@ export async function connect(url) {
 
 const container = () => process.env.PROTAXFILER_PG_CONTAINER || "postgres-postgres-1";
 
-/** Runs a PostgreSQL client tool inside the local server's container, so versions always match. */
-export function pgTool(command, args, input) {
-  return new Promise((resolve, reject) => {
-    const child = spawn("docker", ["exec", "-i", container(), command, "-U", "postgres", ...args], { windowsHide: true });
-    const out = [];
-    let errors = "";
-    child.stdout.on("data", (chunk) => out.push(chunk));
-    child.stderr.on("data", (chunk) => { if (errors.length < 4000) errors += chunk; });
+/**
+ * Starts a PostgreSQL client tool inside the local server's container, so versions always
+ * match. Output is consumed as a stream; `done` settles when the tool exits.
+ */
+function startTool(command, args) {
+  const child = spawn("docker", ["exec", "-i", container(), command, "-U", "postgres", ...args], { windowsHide: true });
+  let errors = "";
+  child.stderr.on("data", (chunk) => { if (errors.length < 4000) errors += chunk; });
+  child.stdin.on("error", () => {});
+  const done = new Promise((resolve, reject) => {
     child.on("error", () => reject(new RecoveryError("Docker is required to run the PostgreSQL backup tools.")));
-    child.on("close", (code) => code === 0 ? resolve(Buffer.concat(out))
+    child.on("close", (code) => code === 0 ? resolve()
       : reject(new RecoveryError(`${command} failed: ${errors.split("\n").find(Boolean) ?? `exit ${code}`}`)));
-    child.stdin.on("error", () => {});
-    child.stdin.end(input);
   });
+  done.catch(() => {});
+  return { child, done };
+}
+
+export async function pgTool(command, args) {
+  const { child, done } = startTool(command, args);
+  const out = [];
+  child.stdout.on("data", (chunk) => out.push(chunk));
+  child.stdin.end();
+  await done;
+  return Buffer.concat(out);
+}
+
+/** A dump as an async iterable; iterate it fully, then await `done`. */
+export function pgDump(args) {
+  const { child, done } = startTool("pg_dump", args);
+  child.stdin.end();
+  return { output: child.stdout, done, stop: () => child.kill() };
+}
+
+/** Feeds a dump to pg_restore chunk by chunk. A failing source stops the tool. */
+export async function pgRestore(args, source) {
+  const { child, done } = startTool("pg_restore", args);
+  child.stdout.resume();
+  try {
+    await pipeline(source, child.stdin);
+  } catch (error) {
+    child.kill();
+    await done.catch(() => {});
+    // The source's own refusal says more than a broken pipe.
+    if (error instanceof RecoveryError) throw error;
+  }
+  await done;
 }
 
 /** The tools must talk to the very server the connection string names. */
@@ -175,28 +209,35 @@ export function differences(expected, actual) {
 const sorted = (value) => value && typeof value === "object" ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b))) : value;
 
 /**
- * Reads and authenticates a whole backup. Throws unless every expected file is present,
- * unmodified and nothing else is there.
+ * Opens a backup: header, key, manifest and the exact set of files. `artifact` yields one
+ * file's verified contents as it is read, and throws if they differ from the manifest;
+ * `verifyAll` does that for every file without keeping anything.
  */
-export function readBackup(directory, key, { keepContents = false } = {}) {
+export async function openBackup(directory, keys) {
   let header;
   try {
     header = JSON.parse(fs.readFileSync(path.join(directory, "header.json"), "utf8"));
   } catch {
     throw new RecoveryError("This is not a complete backup: header.json is missing or unreadable.");
   }
-  if (header.format !== format) throw new RecoveryError(`Unsupported backup format ${header.format}.`);
-  if (header.keyId !== fingerprint("backup", key)) throw new RecoveryError("This backup was encrypted with a different key.");
-  const read = (name) => {
+  if (header.format !== 1 && header.format !== format) throw new RecoveryError(`Unsupported backup format ${header.format}.`);
+  const key = keys.find(header.keyId);
+
+  async function* contents(name) {
+    if (header.format === format) return void (yield* decryptFile(key, name, path.join(directory, name)));
+    // Format 1 sealed each file as a whole, so it has to be held in memory.
     let sealed;
     try {
       sealed = fs.readFileSync(path.join(directory, name));
     } catch {
       throw new RecoveryError(`The backup is incomplete: ${name} is missing.`);
     }
-    return open(key, name, sealed);
-  };
-  const manifest = JSON.parse(read("manifest.enc").toString("utf8"));
+    yield open(key, name, sealed);
+  }
+
+  const parts = [];
+  for await (const part of contents("manifest.enc")) parts.push(part);
+  const manifest = JSON.parse(Buffer.concat(parts).toString("utf8"));
   if (manifest.backupId !== header.backupId) throw new RecoveryError("The manifest belongs to a different backup.");
 
   const expected = new Set(["header.json", "manifest.enc", manifest.database.file, ...manifest.documents.map((item) => item.file)]);
@@ -204,15 +245,26 @@ export function readBackup(directory, key, { keepContents = false } = {}) {
     .map((item) => path.relative(directory, path.join(item.parentPath, item.name)).replaceAll("\\", "/"));
   const extra = present.filter((name) => !expected.has(name));
   if (extra.length) throw new RecoveryError(`The backup contains unexpected files: ${extra.slice(0, 3).join(", ")}.`);
+  const absent = [...expected].filter((name) => !present.includes(name));
+  if (absent.length) throw new RecoveryError(`The backup is incomplete: ${absent[0]} is missing.`);
 
-  const check = (item) => {
-    const bytes = read(item.file);
-    if (bytes.length !== item.bytes || sha256(bytes) !== item.sha256) throw new RecoveryError(`${item.file} does not match the manifest.`);
-    return keepContents ? bytes : null;
+  async function* artifact(item) {
+    const digest = createHash("sha256");
+    let bytes = 0;
+    for await (const part of contents(item.file)) {
+      digest.update(part);
+      bytes += part.length;
+      yield part;
+    }
+    if (bytes !== item.bytes || digest.digest("hex") !== item.sha256) throw new RecoveryError(`${item.file} does not match the manifest.`);
+  }
+
+  return {
+    header, manifest, artifact,
+    async verifyAll() {
+      for (const item of [manifest.database, ...manifest.documents]) for await (const part of artifact(item)) void part;
+    },
   };
-  const database = check(manifest.database);
-  const documents = manifest.documents.map((item) => ({ ...item, contents: check(item) }));
-  return { header, manifest, database, documents };
 }
 
 /** Records the result of a check for the operations view. Never fails the command. */
