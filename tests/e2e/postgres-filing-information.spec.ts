@@ -370,6 +370,9 @@ test("database, storage and scanner outages fail closed and recover without a re
   databaseUrl.hostname = "127.0.0.1";
   databaseUrl.port = String(databaseProxy.port);
 
+  // A page left open on the old process reloads itself when the new one answers, which can cancel a navigation.
+  await first.page.goto("about:blank");
+  await admin.page.goto("about:blank");
   await stopApplication(server);
   server = await startApplication({
     DATABASE_URL: databaseUrl.toString(),
@@ -384,7 +387,6 @@ test("database, storage and scanner outages fail closed and recover without a re
   const attempt = () => upload(first, { applicationId: filings.first2024, category: "1099" }, pdf(`outage ${Math.random()}`));
 
   try {
-    // Pages opened on the previous process reload themselves; start each from a fresh one.
     await first.page.goto("/dashboard");
     await admin.page.goto("/operations");
     expect((await health("?readiness=1")).body.checks).toMatchObject({ databaseConnectivity: true, documentStorage: true, malwareScanner: true });
