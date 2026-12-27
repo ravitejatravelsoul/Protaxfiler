@@ -222,7 +222,9 @@ test("dashboards show each role its own records on every screen size", async ({ 
         await who.page.evaluate(async () => {
           for (let y = 0; y < document.body.scrollHeight; y += 500) { window.scrollTo({ top: y, behavior: "instant" }); await new Promise((resolve) => setTimeout(resolve, 60)); }
           window.scrollTo({ top: 0, behavior: "instant" });
-          await Promise.all([...document.images].filter((image) => image.offsetParent && !image.complete).map((image) => image.decode().catch(() => undefined)));
+          // WebKit can leave decode() unsettled for a lazy image, so the wait is bounded.
+          const decoded = [...document.images].filter((image) => image.offsetParent && !image.complete).map((image) => image.decode().catch(() => undefined));
+          await Promise.race([Promise.all(decoded), new Promise((resolve) => setTimeout(resolve, 5_000))]);
         });
         await who.page.addStyleTag({ content: "nextjs-portal{display:none}" });
         await who.page.screenshot({ path: shot(`${size}-${name}`), fullPage: true, type: "jpeg", quality: 70 });
