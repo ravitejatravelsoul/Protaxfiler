@@ -26,3 +26,11 @@ test("stored values are described in words, never as JSON", () => {
   assert.deepEqual(parseRecord("not json"), {});
   assert.deepEqual(parseRecord("[1]"), {});
 });
+
+test("protect returns a copy with sensitive keys masked and numbers removed from text", async () => {
+  const { protect, mask } = await import("../lib/sensitive.ts");
+  const stored = { phone: "+1 555 010 4477", ssn: "900-00-1234", notes: "My number is 900-00-1234.", nested: [{ address: "42 Fixture Street" }] };
+  const safe = JSON.stringify(protect(stored));
+  for (const secret of ["900-00-1234", "555 010", "Fixture Street"]) assert.ok(!safe.includes(secret), secret);
+  assert.equal(mask("phone", "•••• 4477"), "•••• 4477", "masking twice changes nothing");
+});

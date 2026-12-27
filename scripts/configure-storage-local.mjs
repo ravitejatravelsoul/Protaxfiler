@@ -21,6 +21,8 @@ const identities = [
   identity("admin", ["Admin", "Read", "Write", "List", "Tagging"]),
   identity("application", bucketAccess("ptf-quarantine", "ptf-documents")),
   identity("tests", bucketAccess("ptf-test-quarantine", "ptf-test-documents")),
+  // Used only to restore a backup into an isolated installation; it cannot reach the other buckets.
+  identity("restore", bucketAccess("ptf-restore-quarantine", "ptf-restore-documents")),
 ];
 // The container runs as another user, so the mounted file has to be readable by it.
 fs.writeFileSync(identityFile, `${JSON.stringify({ identities }, null, 2)}\n`, { mode: 0o644 });
@@ -44,6 +46,10 @@ const settings = {
   S3_TEST_DOCUMENT_BUCKET: "ptf-test-documents",
   S3_ADMIN_ACCESS_KEY_ID: credentials("admin").accessKey,
   S3_ADMIN_SECRET_ACCESS_KEY: credentials("admin").secretKey,
+  S3_RESTORE_ACCESS_KEY_ID: credentials("restore").accessKey,
+  S3_RESTORE_SECRET_ACCESS_KEY: credentials("restore").secretKey,
+  S3_RESTORE_QUARANTINE_BUCKET: "ptf-restore-quarantine",
+  S3_RESTORE_DOCUMENT_BUCKET: "ptf-restore-documents",
   CLAMD_TEST_ADDRESS: "127.0.0.1:54391",
 };
 const current = fs.existsSync(environmentFile) ? fs.readFileSync(environmentFile, "utf8") : "";

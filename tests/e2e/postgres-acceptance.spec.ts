@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { expect, test, type Page } from "@playwright/test";
 import { expectAccessible, expectNoSidewaysScroll } from "../support/accessibility";
 import {
-  accept, address, assign, connectDatabase, database, enroll, invite, openTab, password, person, signIn, totp, type Person,
+  accept, address, assign, confirmInformation, connectDatabase, database, enroll, invite, openTab, password, person, signIn, totp, type Person,
 } from "./postgres-helpers";
 import { startApplication, stopApplication, type ApplicationServer } from "./postgres-server";
 
@@ -216,6 +216,10 @@ test("customer, preparer, reviewer and administrator complete their work on scre
     await uploadDocument(page, pdf("w2"));
     await expect(page.getByRole("progressbar", { name: "Documents provided" })).toHaveAttribute("aria-valuenow", "100");
     await page.goto("/questionnaire");
+    await page.getByRole("button", { name: "Submit for professional review" }).click();
+    await shown(page, "Confirm your filing information for this tax year before submitting.");
+    await confirmInformation(customer);
+    await capture(customer, "customer-filing-information");
     await page.getByRole("button", { name: "Submit for professional review" }).click();
     await shown(page, "Filing submitted for staff review.");
     await expect(page.getByLabel("Filing status")).toBeDisabled();

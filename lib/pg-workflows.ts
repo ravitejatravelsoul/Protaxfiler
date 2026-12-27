@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import type { Actor } from "@/lib/auth";
+import { confirmFilingInformation, getFilingInformation } from "@/lib/pg-filing-information";
 import { getPostgresBusinessResource, invoicesFor, isBusinessAction, isBusinessResource, postPostgresBusinessAction } from "@/lib/pg-business";
 import { getPostgresFilingResource, isFilingAction, isFilingResource, postPostgresFilingAction } from "@/lib/pg-filings";
 import { getPostgresStaffWorkflow, isStaffAdministrationAction, postPostgresStaffAdministration, unsupported } from "@/lib/pg-staff";
@@ -11,6 +12,7 @@ import { mergeProfile } from "@/lib/profile";
 export async function getPostgresWorkflow(actor: Actor, request: NextRequest): Promise<NextResponse> {
   const resource = request.nextUrl.searchParams.get("resource");
   try {
+    if (resource === "filing-information") return await getFilingInformation(actor, request.nextUrl.searchParams.get("applicationId"));
     if (isFilingResource(resource)) return await getPostgresFilingResource(actor, resource, request);
     if (isBusinessResource(resource)) return await getPostgresBusinessResource(actor, resource, request);
     if (actor.role !== "customer" || resource === "staff" || resource === "customers" || resource === "queue") {
@@ -26,8 +28,7 @@ export async function getPostgresWorkflow(actor: Actor, request: NextRequest): P
     if (resource === "filings") {
       const data = await withPgActor(actor.id, async (client) => {
         const filings = await client.query(`SELECT id,tax_year,filing_type,filing_scope,status,progress,
-          questionnaire_json::text AS questionnaire_json,taxpayer_json::text AS taxpayer_json,
-          submitted_at,created_at,updated_at FROM applications
+          questionnaire_json::text AS questionnaire_json,submitted_at,created_at,updated_at FROM applications
           WHERE customer_id=$1 ORDER BY tax_year DESC,created_at DESC`, [actor.id]);
         const household = await client.query(`SELECT h.id,h.application_id,h.member_type,h.first_name,h.last_name,
           h.relationship,h.tax_year,h.details_json::text AS details_json
@@ -45,7 +46,7 @@ export async function getPostgresWorkflow(actor: Actor, request: NextRequest): P
       if (!applicationId) return NextResponse.json({ error: "Filing not found." }, { status: 404 });
       const data = await withPgActor(actor.id, async (client) => {
         const application = await client.query(`SELECT id,customer_id,tax_year,filing_type,filing_scope,status,progress,
-          questionnaire_json::text AS questionnaire_json,taxpayer_json::text AS taxpayer_json,submitted_at,
+          questionnaire_json::text AS questionnaire_json,submitted_at,
           assigned_reviewer_id FROM applications WHERE id=$1`, [applicationId]);
         if (!application.rowCount) return null;
         const household = await client.query(`SELECT member_type,first_name,last_name,relationship,details_json::text AS details_json
@@ -84,6 +85,7 @@ export async function postPostgresWorkflow(actor: Actor, raw: unknown, origin: s
     return NextResponse.json({ error: "Apply referral credit to a specific invoice from the billing page (invoice.redeem-credit)." }, { status: 410 });
   }
   if (actor.role !== "customer") return unsupported();
+  if (action === "filing.confirm-information") return confirmFilingInformation(actor, data);
   try {
     if (action === "profile.update") {
       const rejection = await withPgActor(actor.id, async (client) => {

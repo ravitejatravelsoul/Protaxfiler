@@ -61,7 +61,7 @@ jobs:
 
   postgres:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     services:
       postgres:
         image: postgres:17-alpine
@@ -117,12 +117,18 @@ jobs:
       - run: npm run test:import
       # Test buckets only: access restrictions, scan lifecycle, transfer, import and reconciliation.
       - run: npm run test:storage
+      # Backs up a throwaway database and its documents, damages copies, and restores into a
+      # separate database and buckets. pg_dump and pg_restore run inside the service container.
+      - name: Encrypted backup and isolated restore
+        env:
+          PROTAXFILER_PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: npm run test:recovery
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e:postgres
-      # The portals and the acceptance journey again in the other two engines.
+      # The portals, the acceptance journey and filing information again in the other two engines.
       - run: npx playwright install --with-deps firefox webkit
-      - run: PLAYWRIGHT_BROWSER=firefox npm run test:e2e:postgres -- postgres-portal postgres-acceptance --output=test-results/postgres-firefox
-      - run: PLAYWRIGHT_BROWSER=webkit npm run test:e2e:postgres -- postgres-portal postgres-acceptance --output=test-results/postgres-webkit
+      - run: PLAYWRIGHT_BROWSER=firefox npm run test:e2e:postgres -- postgres-portal postgres-acceptance postgres-filing-information --output=test-results/postgres-firefox
+      - run: PLAYWRIGHT_BROWSER=webkit npm run test:e2e:postgres -- postgres-portal postgres-acceptance postgres-filing-information --output=test-results/postgres-webkit
       - name: Upload PostgreSQL browser evidence
         if: always()
         uses: actions/upload-artifact@v4

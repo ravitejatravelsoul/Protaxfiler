@@ -88,6 +88,7 @@ test("dashboards show each role its own records on every screen size", async ({ 
       buffer: Buffer.from(`%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Synthetic (${filingId}) >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n`) });
     await customer.page.getByRole("button", { name: "Upload and scan" }).click();
     await expect.poll(async () => (await database.query("SELECT 1 FROM documents WHERE application_id=$1", [filingId])).rowCount).toBe(1);
+    await ok(customer, "filing.confirm-information", { filingId, information: { firstName: "Synthetic", lastName: "Customer" }, expectedRevision: 0 });
     await ok(customer, "filing.submit", { filingId });
     await ok(admin, "filing.assign", { filingId, preparerEmail: preparer.email, reviewerEmail: reviewer.email });
     await ok(preparer, "filing.status", { filingId, status: "In Preparation" });

@@ -6,7 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import {
-  accept, address, api, assign, connectDatabase, database, enroll, invite, openTab, password, person,
+  accept, address, api, assign, confirmInformation, connectDatabase, database, enroll, invite, openTab, password, person,
   screenshot, signIn, totp, workflow, type Person,
 } from "./postgres-helpers";
 import { testStorageEnvironment } from "../../lib/object-store.mjs";
@@ -280,7 +280,7 @@ test("PostgreSQL customer, preparer and reviewer complete a tax-year application
   });
 
   await test.step("6. customer submits the application", async () => {
-    await customer.page.goto("/questionnaire");
+    await confirmInformation(customer);
     await customer.page.getByRole("button", { name: "Submit for professional review" }).click();
     await expect(customer.page.getByText("Filing submitted for staff review.")).toBeVisible();
     expect(await filingState(filingId)).toBe("Submitted");

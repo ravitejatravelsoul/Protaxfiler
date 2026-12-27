@@ -356,6 +356,12 @@ export const demoPages: Record<string, DemoPageContent> = {
     cards: [],
     notice: "Every step is audited. Support staff and password reset cannot remove MFA.",
   },
+  operations: {
+    group: "admin", eyebrow: "Administration", title: "Operational health",
+    description: "Dependency, backup and reconciliation status of this installation.",
+    cards: [],
+    notice: "No credentials or customer data are shown here.",
+  },
   content: {
     group: "admin", eyebrow: "Administration", title: "Website content settings",
     description: "Preview configurable company information and service visibility.",
@@ -413,10 +419,11 @@ export const adminNavigation: DemoLink[] = [
   { label: "Notifications", href: "/notifications" },
   { label: "Audit log", href: "/audit" },
   { label: "Website content", href: "/content" },
+  { label: "Operational health", href: "/operations" },
 ];
 
 /** Pages that exist only when PostgreSQL is the database. */
-export const postgresOnlyPages = ["billing", "mfa-recovery"];
+export const postgresOnlyPages = ["billing", "mfa-recovery", "operations"];
 
 /** Replaces preview wording on pages that show real records in PostgreSQL mode. */
 export const postgresCopy: Record<string, Partial<Pick<DemoPageContent, "description" | "notice">>> = {

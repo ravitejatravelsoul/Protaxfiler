@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "note": "Placeholder periods for dry runs only. The owner has not approved any retention period.",
+  "approvedBy": null,
+  "filingRecordYears": 7,
+  "documentYears": 7,
+  "backupDays": 35
+}

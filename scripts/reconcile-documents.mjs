@@ -48,6 +48,12 @@ try {
       report.removed.push(label);
     }
   }
+  // The operations view shows the latest result: counts only, no names or contents. It passes
+  // only when every record was read; records held by the other adapter were not.
+  await client.query("INSERT INTO operational_checks(kind,status,subject,summary) VALUES('document_reconciliation',$1,$2,$3::jsonb)",
+    [report.missing.length + report.corrupted.length + report.onOtherAdapter ? "failed" : "passed", store.kind, JSON.stringify({
+      records: report.records, verified: report.verified, notChecked: report.onOtherAdapter, missing: report.missing.length,
+      corrupted: report.corrupted.length, unreferenced: report.unreferenced.length })]);
   const output = JSON.stringify({ mode: remove ? "cleanup" : "dry-run", ...report }, null, 2);
   if (argument("report")) fs.writeFileSync(argument("report"), `${output}\n`);
   console.log(output);

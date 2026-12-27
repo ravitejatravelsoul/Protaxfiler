@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { Card, Facts, Field, Loading, Progress } from "@/components/portal/ui";
 import { Empty, StatusBadge } from "@/components/portal/widgets";
+import FilingInformation from "@/components/pg/FilingInformation";
 import { area, Feedback, input, label, primary, secondary } from "@/components/pg/shared";
 
 type Filing = { id: string; tax_year: number; filing_type: string; status: string; questionnaire_json: string };
@@ -37,7 +38,7 @@ function selectionData(filing: Filing, members: HouseholdMember[]) {
   return { answers, spouseFirstName: spouse?.first_name ?? "", spouseLastName: spouse?.last_name ?? "", dependents };
 }
 
-export default function TaxQuestionnaire() {
+export default function TaxQuestionnaire({ postgres = false }: { postgres?: boolean }) {
   const [filings, setFilings] = useState<Filing[]>([]);
   const [household, setHousehold] = useState<HouseholdMember[]>([]);
   const [filingId, setFilingId] = useState("");
@@ -228,6 +229,7 @@ export default function TaxQuestionnaire() {
           </select>
         </label>
         <div className="mt-4"><Progress label="Questionnaire progress" done={done.slice(0, 3).filter(Boolean).length} total={3} /></div>
+        {postgres && <p className="mt-3 text-sm"><a href="#filing-information" className="font-bold text-brand-800 underline">Review your filing information</a> before submitting.</p>}
         {!editable && <p className="mt-3 rounded-lg bg-mint/60 p-3 text-sm text-slate-800">This filing has been submitted, so these answers can no longer be changed. Send your tax professional a <Link href="/messages" className="font-bold underline">secure message</Link> if something is wrong.</p>}
       </Card>
 
@@ -324,6 +326,11 @@ export default function TaxQuestionnaire() {
           </div>
         )}
       </form>
+
+      {postgres && selected && (
+        <FilingInformation key={selected.id} filingId={selected.id} taxYear={selected.tax_year} status={selected.status}
+          onStatusChange={() => setFilings((current) => current.map((item) => item.id === selected.id ? { ...item, status: "Needs Preparation Changes" } : item))} />
+      )}
     </div>
   );
 }

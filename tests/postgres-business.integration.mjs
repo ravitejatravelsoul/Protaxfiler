@@ -4,6 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import pg from "pg";
+import { confirmFixtureInformation } from "./support/filing-information.mjs";
 
 const url = process.env.DATABASE_TEST_URL;
 const adminUrl = process.env.DATABASE_TEST_MIGRATION_URL;
@@ -55,11 +56,12 @@ async function scenario(run) {
   }
 }
 
-async function filingWithAssignment({ as, p }, customer = p.customer) {
+async function filingWithAssignment({ admin, as, p }, customer = p.customer) {
   const id = uuid();
   await as(customer, "SELECT app_create_customer_application($1,2025,'Original return','Federal')", [id]);
   await as(customer, "SELECT app_save_customer_questionnaire($1,$2::jsonb,$3::jsonb)",
     [id, JSON.stringify({ filingStatus: "Single", incomeSources: ["W-2 wages"] }), JSON.stringify({ spouse: null, dependents: [] })]);
+  await confirmFixtureInformation(admin, as, customer, id);
   await as(p.administrator, "SELECT app_assign_customer_filing($1,$2,$3)", [id, p.preparer, p.reviewer]);
   return id;
 }

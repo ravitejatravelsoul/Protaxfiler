@@ -1,5 +1,5 @@
-// Presentation-only masking for taxpayer details shown to staff. It reduces what is visible on
-// screen; it is not an access control, because authorised staff can reveal each value.
+// Masking of taxpayer details for staff. protect() runs on the server, so masked values are
+// what is delivered; the only way to a hidden filing value is the recorded reveal request.
 
 const identifier = /ssn|social|^tin$|itin|^ein$|taxid|account|routing|birth|dob|passport|licen[cs]e/i;
 const contact = /^(phone|address)$/i;
@@ -8,6 +8,8 @@ export const isSensitive = (key: string) => identifier.test(key) || contact.test
 
 /** Keeps the last four characters of numbers and hides everything else. */
 export function mask(key: string, value: string): string {
+  // Already masked by the server.
+  if (value.startsWith("••••") || value.startsWith("Hidden")) return value;
   if (/birth|dob/i.test(key)) return "Hidden";
   if (/^address$/i.test(key)) return "Hidden street address";
   const tail = value.replace(/[^0-9a-z]/gi, "").slice(-4);
@@ -43,3 +45,16 @@ export function parseRecord(json: string | null | undefined): Record<string, unk
     return {};
   }
 }
+
+/** A copy that is safe to send to staff: sensitive keys masked, identifier-like numbers removed from text. */
+export function protect(value: unknown, key = ""): unknown {
+  if (Array.isArray(value)) return value.map((item) => protect(item, key));
+  if (value && typeof value === "object") {
+    return Object.fromEntries(Object.entries(value).map(([name, item]) => [name, protect(item, name)]));
+  }
+  if (value === null || value === "" || typeof value === "boolean") return value;
+  if (isSensitive(key)) return mask(key, String(value));
+  return typeof value === "string" ? redact(value) : value;
+}
+
+export const protectJson = (json: string | null | undefined) => JSON.stringify(protect(parseRecord(json)));

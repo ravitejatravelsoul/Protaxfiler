@@ -11,6 +11,8 @@ const pool = isPostgresRuntime
       application_name: "protaxfiler",
     })
   : null;
+// An idle connection lost to a database restart or network fault must not end the process.
+pool?.on("error", (error) => console.error("PostgreSQL connection lost", { errorName: error.name }));
 
 export function requirePgPool(): Pool {
   if (!pool) throw new Error("DATABASE_URL is required for PostgreSQL runtime mode.");
@@ -22,6 +24,9 @@ export async function withPgActor<T>(
   operation: (client: PoolClient) => Promise<T>,
 ): Promise<T> {
   const client = await requirePgPool().connect();
+  // A connection that drops mid-transaction reports it through the query, not as a crash.
+  const ignore = () => {};
+  client.on("error", ignore);
   try {
     await client.query("BEGIN");
     await client.query("SELECT set_config('app.user_id',$1,true)", [actorId]);
@@ -29,9 +34,10 @@ export async function withPgActor<T>(
     await client.query("COMMIT");
     return result;
   } catch (error) {
-    await client.query("ROLLBACK");
+    await client.query("ROLLBACK").catch(() => {});
     throw error;
   } finally {
+    client.off("error", ignore);
     client.release();
   }
 }

@@ -103,6 +103,7 @@ test("A: a mistaken request is cancelled and an acknowledged return is corrected
   filingId = (await ok(customer, "filing.create", { taxYear: 2025, filingType: "Original return", filingScope: "Federal" })).filingId as string;
   await ok(customer, "questionnaire.save", { filingId, answers: { filingStatus: "Single", incomeSources: ["W-2 wages"] } });
   const w2 = (await upload(customer, { applicationId: filingId, category: "W-2" }, pdf(`w2 ${filingId}`))).body.documentId!;
+  await ok(customer, "filing.confirm-information", { filingId, information: { firstName: "Synthetic", lastName: "Customer" }, expectedRevision: 0 });
   await ok(customer, "filing.submit", { filingId });
   await ok(admin, "filing.assign", { filingId, preparerEmail: preparer.email, reviewerEmail: reviewer.email });
   await ok(preparer, "filing.status", { filingId, status: "In Preparation" });

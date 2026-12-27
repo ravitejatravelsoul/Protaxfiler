@@ -8,16 +8,28 @@ import { isPostgresRuntime } from "@/lib/postgres";
 import { mergeProfile } from "@/lib/profile";
 import { createPostgresLead } from "@/lib/pg-business";
 import { getPortalSummary } from "@/lib/portal-summaries";
+import { protectJson } from "@/lib/sensitive";
 import { getPostgresWorkflow, postPostgresWorkflow } from "@/lib/pg-workflows";
+import { rejectCrossOrigin } from "@/lib/request-origin";
 
 const requestSchema = z.object({
-  action: z.enum(["lead.create", "lead.update", "profile.update", "filing.create", "filing.submit", "filing.assign", "filing.status", "filing.customer-review", "filing.request-correction", "questionnaire.save", "message.create", "message.read", "support.create", "support.update", "support.reply", "notification.read", "notification.read-all", "notification.preferences", "staff.update", "staff.invite", "staff.revoke-sessions", "staff.reset-mfa", "document.upload", "document.review", "document.request", "task.create", "task.update", "invoice.create", "referral.campaign.create", "referral.update", "referral.approve", "referral.redeem", "filing.reopen", "document.request-cancel", "appointment.schedule", "appointment.cancel", "lead.convert", "invoice.adjust", "invoice.payment", "invoice.redeem-credit", "invoice.cancel", "payment.checkout", "referral.campaign.update", "referral.reverse", "content.save", "content.settings", "mfa-recovery.request", "mfa-recovery.decide"]),
+  action: z.enum(["lead.create", "lead.update", "profile.update", "filing.create", "filing.submit", "filing.assign", "filing.status", "filing.customer-review", "filing.request-correction", "questionnaire.save", "filing.confirm-information", "message.create", "message.read", "support.create", "support.update", "support.reply", "notification.read", "notification.read-all", "notification.preferences", "staff.update", "staff.invite", "staff.revoke-sessions", "staff.reset-mfa", "document.upload", "document.review", "document.request", "task.create", "task.update", "invoice.create", "referral.campaign.create", "referral.update", "referral.approve", "referral.redeem", "filing.reopen", "document.request-cancel", "appointment.schedule", "appointment.cancel", "lead.convert", "invoice.adjust", "invoice.payment", "invoice.redeem-credit", "invoice.cancel", "payment.checkout", "referral.campaign.update", "referral.reverse", "content.save", "content.settings", "mfa-recovery.request", "mfa-recovery.decide"]),
   data: z.record(z.string(), z.unknown()),
 });
 
 const customerRoles = ["customer"] as const;
 const staffRoles = ["tax_preparer", "tax_reviewer", "administrator", "super_administrator"] as const;
 const adminRoles = ["administrator", "super_administrator"] as const;
+
+/** A lost database is answered plainly. The cause is logged by name only. */
+async function whileAvailable(work: () => Promise<NextResponse>): Promise<NextResponse> {
+  try {
+    return await work();
+  } catch (error) {
+    console.error("Workflow request failed", { errorName: error instanceof Error ? error.name : "UnknownError" });
+    return NextResponse.json({ error: "The service is temporarily unavailable. Try again shortly." }, { status: 503, headers: { "Cache-Control": "no-store" } });
+  }
+}
 
 export async function GET(request: NextRequest) {
   const summary = request.nextUrl.searchParams.get("resource");
@@ -27,9 +39,11 @@ export async function GET(request: NextRequest) {
     return getPortalSummary(signedIn, summary);
   }
   if (isPostgresRuntime) {
-    const actor = await getActor();
-    if (!actor) return NextResponse.json({ error: "Sign in to continue." }, { status: 401 });
-    return getPostgresWorkflow(actor, request);
+    return whileAvailable(async () => {
+      const actor = await getActor();
+      if (!actor) return NextResponse.json({ error: "Sign in to continue." }, { status: 401 });
+      return getPostgresWorkflow(actor, request);
+    });
   }
   const actor = await getActor();
   if (!actor) return NextResponse.json({ error: "Sign in to continue." }, { status: 401 });
@@ -198,7 +212,14 @@ export async function GET(request: NextRequest) {
         .all(filing.id);
       const events = db.prepare("SELECT event_type,from_status,to_status,details_json,created_at FROM application_events WHERE application_id=? ORDER BY created_at DESC LIMIT 100")
         .all(filing.id);
-      return NextResponse.json({ application, household, events });
+      if (actor.role === "customer") return NextResponse.json({ application, household, events });
+      // Staff receive masked values from the server, not the stored ones.
+      const stored = application as Record<string, string>;
+      return NextResponse.json({
+        application: { ...stored, taxpayer_json: protectJson(stored.taxpayer_json), questionnaire_json: protectJson(stored.questionnaire_json) },
+        household: (household as Array<Record<string, string>>).map((member) => ({ ...member, details_json: protectJson(member.details_json) })),
+        events: (events as Array<Record<string, string>>).map((event) => ({ ...event, details_json: protectJson(event.details_json) })),
+      });
     }
     if (resource === "queue" || resource === "tasks") {
       requireRole(actor, [...staffRoles]);
@@ -272,19 +293,6 @@ function zonedLocalToUtc(value: string, timezone: string): string | null {
   return null;
 }
 
-function rejectCrossOrigin(request: NextRequest): NextResponse | null {
-  const origin = request.headers.get("origin");
-  let allowed = false;
-  try {
-    allowed = Boolean(origin && new URL(origin).host === request.nextUrl.host);
-  } catch {
-    allowed = false;
-  }
-  if (!allowed) {
-    return NextResponse.json({ error: "Request origin could not be verified." }, { status: 403 });
-  }
-  return null;
-}
 
 type FilingRecord = { id: string; customer_id: string; assigned_preparer_id: string | null; assigned_reviewer_id: string | null; tax_year?: number; status: string };
 
@@ -315,10 +323,12 @@ export async function POST(request: NextRequest) {
   const { action, data } = parsed.data;
 
   if (isPostgresRuntime) {
-    if (action === "lead.create") return createPostgresLead(request, data);
-    const actor = await getActor();
-    if (!actor) return NextResponse.json({ error: "Sign in to continue." }, { status: 401 });
-    return postPostgresWorkflow(actor, { action, data }, new URL(request.url).origin);
+    return whileAvailable(async () => {
+      if (action === "lead.create") return createPostgresLead(request, data);
+      const actor = await getActor();
+      if (!actor) return NextResponse.json({ error: "Sign in to continue." }, { status: 401 });
+      return postPostgresWorkflow(actor, { action, data }, new URL(request.url).origin);
+    });
   }
 
   if (action === "lead.create") {

@@ -116,6 +116,15 @@ export async function accept(invitee: Person) {
   return link;
 }
 
+/** The customer checks and confirms their details for the first filing listed, on screen. */
+export async function confirmInformation(who: Person) {
+  await who.page.goto("/questionnaire");
+  const card = who.page.getByRole("region", { name: "Filing information" });
+  await card.getByRole("checkbox", { name: /^I reviewed these details/ }).check();
+  await card.getByRole("button", { name: "Confirm filing information" }).click();
+  await expect(card.getByText(/^Confirmed · revision/)).toBeVisible();
+}
+
 /** Opens one section of the staff case workspace. Tab names may carry a count. */
 export async function openTab(page: Page, name: string) {
   const tab = page.getByRole("tab", { name: new RegExp(`^${name}`) });

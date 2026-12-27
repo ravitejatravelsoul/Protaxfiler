@@ -11,6 +11,7 @@ const eslintConfig = defineConfig([
     ".next/**",
     ".next-e2e/**",
     ".next-e2e-postgres/**",
+    ".next-e2e-recovery/**",
     "test-results/**",
     "playwright-report/**",
     "out/**",

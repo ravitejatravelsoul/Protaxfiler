@@ -1,3 +1,4 @@
+import { protectJson } from "@/lib/sensitive";
 import { randomBytes, randomUUID } from "node:crypto";
 import { paginate, pageRequest } from "@/lib/pg-pagination";
 import { NextRequest, NextResponse } from "next/server";
@@ -59,7 +60,7 @@ export async function getPostgresStaffWorkflow(actor: Actor, resource: string | 
     const applicationId = z.string().uuid().safeParse(request.nextUrl.searchParams.get("applicationId"));
     const data = applicationId.success ? await withPgActor(actor.id, async (client) => {
       const application = await client.query(`SELECT a.id,a.customer_id,a.tax_year,a.filing_type,a.filing_scope,a.status,a.progress,
-          a.questionnaire_json::text AS questionnaire_json,a.taxpayer_json::text AS taxpayer_json,a.submitted_at,
+          a.questionnaire_json::text AS questionnaire_json,a.submitted_at,
           a.assigned_preparer_id,a.assigned_reviewer_id,c.customer_name,c.customer_email
         FROM applications a JOIN app_filing_contacts() c ON c.application_id=a.id WHERE a.id=$1`, [applicationId.data]);
       if (!application.rowCount) return null;
@@ -68,7 +69,13 @@ export async function getPostgresStaffWorkflow(actor: Actor, resource: string | 
       const events = await client.query(`SELECT event_type,from_status,to_status,details_json::text AS details_json,created_at
         FROM application_events WHERE application_id=$1 ORDER BY created_at DESC LIMIT 100`, [applicationId.data]);
       const targets = await client.query<{ targets: string[] }>("SELECT app_transition_targets($1) AS targets", [applicationId.data]);
-      return { application: application.rows[0], household: household.rows, events: events.rows, allowedTransitions: targets.rows[0].targets };
+      // Free text and any sensitive keys are protected here, before anything leaves the server.
+      return {
+        application: { ...application.rows[0], questionnaire_json: protectJson(application.rows[0].questionnaire_json) },
+        household: household.rows.map((member) => ({ ...member, details_json: protectJson(member.details_json) })),
+        events: events.rows.map((event) => ({ ...event, details_json: protectJson(event.details_json) })),
+        allowedTransitions: targets.rows[0].targets,
+      };
     }) : null;
     return data
       ? NextResponse.json(data)

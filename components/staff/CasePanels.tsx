@@ -2,9 +2,9 @@
 
 import { Card, Facts } from "@/components/portal/ui";
 import { Empty, StatusBadge } from "@/components/portal/widgets";
+import FilingSnapshot from "@/components/staff/FilingSnapshot";
 import { formatTime } from "@/lib/format-time";
-import { describe, humanize, isSensitive, mask, parseRecord, redact } from "@/lib/sensitive";
-import { useState } from "react";
+import { describe, humanize, isSensitive, parseRecord, redact } from "@/lib/sensitive";
 
 // Read-only presentations of one case. Stored JSON is always shown as labelled text.
 
@@ -14,33 +14,26 @@ export type History = { event_type: string; from_status: string | null; to_statu
 
 const profileOrder = ["firstName", "lastName", "email", "phone", "occupation", "address", "city", "state", "postalCode"];
 
-/** A value that stays masked until the person asks to see it. */
-function Protected({ name, value }: { name: string; value: string }) {
-  const [shown, setShown] = useState(false);
-  return (
-    <span className="flex flex-wrap items-center gap-2">
-      <span>{shown ? value : mask(name, value)}</span>
-      <button type="button" aria-pressed={shown} onClick={() => setShown(!shown)} className="text-xs font-bold text-brand-800 underline">
-        {shown ? "Hide" : "Show"} <span className="sr-only">{humanize(name).toLowerCase()}</span>
-      </button>
-    </span>
-  );
-}
 
 const fact = (key: string, value: unknown) => ({
   label: humanize(key),
-  value: isSensitive(key) && typeof value !== "object" && value ? <Protected name={key} value={String(value)} /> : describe(value),
+  // Sensitive values arrive from the server already masked.
+  value: isSensitive(key) && typeof value !== "object" && value ? String(value) : describe(value),
 });
 
-export function TaxpayerPanel({ taxpayerJson, household }: { taxpayerJson: string; household: Household[] }) {
+export function TaxpayerPanel({ applicationId, taxYear, postgres, taxpayerJson, household }: {
+  applicationId: string; taxYear: number; postgres: boolean; taxpayerJson?: string; household: Household[];
+}) {
   const profile = parseRecord(taxpayerJson);
   const keys = [...profileOrder.filter((key) => key in profile), ...Object.keys(profile).filter((key) => !profileOrder.includes(key))];
   return (
     <>
-      <Card title="Taxpayer details" description="Sensitive values are hidden until you choose to show them.">
-        {keys.length ? <Facts items={keys.map((key) => fact(key, profile[key]))} />
-          : <Empty>No profile details are attached to this case. A customer&apos;s own profile stays private to them, so ask for anything you need by secure message.</Empty>}
-      </Card>
+      {postgres ? <FilingSnapshot key={applicationId} applicationId={applicationId} taxYear={taxYear} /> : (
+        <Card title="Taxpayer details" description="Sensitive values are masked in this local demo.">
+          {keys.length ? <Facts items={keys.map((key) => fact(key, profile[key]))} />
+            : <Empty>No profile details are attached to this case.</Empty>}
+        </Card>
+      )}
       <Card title="Household">
         {!household.length ? <Empty>No spouse or dependent information saved.</Empty> : (
           <ul className="grid gap-3 sm:grid-cols-2">

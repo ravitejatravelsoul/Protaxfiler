@@ -26,7 +26,7 @@ type FilingSummary = {
 type ReviewRow = { id: string; version_number: number; stage: string; decision: string; note: string; created_at: string };
 type DocumentRow = { id: string; category: string; safe_name: string; status: string; review_note: string | null; version_number: number; mime_type: string };
 type TaskRow = { id: string; application_id: string; title: string; details: string; status: string; tax_year: number };
-type ApplicationDetails = { id: string; customer_id: string; customer_name: string; customer_email: string; tax_year: number; filing_type: string; filing_scope?: string; submitted_at?: string | null; status: string; questionnaire_json: string; taxpayer_json: string; assigned_reviewer_id: string | null };
+type ApplicationDetails = { id: string; customer_id: string; customer_name: string; customer_email: string; tax_year: number; filing_type: string; filing_scope?: string; submitted_at?: string | null; status: string; questionnaire_json: string; taxpayer_json?: string; assigned_reviewer_id: string | null };
 type HistoryRow = { event_type: string; from_status: string | null; to_status: string | null; details_json: string; created_at: string };
 type RequestRow = { id: string; category: string; instructions: string; status: string; cancel_reason: string | null };
 type HouseholdRow = { member_type: string; first_name: string; last_name: string; relationship: string; details_json: string };
@@ -397,7 +397,7 @@ export default function StaffWorkflowPanel({ role, initialTab = "overview" }: { 
             )}
           </TabPanel>
 
-          <TabPanel id="taxpayer" value={tab} idBase="case"><TaxpayerPanel key={current.id} taxpayerJson={current.taxpayer_json} household={household} /></TabPanel>
+          <TabPanel id="taxpayer" value={tab} idBase="case"><TaxpayerPanel key={current.id} applicationId={current.id} taxYear={current.tax_year} postgres={postgres} taxpayerJson={current.taxpayer_json} household={household} /></TabPanel>
           <TabPanel id="questionnaire" value={tab} idBase="case"><QuestionnairePanel key={current.id} questionnaireJson={current.questionnaire_json} /></TabPanel>
           <TabPanel id="income" value={tab} idBase="case"><IncomePanel questionnaireJson={current.questionnaire_json} documents={documents} /></TabPanel>
 

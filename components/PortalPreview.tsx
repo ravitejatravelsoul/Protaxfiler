@@ -37,6 +37,7 @@ import MfaRecoveryPanel from "@/components/pg/MfaRecoveryPanel";
 import PublicContent from "@/components/pg/PublicContent";
 import ReferralAdminPanel from "@/components/pg/ReferralAdminPanel";
 import ReferralPanel from "@/components/pg/ReferralPanel";
+import OperationsHealth from "@/components/pg/OperationsHealth";
 import ProfileForm from "@/components/ProfileForm";
 import type { UserRole } from "@/lib/auth";
 import {
@@ -248,7 +249,7 @@ export default function PortalPreview({ slug, page: preview, actorRole, actorNam
           {slug === "account-settings" && actorRole && <SecuritySettings />}
           {conversations && <MessageCenter />}
           {slug === "documents" && actorRole === "customer" && <DocumentCenter />}
-          {slug === "questionnaire" && actorRole === "customer" && <TaxQuestionnaire />}
+          {slug === "questionnaire" && actorRole === "customer" && <TaxQuestionnaire postgres={postgres} />}
           {slug === "filing-review" && actorRole === "customer" && <FilingReview />}
           {slug === "payments" && actorRole === "customer" && (postgres ? <BillingPanel admin={false} /> : <InvoiceCenter />)}
           {postgres && slug === "billing" && actorRole && <BillingPanel admin />}
@@ -258,6 +259,7 @@ export default function PortalPreview({ slug, page: preview, actorRole, actorNam
           {postgres && slug === "leads" && actorRole && <CrmPanel />}
           {postgres && slug === "content" && actorRole && <ContentAdminPanel />}
           {postgres && slug === "mfa-recovery" && actorRole && <MfaRecoveryPanel />}
+          {postgres && slug === "operations" && actorRole && <OperationsHealth />}
           {postgres && (slug === "services" || slug === "faq" || slug === "contact") && <PublicContent show={slug === "services" ? "service" : slug} />}
           {slug === "notifications" && actorRole && <NotificationCenter />}
           {(slug === "help" || slug === "support" || slug === "support-queue") && actorRole && <SupportCenter role={actorRole} />}

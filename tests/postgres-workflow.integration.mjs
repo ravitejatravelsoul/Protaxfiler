@@ -4,6 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import pg from "pg";
+import { confirmFixtureInformation } from "./support/filing-information.mjs";
 
 const url = process.env.DATABASE_TEST_URL;
 const adminUrl = process.env.DATABASE_TEST_MIGRATION_URL;
@@ -50,6 +51,7 @@ async function scenario(run) {
       await as(customerId, "SELECT app_create_customer_application($1,$2,'Original return','Federal')", [id, taxYear]);
       await as(customerId, "SELECT app_save_customer_questionnaire($1,$2::jsonb,$3::jsonb)",
         [id, JSON.stringify({ filingStatus: "Single", incomeSources: ["W-2 wages"] }), JSON.stringify({ spouse: null, dependents: [] })]);
+      await confirmFixtureInformation(admin, as, customerId, id);
       return id;
     };
     const assign = (filingId, preparer = p.preparer, reviewer = p.reviewer) =>

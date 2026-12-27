@@ -23,6 +23,6 @@ export function navigationFor(role: UserRole, postgres: boolean): NavigationGrou
   return [
     { title: "Business", links: pick(adminNavigation, ["/admin", "/reports", "/customers", "/leads", "/support", "/billing", "/referral-admin"]) },
     { title: "Filing work", links: pick(staffNavigation, ["/workspace", "/queue"]) },
-    { title: "Administration", links: pick(adminNavigation, ["/staff", "/mfa-recovery", "/audit", "/content", "/notifications"]) },
+    { title: "Administration", links: pick(adminNavigation, ["/staff", "/mfa-recovery", "/operations", "/audit", "/content", "/notifications"]) },
   ];
 }
