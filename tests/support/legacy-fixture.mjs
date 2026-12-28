@@ -54,7 +54,9 @@ export function buildLegacyDataset({ directory, run, operatorEmail, bulk = 0 }) 
     });
     filing("maria-2025", "maria", 2025, "Customer Acknowledged Review", { submitted_at: at(10) });
     filing("maria-2024", "maria", 2024, "In Preparation");
-    filing("noah-2025", "noah", 2025, "Awaiting Customer Documents");
+    // With a whole-profile copy as old versions stored it, which the import must not carry over.
+    filing("noah-2025", "noah", 2025, "Awaiting Customer Documents",
+      { taxpayer_json: JSON.stringify({ firstName: "Noah", phone: "555-0142", address: "9 Excluded Synthetic Way" }) });
     filing("noah-2023", "noah", 2023, "Completed");
     insert("application_household", { id: "spouse", application_id: "maria-2025", member_type: "spouse", first_name: "Sam", last_name: "Legacy", relationship: "Spouse", tax_year: 2025 });
     for (const [id, application, actor, type, from, to, minute] of [

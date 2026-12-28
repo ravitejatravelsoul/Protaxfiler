@@ -113,6 +113,8 @@ jobs:
       - run: npm run db:pg:migrate
       - run: npm run db:pg:migrate:test
       - run: npm run test:postgres
+      # Synthetic-only guard, email outbox, retry and requeue, against a throwaway database.
+      - run: npm run test:email
       # Creates and drops its own throwaway databases: transfer, rollback, reconciliation and upgrade.
       - run: npm run test:import
       # Test buckets only: access restrictions, scan lifecycle, transfer, import and reconciliation.
@@ -140,4 +142,35 @@ jobs:
         with:
           name: postgres-evidence-${{ github.run_id }}
           path: test-results/
+          if-no-files-found: ignore
+
+  # The whole container stack from empty volumes, driven through the browser, including
+  # restart, failure and restore cases. Secrets are generated for this run only.
+  staging:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run staging:configure
+      - run: npm run staging:up
+      - run: npm run test:staging
+      - name: Show service logs
+        if: failure()
+        run: docker compose -f infra/staging/compose.yml logs --no-color --tail 200
+      - name: Upload staging evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: staging-evidence-${{ github.run_id }}
+          path: |
+            test-results/
+            docs/review/screenshots/staging-*.png
           if-no-files-found: ignore

@@ -1,0 +1,14 @@
+{
+  "note": "Synthetic staging settings. The interval is a proposal for testing, not an approved service level.",
+  "intervalMinutes": 240,
+  "graceMinutes": 30,
+  "retries": 2,
+  "retryDelaySeconds": 10,
+  "outputDirectory": "/var/ptf/backups",
+  "secondaryDirectory": "/var/ptf/secondary",
+  "stateDirectory": "/var/ptf/state",
+  "keyring": "/var/ptf/keys/keyring.json",
+  "maxBackupBytes": 5368709120,
+  "minFreeBytes": 1073741824,
+  "warnPercent": 80
+}

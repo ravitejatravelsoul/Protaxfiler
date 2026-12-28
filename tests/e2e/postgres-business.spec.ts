@@ -360,7 +360,9 @@ test("E: notifications, preferences, reports, audit, directories and published c
   await customer.page.screenshot({ path: screenshot("notifications"), fullPage: true });
   await customer.page.getByRole("button", { name: "Mark all read" }).click();
   await expect.poll(unread).toBe(0);
-  await customer.page.getByRole("checkbox", { name: "billing updates" }).uncheck();
+  // The box changes once the server has saved the preference, so wait for that.
+  await customer.page.getByRole("checkbox", { name: "billing updates" }).click();
+  await expect(customer.page.getByRole("checkbox", { name: "billing updates" })).not.toBeChecked();
   await expect(customer.page.getByText("Notification preference saved.")).toBeVisible();
   const requestId = randomUUID();
   await ok(admin, "invoice.create", { requestId, customerId: await userId(customer), description: "Muted invoice", amountCents: 1500 });

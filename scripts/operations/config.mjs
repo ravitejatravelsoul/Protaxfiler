@@ -29,6 +29,9 @@ export function readSchedule(file) {
     retryDelaySeconds: number("retryDelaySeconds", 0, 0),
     outputDirectory: config.outputDirectory,
     secondaryDirectory: config.secondaryDirectory || null,
+    maxBackupBytes: config.maxBackupBytes === undefined || config.maxBackupBytes === null ? null : number("maxBackupBytes", 1),
+    minFreeBytes: number("minFreeBytes", 0, 1_073_741_824),
+    warnPercent: number("warnPercent", 1, 80),
     stateDirectory: config.stateDirectory,
     keyring: config.keyring,
   };

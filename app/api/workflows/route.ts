@@ -10,7 +10,8 @@ import { createPostgresLead } from "@/lib/pg-business";
 import { getPortalSummary } from "@/lib/portal-summaries";
 import { protectJson } from "@/lib/sensitive";
 import { getPostgresWorkflow, postPostgresWorkflow } from "@/lib/pg-workflows";
-import { rejectCrossOrigin } from "@/lib/request-origin";
+import { publicOrigin, rejectCrossOrigin } from "@/lib/request-origin";
+import { localWorkflowsEnabled } from "@/lib/deployment.mjs";
 
 const requestSchema = z.object({
   action: z.enum(["lead.create", "lead.update", "profile.update", "filing.create", "filing.submit", "filing.assign", "filing.status", "filing.customer-review", "filing.request-correction", "questionnaire.save", "filing.confirm-information", "message.create", "message.read", "support.create", "support.update", "support.reply", "notification.read", "notification.read-all", "notification.preferences", "staff.update", "staff.invite", "staff.revoke-sessions", "staff.reset-mfa", "document.upload", "document.review", "document.request", "task.create", "task.update", "invoice.create", "referral.campaign.create", "referral.update", "referral.approve", "referral.redeem", "filing.reopen", "document.request-cancel", "appointment.schedule", "appointment.cancel", "lead.convert", "invoice.adjust", "invoice.payment", "invoice.redeem-credit", "invoice.cancel", "payment.checkout", "referral.campaign.update", "referral.reverse", "content.save", "content.settings", "mfa-recovery.request", "mfa-recovery.decide"]),
@@ -327,12 +328,12 @@ export async function POST(request: NextRequest) {
       if (action === "lead.create") return createPostgresLead(request, data);
       const actor = await getActor();
       if (!actor) return NextResponse.json({ error: "Sign in to continue." }, { status: 401 });
-      return postPostgresWorkflow(actor, { action, data }, new URL(request.url).origin);
+      return postPostgresWorkflow(actor, { action, data }, publicOrigin(request));
     });
   }
 
   if (action === "lead.create") {
-    if (process.env.NODE_ENV === "production" || process.env.ENABLE_LOCAL_WORKFLOWS === "false") {
+    if (!localWorkflowsEnabled()) {
       return NextResponse.json({ error: "Contact submissions are not enabled until an approved support workflow is configured." }, { status: 503 });
     }
     const name = text(data, "name", 160);

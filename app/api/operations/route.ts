@@ -21,6 +21,7 @@ export async function GET() {
         checks: (await client.query("SELECT kind,status,subject,summary,checked_at FROM app_operational_checks()")).rows,
         backups: (await client.query("SELECT app_backup_status() AS status")).rows[0].status,
         alerts: (await client.query("SELECT * FROM app_operational_alerts()")).rows,
+        email: (await client.query("SELECT app_email_delivery_status() AS status")).rows[0].status,
       })),
     ]);
     return NextResponse.json({ health, ...records, productionReady: false }, { headers });

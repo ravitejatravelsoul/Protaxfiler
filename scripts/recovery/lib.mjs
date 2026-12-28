@@ -8,6 +8,7 @@ import { pipeline } from "node:stream/promises";
 import pg from "pg";
 import { RecoveryError } from "./errors.mjs";
 import { decryptFile } from "./stream.mjs";
+import { localHosts, localWorkflowsEnabled } from "../../lib/deployment.mjs";
 
 export { RecoveryError };
 // Format 2 encrypts in chunks. Format 1 backups are still read.
@@ -81,13 +82,13 @@ export function applicationMfaKey(env = process.env) {
 }
 
 export function localAdminUrl(database) {
-  if (process.env.NODE_ENV === "production" || process.env.ENABLE_LOCAL_WORKFLOWS !== "true") {
+  if (!localWorkflowsEnabled() || process.env.ENABLE_LOCAL_WORKFLOWS !== "true") {
     throw new RecoveryError("Recovery commands only run with ENABLE_LOCAL_WORKFLOWS=true outside production.");
   }
   const base = process.argv.includes("--test") ? process.env.DATABASE_TEST_MIGRATION_URL : process.env.DATABASE_MIGRATION_URL;
   if (!base) throw new RecoveryError("The local PostgreSQL migration URL is required.");
   const url = new URL(base);
-  if (!["127.0.0.1", "localhost"].includes(url.hostname)) throw new RecoveryError("Refusing to use a database that is not on this machine.");
+  if (!localHosts().includes(url.hostname)) throw new RecoveryError("Refusing to use a database that is not on this machine.");
   if (database) url.pathname = `/${database}`;
   return url.toString();
 }
@@ -101,13 +102,23 @@ export async function connect(url) {
 }
 
 const container = () => process.env.PROTAXFILER_PG_CONTAINER || "postgres-postgres-1";
+// Where the client tools are installed beside the application, as in the staging image.
+const localTools = () => process.env.PROTAXFILER_PG_TOOLS === "local";
+
+/** The login travels in the environment, never on a command line. */
+function connectionEnvironment() {
+  const url = new URL(localAdminUrl());
+  return { PGHOST: url.hostname, PGPORT: url.port || "5432", PGUSER: decodeURIComponent(url.username), PGPASSWORD: decodeURIComponent(url.password) };
+}
 
 /**
  * Starts a PostgreSQL client tool inside the local server's container, so versions always
  * match. Output is consumed as a stream; `done` settles when the tool exits.
  */
 function startTool(command, args) {
-  const child = spawn("docker", ["exec", "-i", container(), command, "-U", "postgres", ...args], { windowsHide: true });
+  const child = localTools()
+    ? spawn(command, args, { windowsHide: true, env: { ...process.env, ...connectionEnvironment(args) } })
+    : spawn("docker", ["exec", "-i", container(), command, "-U", "postgres", ...args], { windowsHide: true });
   let errors = "";
   child.stderr.on("data", (chunk) => { if (errors.length < 4000) errors += chunk; });
   child.stdin.on("error", () => {});
@@ -153,6 +164,8 @@ export async function pgRestore(args, source) {
 
 /** The tools must talk to the very server the connection string names. */
 export async function assertSameServer(client) {
+  // Local tools are given the connection string's own host, so there is nothing to compare.
+  if (localTools()) return;
   const query = "SELECT system_identifier::text FROM pg_control_system()";
   const viaUrl = (await client.query(query)).rows[0].system_identifier;
   const viaTool = String(await pgTool("psql", ["-d", "postgres", "-Atc", query])).trim();

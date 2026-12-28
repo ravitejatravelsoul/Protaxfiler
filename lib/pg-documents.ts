@@ -1,3 +1,4 @@
+import { deploymentEnvironment } from "@/lib/deployment.mjs";
 import { createHash } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
@@ -51,6 +52,10 @@ export async function uploadPostgresDocument(actor: Actor, request: NextRequest,
     const bytes = Buffer.from(await upload.arrayBuffer());
     if (bytes.length !== upload.size || !validateDocument(bytes, upload.type)) {
       return fail(415, "File content must match a supported PDF, JPEG, or PNG type.");
+    }
+    // Staging holds no real documents: each file has to declare itself synthetic.
+    if (deploymentEnvironment() === "staging" && !bytes.includes("PROTAXFILER-SYNTHETIC")) {
+      return fail(422, "This environment accepts synthetic files only. The file must contain the text PROTAXFILER-SYNTHETIC.");
     }
     const installation = (await pgQuery<{ id: string }>("SELECT id FROM storage_installation")).rows[0].id;
     let stored;

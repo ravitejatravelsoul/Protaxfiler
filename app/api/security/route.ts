@@ -17,6 +17,7 @@ import {
 } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { getPostgresSecurity, postPostgresSecurity } from "@/lib/pg-security";
+import { isSameOrigin } from "@/lib/request-origin";
 import { isPostgresRuntime } from "@/lib/postgres";
 
 const requestSchema = z.discriminatedUnion("action", [
@@ -30,7 +31,7 @@ function originAllowed(request: NextRequest): boolean {
   const origin = request.headers.get("origin");
   if (!origin) return false;
   try {
-    return new URL(origin).host === request.nextUrl.host;
+    return isSameOrigin(request);
   } catch {
     return false;
   }

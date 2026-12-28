@@ -147,6 +147,8 @@ function keyBundle() {
     // Needed to recover the live storage volume itself; restored copies are re-encrypted by their own store.
     if (kek) secrets.storageEncryptionKey = kek[1].trim();
   }
+  // A containerised installation gives the storage key in the environment instead.
+  if (process.env.WEED_S3_SSE_KEK) secrets.storageEncryptionKey = process.env.WEED_S3_SSE_KEK;
   fs.writeFileSync(path.resolve(out), seal(key, "key-bundle", Buffer.from(JSON.stringify(secrets))), { flag: "wx", mode: 0o600 });
   return { result: "key bundle written", file: path.resolve(out), contains: Object.keys(secrets) };
 }

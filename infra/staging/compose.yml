@@ -1,0 +1,169 @@
+# Isolated staging on one machine, synthetic data only. Nothing is published beyond
+# loopback, and nothing here is production.
+#
+#   node infra/staging/configure.mjs
+#   docker compose -f infra/staging/compose.yml up -d --build --wait
+name: protaxfiler-staging
+
+x-image: &image
+  image: protaxfiler-staging:local
+  restart: unless-stopped
+  init: true
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "10m", max-file: "3" }
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    logging: *logging
+    env_file: secrets/postgres.env
+    volumes: [postgres-data:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d protaxfiler"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  storage:
+    image: chrislusf/seaweedfs:4.59
+    restart: unless-stopped
+    logging: *logging
+    command: ["server", "-dir=/data", "-s3", "-s3.config=/etc/seaweedfs/s3.json", "-master.volumeSizeLimitMB=512", "-volume.max=40"]
+    env_file: secrets/storage.env
+    volumes:
+      - object-data:/data
+      - ./secrets/s3.json:/etc/seaweedfs/s3.json:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8333/healthz"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+
+  scanner:
+    image: clamav/clamav:stable
+    restart: unless-stopped
+    logging: *logging
+    # Updated signatures are picked up within a minute rather than the default ten.
+    environment:
+      CLAMD_CONF_SelfCheck: "60"
+    volumes: [scanner-db:/var/lib/clamav]
+    healthcheck:
+      test: ["CMD", "clamdcheck.sh"]
+      interval: 10s
+      timeout: 10s
+      retries: 60
+      start_period: 120s
+
+  # Captures every message. It cannot relay: no upstream server is configured.
+  mail:
+    image: axllent/mailpit:v1.27
+    restart: unless-stopped
+    logging: *logging
+    environment:
+      MP_DATABASE: /data/mail.db
+    ports: ["127.0.0.1:8225:8025"]
+    volumes: [mail-data:/data]
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # Migrations, restricted roles, buckets, keys and the first administrator. Runs once per start.
+  init:
+    <<: *image
+    build: { context: ../.., dockerfile: infra/staging/Dockerfile }
+    restart: "no"
+    command: ["node", "infra/staging/init.mjs"]
+    env_file: secrets/init.env
+    volumes: [keys:/var/ptf/keys]
+    depends_on:
+      postgres: { condition: service_healthy }
+      storage: { condition: service_healthy }
+
+  app:
+    <<: *image
+    logging: *logging
+    command: ["node_modules/.bin/next", "start", "--hostname", "0.0.0.0", "--port", "3000"]
+    env_file: secrets/app.env
+    ports: ["127.0.0.1:3200:3000"]
+    volumes: [app-data:/var/ptf/data]
+    depends_on:
+      init: { condition: service_completed_successfully }
+      scanner: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 10s
+
+  worker:
+    <<: *image
+    logging: *logging
+    command: ["node", "scripts/supervise.mjs", "--heartbeat", "/var/ptf/run/heartbeat", "--stale-seconds", "60", "--", "scripts/worker.mjs", "run"]
+    env_file: secrets/worker.env
+    volumes: [faults:/var/ptf/faults]
+    depends_on:
+      init: { condition: service_completed_successfully }
+      mail: { condition: service_healthy }
+    healthcheck: &heartbeat
+      test: ["CMD", "node", "scripts/supervise.mjs", "check", "--heartbeat", "/var/ptf/run/heartbeat", "--stale-seconds", "60"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  scheduler:
+    <<: *image
+    logging: *logging
+    command: ["node", "scripts/supervise.mjs", "--heartbeat", "/var/ptf/run/heartbeat", "--stale-seconds", "60", "--",
+      "scripts/backup-scheduler.mjs", "run", "--config", "/app/infra/staging/schedule.json", "--tick-seconds", "10", "--no-monitor"]
+    env_file: secrets/operations.env
+    volumes: &operations
+      - backups:/var/ptf/backups
+      - secondary:/var/ptf/secondary
+      - operations-state:/var/ptf/state
+      - keys:/var/ptf/keys
+      - ${PTF_SCHEDULE:-./schedule.json}:/app/infra/staging/schedule.json:ro
+    depends_on:
+      init: { condition: service_completed_successfully }
+    healthcheck: *heartbeat
+
+  # A separate process, so a stopped scheduler or worker is still noticed.
+  monitor:
+    <<: *image
+    logging: *logging
+    command: ["node", "scripts/supervise.mjs", "--heartbeat", "/var/ptf/run/heartbeat", "--stale-seconds", "60", "--",
+      "scripts/monitor.mjs", "--config", "/app/infra/staging/schedule.json", "--tick-seconds", "10"]
+    env_file: secrets/operations.env
+    volumes: *operations
+    depends_on:
+      init: { condition: service_completed_successfully }
+    healthcheck: *heartbeat
+
+  # Not started with the stack. An operator runs it for a restore, into a separate database and buckets.
+  recovery:
+    <<: *image
+    restart: "no"
+    profiles: [recovery]
+    env_file: secrets/recovery.env
+    volumes:
+      - backups:/var/ptf/backups
+      - keys:/var/ptf/keys
+      - restore-data:/var/ptf/data
+
+volumes:
+  restore-data:
+  postgres-data:
+  object-data:
+  scanner-db:
+  mail-data:
+  app-data:
+  backups:
+  secondary:
+  operations-state:
+  keys:
+  faults:

@@ -1,22 +1,24 @@
 // Creates the private buckets with the storage administrator and proves they are not public.
 // Safe to run repeatedly. Usage: node --env-file=.env.local scripts/init-storage.mjs
 import { CreateBucketCommand, GetBucketPolicyCommand, S3Client } from "@aws-sdk/client-s3";
+import { localHosts } from "../lib/deployment.mjs";
 
 const env = process.env;
 const endpoint = env.S3_ENDPOINT;
 if (!endpoint || !env.S3_ADMIN_ACCESS_KEY_ID || !env.S3_ADMIN_SECRET_ACCESS_KEY) {
   throw new Error("Run node scripts/configure-storage-local.mjs first.");
 }
-if (!["127.0.0.1", "localhost"].includes(new URL(endpoint).hostname)) throw new Error("This command only initialises storage on this machine.");
+if (!localHosts().includes(new URL(endpoint).hostname)) throw new Error("This command only initialises storage on this machine.");
 
 const admin = new S3Client({
   endpoint, region: env.S3_REGION ?? "us-east-1", forcePathStyle: true,
   credentials: { accessKeyId: env.S3_ADMIN_ACCESS_KEY_ID, secretAccessKey: env.S3_ADMIN_SECRET_ACCESS_KEY },
   requestChecksumCalculation: "WHEN_REQUIRED", responseChecksumValidation: "WHEN_REQUIRED",
 });
-for (const bucket of [env.S3_QUARANTINE_BUCKET, env.S3_DOCUMENT_BUCKET, env.S3_TEST_QUARANTINE_BUCKET, env.S3_TEST_DOCUMENT_BUCKET,
-  env.S3_RESTORE_QUARANTINE_BUCKET, env.S3_RESTORE_DOCUMENT_BUCKET]) {
-  if (!bucket) throw new Error("A bucket name is missing from the environment.");
+// Staging has no test buckets; every other installation here names all six.
+const required = [env.S3_QUARANTINE_BUCKET, env.S3_DOCUMENT_BUCKET, env.S3_RESTORE_QUARANTINE_BUCKET, env.S3_RESTORE_DOCUMENT_BUCKET];
+if (required.some((name) => !name)) throw new Error("A bucket name is missing from the environment.");
+for (const bucket of [...required, env.S3_TEST_QUARANTINE_BUCKET, env.S3_TEST_DOCUMENT_BUCKET].filter(Boolean)) {
   let outcome = "created";
   try {
     await admin.send(new CreateBucketCommand({ Bucket: bucket }));

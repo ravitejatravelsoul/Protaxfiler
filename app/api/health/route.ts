@@ -2,6 +2,7 @@ import { connection, NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { dependencyHealth } from "@/lib/health";
 import { isPostgresRuntime } from "@/lib/postgres";
+import { deploymentEnvironment } from "@/lib/deployment.mjs";
 
 export async function GET(request: NextRequest) {
   await connection();
@@ -9,7 +10,7 @@ export async function GET(request: NextRequest) {
     if (isPostgresRuntime) {
       const health = await dependencyHealth();
       if (request.nextUrl.searchParams.get("readiness") === "1") {
-        const production = process.env.NODE_ENV === "production";
+        const production = deploymentEnvironment() === "production";
         // Production stays blocked until hosted storage and an independent review exist.
         const ready = !production && health.database.connected && health.migrations.current && health.storage.available
           && health.scanner.reachable && health.scanner.signaturesFresh;
@@ -35,7 +36,7 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({
         status: "ok",
         documentStorage: { kind: health.storage.kind, available: health.storage.available },
-        environment: "local-postgres",
+        environment: deploymentEnvironment() === "staging" ? "staging" : "local-postgres",
         database: "postgresql",
         migrationVersion: health.migrations.applied,
         readiness: "local-only",
@@ -46,7 +47,7 @@ export async function GET(request: NextRequest) {
     const migration = db.prepare("SELECT MAX(version) AS version FROM schema_migrations").get() as { version: number | null };
     const readiness = request.nextUrl.searchParams.get("readiness") === "1";
 
-    if (readiness && process.env.NODE_ENV === "production") {
+    if (readiness && deploymentEnvironment() === "production") {
       return NextResponse.json({
         status: "not_ready",
         checks: {

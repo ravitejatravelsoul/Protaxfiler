@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { acceptPostgresStaffInvitation, localEmailWorkflowsEnabled } from "@/lib/pg-staff";
 import { isPostgresRuntime } from "@/lib/postgres";
+import { isSameOrigin } from "@/lib/request-origin";
 
 const requestSchema = z.object({
   token: z.string().min(32).max(128),
@@ -10,8 +11,7 @@ const requestSchema = z.object({
 });
 
 export async function POST(request: NextRequest) {
-  const origin = request.headers.get("origin");
-  if (!origin || !URL.canParse(origin) || new URL(origin).host !== request.nextUrl.host) {
+  if (!isSameOrigin(request)) {
     return NextResponse.json({ error: "Request origin could not be verified." }, { status: 403 });
   }
   if (!isPostgresRuntime) return NextResponse.json({ error: "Staff invitations require PostgreSQL mode." }, { status: 501 });

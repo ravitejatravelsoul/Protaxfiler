@@ -67,7 +67,7 @@ export default function RegisterPage() {
             <div className="mt-8 rounded-xl border border-emerald-200 bg-emerald-50 p-6">
               <h2 className="font-bold text-emerald-900">Verify your email</h2>
               <p className="mt-2 text-sm leading-6 text-emerald-800">Your local demo account was created. Verify the address before logging in.</p>
-              {verificationUrl ? <a href={verificationUrl} className="mt-4 inline-block break-all font-semibold text-brand-800 underline">Open local verification link</a> : <p className="mt-3 text-sm text-emerald-900">An approved verification email integration must be configured to deliver the link.</p>}
+              {verificationUrl ? <a href={verificationUrl} className="mt-4 inline-block break-all font-semibold text-brand-800 underline">Open local verification link</a> : <p className="mt-3 text-sm text-emerald-900">We sent you a verification email. Open its link to activate your account.</p>}
               <button type="button" onClick={() => router.push("/login")} className="mt-5 block rounded-lg bg-brand-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-brand-700">Continue to login</button>
             </div>
           ) : (

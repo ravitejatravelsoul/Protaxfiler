@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { connect, localAdminUrl, RecoveryError } from "../recovery/lib.mjs";
+import { capacity } from "./capacity.mjs";
 import { directoryDestination } from "./destination.mjs";
 import { readState, writeState } from "./journal.mjs";
 
@@ -79,7 +80,12 @@ export async function runDue(config, { force = false, flags = [] } = {}) {
     let created = null;
     let failure = null;
     let attempts = 0;
-    while (!created && attempts <= config.retries) {
+    // Refused before anything is written, so a full disk is not filled further.
+    const expected = Number((await client.query("SELECT bytes FROM backup_jobs WHERE status='succeeded' ORDER BY started_at DESC LIMIT 1")).rows[0]?.bytes ?? 0) * 1.2;
+    const room = [config.outputDirectory, config.secondaryDirectory].filter(Boolean)
+      .flatMap((directory) => capacity(directory, config, expected).blocked);
+    if (room.length) failure = `No backup was taken: ${room[0]}.`;
+    while (!room.length && !created && attempts <= config.retries) {
       if (attempts) await delay(config.retryDelaySeconds * 1000);
       attempts += 1;
       try {

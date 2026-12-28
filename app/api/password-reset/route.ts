@@ -5,23 +5,15 @@ import { db } from "@/lib/db";
 import { hashPassword, recordAudit, revokeUserSessions } from "@/lib/auth";
 import { completePostgresPasswordReset, requestPostgresPasswordReset } from "@/lib/pg-recovery";
 import { isPostgresRuntime } from "@/lib/postgres";
+import { localWorkflowsEnabled } from "@/lib/deployment.mjs";
+import { isSameOrigin, publicOrigin } from "@/lib/request-origin";
 
 const requestSchema = z.object({ action: z.literal("request"), email: z.string().email().max(254) });
 const completeSchema = z.object({ action: z.literal("complete"), token: z.string().min(32).max(128), password: z.string().min(12).max(128) });
 
-function originAllowed(request: NextRequest): boolean {
-  const origin = request.headers.get("origin");
-  if (!origin) return false;
-  try {
-    return new URL(origin).host === request.nextUrl.host;
-  } catch {
-    return false;
-  }
-}
-
 export async function POST(request: NextRequest) {
-  if (!originAllowed(request)) return NextResponse.json({ error: "Request origin could not be verified." }, { status: 403 });
-  if (process.env.NODE_ENV === "production" || process.env.ENABLE_LOCAL_WORKFLOWS === "false") {
+  if (!isSameOrigin(request)) return NextResponse.json({ error: "Request origin could not be verified." }, { status: 403 });
+  if (!localWorkflowsEnabled()) {
     return NextResponse.json({ error: "Password recovery is unavailable until an approved email delivery workflow is configured." }, { status: 503 });
   }
 
@@ -36,7 +28,7 @@ export async function POST(request: NextRequest) {
     const parsed = requestSchema.safeParse(body);
     if (!parsed.success) return NextResponse.json({ error: "Enter a valid email address." }, { status: 400 });
     const email = parsed.data.email.trim().toLowerCase();
-    if (isPostgresRuntime) return requestPostgresPasswordReset(email, new URL(request.url).origin);
+    if (isPostgresRuntime) return requestPostgresPasswordReset(email, publicOrigin(request));
     const key = createHash("sha256").update(`password-reset:${email}`).digest("hex");
     const now = Math.floor(Date.now() / 1000);
     const rate = db.prepare("SELECT failures,window_started FROM auth_rate_limits WHERE key_hash=?").get(key) as

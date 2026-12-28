@@ -3,6 +3,7 @@ import type { NextRequest, NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { decryptMfaSecret, getActor, hashPassword, matchTotpStep, sessionCookieName, verifyPassword, type Actor, type UserRole } from "@/lib/auth";
 import { pgQuery, withPgActor } from "@/lib/postgres";
+import { publicOrigin } from "@/lib/request-origin";
 
 export async function registerCustomerPostgres(input: {
   firstName: string;
@@ -141,5 +142,5 @@ export function setPostgresSessionCookie(response: NextResponse, token: string, 
 }
 
 export function postgresRequestOrigin(request: NextRequest): string {
-  return new URL(request.url).origin;
+  return publicOrigin(request);
 }

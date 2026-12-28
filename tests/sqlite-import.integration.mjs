@@ -137,6 +137,11 @@ describe("SQLite to PostgreSQL import", { concurrency: false }, () => {
     ]);
     assert.ok(imported.excluded.every((item) => item.reason.length > 10));
     assert.equal(imported.reconciliation.recordCounts, "matched");
+    // The old profile copy is left behind; the filing and its history are not.
+    assert.deepEqual(imported.excludedProfileCopies, { filings: 1, fields: { firstName: 1, phone: 1, address: 1 } });
+    assert.doesNotMatch(JSON.stringify(imported), /555-0142|Excluded Synthetic Way/);
+    assert.equal(await total("SELECT count(*) AS total FROM applications WHERE taxpayer_json<>'{}'::jsonb"), 0);
+    assert.equal(await total("SELECT count(*) AS total FROM applications WHERE tax_year=2025 AND status='Awaiting Customer Documents'"), 1);
     assert.equal(imported.intentionallyNotMigrated.auth_sessions, 1);
     assert.equal(imported.intentionallyNotMigrated.mfa_credentials, 1);
     assert.equal(await total("SELECT count(*) AS total FROM import_batches WHERE status='completed'"), 1);

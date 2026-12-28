@@ -6,6 +6,7 @@ import { createDocumentStore, testStorageEnvironment } from "../../lib/object-st
 import { scannerStatus } from "../../lib/scanner.mjs";
 import { loadKeys } from "../recovery/keys.mjs";
 import { applicationMfaKey, connect, localAdminUrl } from "../recovery/lib.mjs";
+import { capacity } from "./capacity.mjs";
 import { readState, writeState } from "./journal.mjs";
 
 export const titles = {
@@ -18,6 +19,10 @@ export const titles = {
   "restore-verification-failed": "Backup or restore verification failed",
   "reconciliation-failed": "Document reconciliation found problems",
   "configuration-missing": "Operational configuration is missing",
+  "backup-storage-low": "Backup storage is running out",
+  "worker-stopped": "The background worker has stopped",
+  "scheduler-stopped": "The backup scheduler has stopped",
+  "email-delivery-failing": "Email delivery is failing",
 };
 
 /** Settings that must exist for protection and recovery to work. Names only. */
@@ -61,7 +66,23 @@ async function observe(env, config, client) {
   const missing = missingConfiguration(env, config);
   set("configuration-missing", missing.length > 0, `Missing: ${missing.join(", ")}.`);
 
+  const room = [config.outputDirectory, config.secondaryDirectory].filter(Boolean).map((directory) => capacity(directory, config));
+  const problems = [...new Set(room.flatMap((item) => [...item.blocked, ...item.warnings]))];
+  set("backup-storage-low", problems.length > 0, `${problems.join("; ")}.`);
+
   if (!client) return found;
+  // A service is only expected once it has reported, or when the deployment names it.
+  const expected = String(env.PROTAXFILER_EXPECT_SERVICES ?? "").split(",").filter(Boolean);
+  const stale = Number(env.PROTAXFILER_HEARTBEAT_STALE_SECONDS) || 180;
+  const beats = new Map((await client.query("SELECT service,extract(epoch FROM clock_timestamp()-beat_at) AS age FROM service_heartbeats")).rows
+    .map((row) => [row.service, Number(row.age)]));
+  for (const service of ["worker", "scheduler"]) {
+    if (!beats.has(service) && !expected.includes(service)) continue;
+    set(`${service}-stopped`, !beats.has(service) || beats.get(service) > stale, `No heartbeat for more than ${stale} seconds.`);
+  }
+  const mail = (await client.query(`SELECT count(*) FILTER (WHERE status='failed')::int AS failed,
+    count(*) FILTER (WHERE status IN ('pending','sending') AND attempts>0 AND last_error IS NOT NULL)::int AS retrying FROM email_outbox`)).rows[0];
+  set("email-delivery-failing", mail.failed + mail.retrying > 0, `${mail.retrying} waiting to retry, ${mail.failed} given up.`);
   const latest = async (kind) => (await client.query(
     "SELECT status FROM operational_checks WHERE kind=$1 ORDER BY checked_at DESC LIMIT 1", [kind])).rows[0]?.status;
   const [verification, restore, reconciliation] = [await latest("backup_verification"), await latest("restore_test"), await latest("document_reconciliation")];

@@ -1,3 +1,4 @@
+import { localWorkflowsEnabled } from "@/lib/deployment.mjs";
 import { protectJson } from "@/lib/sensitive";
 import { randomBytes, randomUUID } from "node:crypto";
 import { paginate, pageRequest } from "@/lib/pg-pagination";
@@ -24,7 +25,7 @@ export function isStaffAdministrationAction(action: string): action is AdminActi
 
 /** Invitations and recovery links are only captured locally, so they stay off outside the local demo. */
 export function localEmailWorkflowsEnabled(): boolean {
-  return process.env.NODE_ENV !== "production" && process.env.ENABLE_LOCAL_WORKFLOWS !== "false";
+  return localWorkflowsEnabled();
 }
 
 function isAdmin(actor: Actor): boolean {

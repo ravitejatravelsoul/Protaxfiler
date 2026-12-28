@@ -5,22 +5,14 @@ import { InfectedDocumentError, maximumDocumentBytes, quarantineAndStore, remove
 import { db } from "@/lib/db";
 import { uploadPostgresDocument } from "@/lib/pg-documents";
 import { isPostgresRuntime } from "@/lib/postgres";
+import { localWorkflowsEnabled } from "@/lib/deployment.mjs";
+import { isSameOrigin } from "@/lib/request-origin";
 
 const categories = new Set(["W-2", "1099", "1098", "Mortgage interest", "Charitable contributions", "Prepared return", "Other supporting document"]);
 
-function localMutationAllowed(request: NextRequest): boolean {
-  const origin = request.headers.get("origin");
-  if (!origin) return false;
-  try {
-    return new URL(origin).host === request.nextUrl.host;
-  } catch {
-    return false;
-  }
-}
-
 export async function POST(request: NextRequest) {
-  if (!localMutationAllowed(request)) return NextResponse.json({ error: "Request origin could not be verified." }, { status: 403 });
-  if (process.env.NODE_ENV === "production" || process.env.ENABLE_LOCAL_WORKFLOWS === "false") {
+  if (!isSameOrigin(request)) return NextResponse.json({ error: "Request origin could not be verified." }, { status: 403 });
+  if (!localWorkflowsEnabled()) {
     return NextResponse.json({ error: "Document upload is disabled outside the isolated local demo." }, { status: 503 });
   }
   const contentLength = Number(request.headers.get("content-length"));

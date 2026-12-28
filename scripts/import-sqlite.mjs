@@ -25,7 +25,8 @@ const order = ["users", "profiles", "applications", "application_household", "do
   "lead_events", "appointments", "support_requests", "support_messages", "invoices", "invoice_entries", "referral_campaigns",
   "referrals", "referral_ledger", "audit_logs"];
 // Importing history must not create new notifications.
-const quietTables = ["application_events", "application_messages"];
+// Its email trigger would otherwise queue a message for every historical notice.
+const quietTables = ["application_events", "application_messages", "user_notifications"];
 
 /** Hash of the database file and its write-ahead log, used to prove the source was not changed. */
 function fingerprint(file) {
@@ -127,6 +128,7 @@ async function main() {
           sourceCounts: plan.sourceCounts,
           imported: Object.fromEntries(order.filter((table) => plan.rows[table]?.length).map((table) => [table, plan.rows[table].length])),
           excluded: plan.excluded, adjusted: plan.adjusted, intentionallyNotMigrated: plan.notMigrated,
+          excludedProfileCopies: plan.legacyProfileCopies,
           documents: { files: plan.files.length, bytes: plan.files.reduce((sum, file) => sum + file.byteSize, 0), rescanned: plan.files.length },
           reconciliation,
         };

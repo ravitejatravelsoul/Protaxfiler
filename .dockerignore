@@ -1,0 +1,15 @@
+# Nothing secret or machine-specific may enter the image.
+.git
+.env*
+**/.env
+**/*.env
+infra/staging/secrets
+infra/storage/s3.json
+node_modules
+.next*
+test-results
+playwright-report
+docs
+.vscode
+**/*.sqlite*
+**/*.pem

@@ -4,6 +4,7 @@ import { db } from "@/lib/db";
 import { recordAudit } from "@/lib/auth";
 import { isPostgresRuntime } from "@/lib/postgres";
 import { verifyEmailPostgres } from "@/lib/pg-auth";
+import { publicOrigin } from "@/lib/request-origin";
 
 export async function GET(request: NextRequest) {
   const token = request.nextUrl.searchParams.get("token") ?? "";
@@ -35,7 +36,7 @@ export async function GET(request: NextRequest) {
 }
 
 function verificationRedirect(request: NextRequest): NextResponse {
-  const response = NextResponse.redirect(new URL("/login?verified=1", request.url));
+  const response = NextResponse.redirect(new URL("/login?verified=1", publicOrigin(request)));
   response.headers.set("Cache-Control", "no-store");
   response.headers.set("Referrer-Policy", "no-referrer");
   response.headers.set("X-Robots-Tag", "noindex, nofollow");

@@ -6,6 +6,8 @@ import { hashPassword, recordAudit } from "@/lib/auth";
 import { isPostgresRuntime } from "@/lib/postgres";
 import { registerCustomerPostgres } from "@/lib/pg-auth";
 import { pgRefusal } from "@/lib/pg-errors";
+import { deploymentEnvironment, localWorkflowsEnabled } from "@/lib/deployment.mjs";
+import { publicOrigin } from "@/lib/request-origin";
 
 const registerSchema = z.object({
   firstName: z.string().trim().min(1).max(80),
@@ -27,17 +29,20 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: parsed.error.issues[0]?.message ?? "Check the registration details." }, { status: 400 });
   }
 
-  if (process.env.NODE_ENV === "production" || process.env.ENABLE_LOCAL_WORKFLOWS === "false") {
+  if (!localWorkflowsEnabled()) {
     return NextResponse.json({ error: "Account creation is disabled until approved verification email delivery is configured." }, { status: 503 });
   }
 
   if (isPostgresRuntime) {
     try {
-      const result = await registerCustomerPostgres(parsed.data, new URL(request.url).origin);
+      const result = await registerCustomerPostgres(parsed.data, publicOrigin(request));
+      // In staging the link travels only by email, as it would for a real account.
+      const staging = deploymentEnvironment() === "staging";
       return NextResponse.json({
         ok: true,
-        message: "Account created. Verify the local email-capture link before signing in.",
-        verificationUrl: result.verificationUrl,
+        message: staging ? "Account created. Open the verification email before signing in."
+          : "Account created. Verify the local email-capture link before signing in.",
+        verificationUrl: staging ? undefined : result.verificationUrl,
         referralCode: result.ownReferralCode,
       }, { status: 201 });
     } catch (error) {

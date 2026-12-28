@@ -45,7 +45,14 @@ async function invalidateAccess(client) {
   if ((await client.query("SELECT to_regclass('public.mfa_step_up_grants') AS t")).rows[0].t) {
     await client.query("DELETE FROM mfa_step_up_grants");
   }
+  // A restored copy must not send what was queued, or believe services are running in it.
+  let queuedEmailsCancelled = 0;
+  if ((await client.query("SELECT to_regclass('public.email_outbox') AS t")).rows[0].t) {
+    queuedEmailsCancelled = await count("UPDATE email_outbox SET status='expired',link=NULL,locked_until=NULL WHERE status<>'sent'");
+    await client.query("DELETE FROM service_heartbeats");
+  }
   return {
+    queuedEmailsCancelled,
     sessionsRevoked: await count("UPDATE auth_sessions SET revoked_at=now() WHERE revoked_at IS NULL"),
     passwordResetsRemoved: await count("DELETE FROM password_resets"),
     emailVerificationsRemoved: await count("DELETE FROM email_verifications"),

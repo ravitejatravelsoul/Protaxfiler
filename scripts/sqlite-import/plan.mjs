@@ -183,6 +183,8 @@ export async function planImport(source, { dataset, operatorId, documentsDirecto
   const approvedReturns = new Set(source.prepare("SELECT application_id FROM documents WHERE category='Prepared return' AND status='approved' AND deleted_at IS NULL")
     .all().map((row) => row.application_id));
   const applications = new Map();
+  // Old whole-profile copies are not carried over. Only field names and counts are reported.
+  const legacyProfileCopies = { filings: 0, fields: {} };
   await each("applications", all("applications"), byId, (row) => {
     const customer = person(row.customer_id, "The customer");
     if (customer.role !== "customer") exclude("The owner is not a customer account.");
@@ -198,10 +200,18 @@ export async function planImport(source, { dataset, operatorId, documentsDirecto
       id, customer_id: customer.id, tax_year: row.tax_year, filing_type: row.filing_type, filing_scope: row.filing_scope,
       status: row.status, progress: row.progress,
       questionnaire_json: JSON.stringify(jsonObject(row.questionnaire_json, "questionnaire_json")),
-      taxpayer_json: JSON.stringify(jsonObject(row.taxpayer_json, "taxpayer_json")),
+      taxpayer_json: "{}",
       submitted_at: optionalWhen(row.submitted_at), assigned_preparer_id: preparer, assigned_reviewer_id: reviewer,
       created_at: when(row.created_at), updated_at: when(row.updated_at),
     });
+    const copied = Object.keys(jsonObject(row.taxpayer_json, "taxpayer_json"));
+    if (copied.length) {
+      legacyProfileCopies.filings += 1;
+      for (const name of copied) {
+        const field = /^[A-Za-z][A-Za-z0-9_]{0,39}$/.test(name) ? name : "other";
+        legacyProfileCopies.fields[field] = (legacyProfileCopies.fields[field] ?? 0) + 1;
+      }
+    }
     applications.set(row.id, { id, customerId: customer.id, legacyCustomerId: row.customer_id, taxYear: row.tax_year });
   });
   const application = (legacyId) => applications.get(legacyId) ?? exclude("The tax application was not imported.");
@@ -592,5 +602,5 @@ export async function planImport(source, { dataset, operatorId, documentsDirecto
     const present = source.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table);
     if (present) notMigrated[table] = source.prepare(`SELECT count(*) AS total FROM ${table}`).get().total;
   }
-  return { rows, files, excluded, adjusted, sourceCounts, notMigrated, invoiceBalances, creditBalances };
+  return { rows, files, excluded, adjusted, sourceCounts, notMigrated, legacyProfileCopies, invoiceBalances, creditBalances };
 }

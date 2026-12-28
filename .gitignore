@@ -52,5 +52,8 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 
+# generated staging secrets
+/infra/staging/secrets/
+
 # local object-storage credentials
 /infra/storage/s3.json
