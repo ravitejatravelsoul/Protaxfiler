@@ -1,6 +1,7 @@
 // Phase 5C: tax-year filing information, sensitive field delivery, the operational health
 // view and dependency outages, in the browser against PostgreSQL, object storage and ClamAV.
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import net from "node:net";
 import fs from "node:fs";
 import os from "node:os";
@@ -208,6 +209,10 @@ test("unassigned, administrative, customer and cross-site requests are refused",
   expect((await stepUp(first, "123456")).status).toBe(403);
   // A valid code gives no access to a filing that is not assigned.
   expect((await stepUp(other)).status).toBe(200);
+  // Five wrong codes block the sixth attempt, even with a correct code.
+  for (let attempt = 0; attempt < 5; attempt++) expect((await stepUp(other, "000000")).status).toBe(400);
+  expect((await stepUp(other)).status).toBe(429);
+  await database.query("DELETE FROM auth_rate_limits WHERE key_hash=$1", [createHash("sha256").update(`step-up:${await userId(other)}`).digest("hex")]);
   const forged = await preparer.page.context().request.post("/api/filing-information/step-up", {
     headers: { Origin: "http://attacker.example" }, data: { code: "123456" },
   });
