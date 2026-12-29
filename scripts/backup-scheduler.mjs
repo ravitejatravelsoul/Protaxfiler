@@ -12,8 +12,8 @@ import { argument } from "./local-database.mjs";
 import { readSchedule } from "./operations/config.mjs";
 import { recordHeartbeat, touchHeartbeat } from "./operations/heartbeat.mjs";
 import { readState } from "./operations/journal.mjs";
-import { monitorOnce } from "./operations/monitor-lib.mjs";
-import { runDue } from "./operations/scheduler-lib.mjs";
+import { monitorOnce, watchMonitor } from "./operations/monitor-lib.mjs";
+import { reconcileDue, runDue } from "./operations/scheduler-lib.mjs";
 import { connect, localAdminUrl, RecoveryError } from "./recovery/lib.mjs";
 
 const command = process.argv[2];
@@ -35,14 +35,29 @@ try {
     const tick = Math.max(1, Number(argument("tick-seconds") ?? 60)) * 1000;
     // Monitoring keeps running while a long backup does.
     let job = null;
+    let comparison = null;
+    let comparedAt = 0;
     for (;;) {
       job ??= runDue(config, { flags }).then((result) => { if (result.outcome !== "not-due") report(result); })
         .catch((error) => report({ outcome: "error", error: error.code ?? error.name })).finally(() => { job = null; });
+      // A comparison that could not run is tried again after five minutes, not on every tick.
+      if (!comparison && Date.now() - comparedAt > Math.min(300_000, (config.reconcileIntervalMinutes ?? 0) * 60_000)) {
+        comparison = reconcileDue(config, { flags }).then((result) => {
+          if (result.outcome === "not-due") return;
+          comparedAt = Date.now();
+          report({ reconciliation: result });
+        }).catch((error) => report({ outcome: "error", error: error.code ?? error.name })).finally(() => { comparison = null; });
+      }
       touchHeartbeat();
       try {
         const client = await connect(localAdminUrl(config.database));
         try {
           await recordHeartbeat(client, "scheduler");
+          // The monitor watches this process, so this process watches the monitor.
+          if (process.argv.includes("--no-monitor")) {
+            const change = await watchMonitor(client);
+            if (change) report({ watch: change });
+          }
         } finally {
           await client.end();
         }

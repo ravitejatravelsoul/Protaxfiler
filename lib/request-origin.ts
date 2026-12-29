@@ -12,7 +12,9 @@ export function isSameOrigin(request: NextRequest): boolean {
   const origin = request.headers.get("origin");
   if (!origin) return false;
   try {
-    return new URL(origin).host === (process.env.APP_BASE_URL ? new URL(process.env.APP_BASE_URL).host : request.nextUrl.host);
+    // A stated address is compared whole, so plain HTTP is not the same site as HTTPS.
+    if (process.env.APP_BASE_URL) return new URL(origin).origin === new URL(process.env.APP_BASE_URL).origin;
+    return new URL(origin).host === request.nextUrl.host;
   } catch {
     return false;
   }

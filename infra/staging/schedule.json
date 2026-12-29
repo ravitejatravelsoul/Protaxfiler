@@ -2,6 +2,7 @@
   "note": "Synthetic staging settings. The interval is a proposal for testing, not an approved service level.",
   "intervalMinutes": 240,
   "graceMinutes": 30,
+  "reconcileIntervalMinutes": 60,
   "retries": 2,
   "retryDelaySeconds": 10,
   "outputDirectory": "/var/ptf/backups",

@@ -13,18 +13,19 @@ import { readState, writeState } from "./journal.mjs";
 const lockName = "protaxfiler-backup";
 
 /** Each step runs in its own process, so a crash or a memory fault cannot take the scheduler with it. */
-function backupCommand(args) {
+function runScript(script, args) {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, ["scripts/backup.mjs", ...args], { windowsHide: true, env: process.env });
+    const child = spawn(process.execPath, [script, ...args], { windowsHide: true, env: process.env });
     let output = "";
     let errors = "";
     child.stdout.on("data", (chunk) => { output += chunk; });
     child.stderr.on("data", (chunk) => { if (errors.length < 2000) errors += chunk; });
     child.on("error", reject);
     child.on("close", (code) => code === 0 ? resolve(JSON.parse(output))
-      : reject(new RecoveryError(errors.trim().split("\n")[0] || `The backup command stopped unexpectedly (${code}).`)));
+      : reject(new RecoveryError(errors.trim().split("\n")[0] || `The command stopped unexpectedly (${code}).`)));
   });
 }
+const backupCommand = (args) => runScript("scripts/backup.mjs", args);
 
 async function attempt(config, flags) {
   const database = config.database ? ["--database", config.database] : [];
@@ -113,5 +114,35 @@ export async function runDue(config, { force = false, flags = [] } = {}) {
     return { outcome: status, attempts, backup: created?.backup ?? null, secondary, failure };
   } finally {
     await client.end().catch(() => {});
+  }
+}
+
+/**
+ * Compares document records with storage when the last comparison is old enough. It only
+ * reports: this never passes --delete.
+ * @returns {{ outcome: "passed" | "failed" | "not-due" | "database-unavailable" | "error" }}
+ */
+export async function reconcileDue(config, { flags = [] } = {}) {
+  // The comparison always reads the configured database, so it does not follow --database.
+  if (!config.reconcileIntervalMinutes || config.database) return { outcome: "not-due" };
+  let client;
+  try {
+    client = await connect(localAdminUrl(config.database));
+  } catch {
+    return { outcome: "database-unavailable" };
+  }
+  try {
+    const age = (await client.query("SELECT extract(epoch FROM clock_timestamp()-max(checked_at)) AS age FROM operational_checks WHERE kind='document_reconciliation'")).rows[0].age;
+    if (age !== null && Number(age) < config.reconcileIntervalMinutes * 60) return { outcome: "not-due" };
+  } finally {
+    await client.end().catch(() => {});
+  }
+  try {
+    const report = await runScript("scripts/reconcile-documents.mjs", flags);
+    const problems = report.missing.length + report.corrupted.length + report.onOtherAdapter;
+    return { outcome: problems ? "failed" : "passed", records: report.records, verified: report.verified, problems, unreferenced: report.unreferenced.length };
+  } catch {
+    // Storage or the database went away; the monitor reports a comparison that stays overdue.
+    return { outcome: "error" };
   }
 }

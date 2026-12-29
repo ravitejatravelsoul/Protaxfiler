@@ -1,0 +1,38 @@
+# TLS edge for a rehearsal on this machine. Caddy issues the certificate from its own
+# test authority; a managed deployment uses the host's certificate service instead.
+{
+	admin off
+	skip_install_trust
+}
+
+(headers) {
+	header {
+		Strict-Transport-Security "max-age=86400"
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		-Server
+	}
+}
+
+https://{$PTF_HOST} {
+	tls internal {
+		protocols tls1.2 tls1.3
+	}
+	import headers
+	reverse_proxy app:3000 {
+		# Replaced, never appended: rate limits trust the first value.
+		header_up X-Forwarded-For {remote_host}
+		header_up X-Forwarded-Host {$PTF_HOST}
+		header_up X-Forwarded-Proto https
+		header_down -X-Powered-By
+	}
+}
+
+http://{$PTF_HOST} {
+	redir https://{$PTF_HOST}:{$PTF_HTTPS_PORT}{uri} 308
+}
+
+# Any other name on plain HTTP. On HTTPS an unknown name has no certificate and is refused.
+http:// {
+	abort
+}

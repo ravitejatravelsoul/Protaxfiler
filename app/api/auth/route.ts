@@ -5,6 +5,7 @@ import { z } from "zod";
 import { db } from "@/lib/db";
 import { createSessionToken, decryptMfaSecret, hashPassword, issueSession, recordAudit, revokeSession, sessionCookieName, verifyPassword, verifyTotp } from "@/lib/auth";
 import { isPostgresRuntime } from "@/lib/postgres";
+import { rejectCrossOrigin } from "@/lib/request-origin";
 import { loginPostgres, revokePostgresSession, setPostgresSessionCookie, getPostgresPrincipal } from "@/lib/pg-auth";
 
 const loginSchema = z.object({
@@ -26,6 +27,8 @@ function setSessionCookie(response: NextResponse, userId: string): void {
 }
 
 export async function POST(request: NextRequest) {
+  const originError = rejectCrossOrigin(request);
+  if (originError) return originError;
   let rawBody: unknown;
   try {
     rawBody = await request.json();
@@ -118,7 +121,9 @@ export async function POST(request: NextRequest) {
   return response;
 }
 
-export async function DELETE() {
+export async function DELETE(request: NextRequest) {
+  const originError = rejectCrossOrigin(request);
+  if (originError) return originError;
   const cookieStore = await cookies();
   const token = cookieStore.get(sessionCookieName)?.value;
   if (isPostgresRuntime) {

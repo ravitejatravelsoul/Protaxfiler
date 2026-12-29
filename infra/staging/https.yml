@@ -1,0 +1,40 @@
+# Adds a TLS edge and takes the application's own port away:
+#
+#   docker compose -f infra/staging/compose.yml -f infra/staging/https.yml up -d --wait
+#
+# The name does not exist in DNS. See docs/staging/runbooks.md for reaching it.
+services:
+  edge:
+    image: caddy:2.10-alpine
+    restart: unless-stopped
+    environment:
+      PTF_HOST: ${PTF_HOST:-staging.protaxfiler.test}
+      PTF_HTTPS_PORT: ${PTF_HTTPS_PORT:-3443}
+    ports:
+      - "127.0.0.1:${PTF_HTTPS_PORT:-3443}:443"
+      - "127.0.0.1:${PTF_HTTP_PORT:-3480}:80"
+    networks: [front, web]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - edge-data:/data
+    depends_on:
+      app: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 443"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  app:
+    ports: !reset []
+    # Without the published network the application has no route out of this machine.
+    networks: !override [database, objects, scanning, web]
+    environment:
+      APP_BASE_URL: https://${PTF_HOST:-staging.protaxfiler.test}:${PTF_HTTPS_PORT:-3443}
+
+  worker:
+    environment:
+      APP_BASE_URL: https://${PTF_HOST:-staging.protaxfiler.test}:${PTF_HTTPS_PORT:-3443}
+
+volumes:
+  edge-data:

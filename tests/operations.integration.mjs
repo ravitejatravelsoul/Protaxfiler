@@ -293,6 +293,77 @@ describe("operational alerts", { timeout: 300_000 }, () => {
   });
 });
 
+describe("scheduled reconciliation and heartbeats", { timeout: 300_000 }, () => {
+  /** Keeps the scheduler running until the condition holds. */
+  async function whileRunning(settings, condition) {
+    const child = spawn(process.execPath, ["scripts/backup-scheduler.mjs", "run", "--config", schedule("watch", settings), "--tick-seconds", "1", "--no-monitor", "--test"],
+      { env: environment({ PROTAXFILER_HEARTBEAT_STALE_SECONDS: "20" }), stdio: "ignore" });
+    try {
+      const deadline = Date.now() + 60_000;
+      while (!await condition()) {
+        assert.ok(Date.now() < deadline, "the scheduler did not do this in time");
+        assert.equal(child.exitCode, null);
+        await delay(500);
+      }
+    } finally {
+      child.kill();
+    }
+  }
+  const comparisons = async () => (await database.query("SELECT status,summary FROM operational_checks WHERE kind='document_reconciliation' ORDER BY checked_at")).rows;
+
+  test("documents are compared on schedule; a missing one is reported and nothing is removed", async () => {
+    const start = (await comparisons()).length;
+    await whileRunning({ reconcileIntervalMinutes: 0.03 }, async () => (await comparisons()).length >= start + 2);
+    assert.equal((await comparisons()).at(-1).status, "passed");
+    await removeObject(documents[0]);
+    try {
+      await whileRunning({ reconcileIntervalMinutes: 0.03 }, async () => (await comparisons()).at(-1).status === "failed");
+      assert.equal((await comparisons()).at(-1).summary.missing, 1);
+      monitor(schedule("main"));
+      assert.ok((await openAlerts()).includes("reconciliation-failed"));
+      assert.equal((await database.query("SELECT count(*)::int AS n FROM documents")).rows[0].n, documents.length);
+    } finally {
+      await restoreObject(documents[0]);
+    }
+    await whileRunning({ reconcileIntervalMinutes: 0.03 }, async () => (await comparisons()).at(-1).status === "passed");
+    monitor(schedule("main"));
+    assert.ok(!(await openAlerts()).includes("reconciliation-failed"));
+  });
+
+  test("a comparison that stops happening is reported", async () => {
+    await database.query("UPDATE operational_checks SET checked_at=checked_at-interval '3 hours' WHERE kind='document_reconciliation'");
+    const hourly = schedule("hourly", { reconcileIntervalMinutes: 60 });
+    assert.ok(monitor(hourly).failing.includes("reconciliation-overdue"));
+    assert.ok(!monitor(schedule("main")).failing.includes("reconciliation-overdue"), "not expected without a schedule");
+    await whileRunning({ reconcileIntervalMinutes: 60 }, async () => (await database.query("SELECT 1 FROM operational_checks WHERE kind='document_reconciliation' AND checked_at>now()-interval '1 minute'")).rowCount > 0);
+    assert.ok(monitor(hourly).resolved.includes("reconciliation-overdue"));
+  });
+
+  test("the scheduler reports a monitor that stopped, once, and its return", async () => {
+    await database.query("INSERT INTO service_heartbeats(service,instance,beat_at) VALUES('monitor','synthetic',now()-interval '5 minutes')");
+    await whileRunning({}, async () => (await openAlerts()).includes("monitor-stopped"));
+    await database.query("UPDATE service_heartbeats SET beat_at=now()+interval '1 minute' WHERE service='monitor'");
+    await whileRunning({}, async () => !(await openAlerts()).includes("monitor-stopped"));
+    const administrators = (await database.query("SELECT count(*)::int AS n FROM users WHERE role IN ('administrator','super_administrator') AND is_active")).rows[0].n;
+    assert.equal(await notices("The operational monitor has stopped"), administrators);
+    assert.equal(await notices("Recovered: The operational monitor has stopped"), administrators);
+  });
+
+  test("an application that stops answering is reported; an unhealthy answer is not", async () => {
+    const port = 20_000 + Math.floor(Math.random() * 20_000);
+    const settings = { PROTAXFILER_APP_HEALTH_URL: `http://127.0.0.1:${port}/`, PROTAXFILER_EXPECT_SERVICES: "application", PROTAXFILER_HEARTBEAT_STALE_SECONDS: "2" };
+    // In its own process, because the commands below block this one.
+    const server = spawn(process.execPath, ["-e", `require("http").createServer((q,r)=>{r.statusCode=503;r.end("{}")}).listen(${port},"127.0.0.1",()=>console.log("up"))`]);
+    await new Promise((resolve) => server.stdout.once("data", resolve));
+    assert.ok(!monitor(schedule("main"), [], settings).failing.includes("application-stopped"));
+    server.kill();
+    await delay(2_500);
+    assert.ok(monitor(schedule("main"), [], settings).opened.includes("application-stopped"));
+    await database.query("DELETE FROM service_heartbeats");
+    await database.query("UPDATE operational_alerts SET resolved_at=now() WHERE resolved_at IS NULL");
+  });
+});
+
 describe("legacy profile copies", { timeout: 300_000 }, () => {
   const history = async () => (await database.query(`SELECT (SELECT md5(string_agg((to_jsonb(a)-'taxpayer_json')::text,'' ORDER BY a.id)) FROM applications a) AS applications,
     (SELECT md5(string_agg(e::text,'' ORDER BY e.id)) FROM application_events e) AS events,

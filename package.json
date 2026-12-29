@@ -37,7 +37,10 @@
     "staging:configure": "node infra/staging/configure.mjs",
     "staging:up": "docker compose -f infra/staging/compose.yml up -d --build --wait",
     "staging:down": "docker compose -f infra/staging/compose.yml down",
-    "test:staging": "playwright test --config=playwright.staging.config.ts",
+    "test:staging": "playwright test --config=playwright.staging.config.ts tests/staging/staging.spec.ts",
+    "rehearsal:prepare": "node infra/staging/rehearsal.mjs prepare",
+    "rehearsal:clean": "node infra/staging/rehearsal.mjs clean",
+    "test:rehearsal": "playwright test --config=playwright.staging.config.ts tests/staging/rehearsal.spec.ts --output=test-results/rehearsal",
     "test:email": "node --env-file=.env.local --test tests/email.integration.mjs",
     "test:operations": "node --env-file=.env.local --test tests/operations.integration.mjs"
   },

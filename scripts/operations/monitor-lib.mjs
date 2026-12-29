@@ -7,6 +7,7 @@ import { scannerStatus } from "../../lib/scanner.mjs";
 import { loadKeys } from "../recovery/keys.mjs";
 import { applicationMfaKey, connect, localAdminUrl } from "../recovery/lib.mjs";
 import { capacity } from "./capacity.mjs";
+import { recordHeartbeat } from "./heartbeat.mjs";
 import { readState, writeState } from "./journal.mjs";
 
 export const titles = {
@@ -22,6 +23,9 @@ export const titles = {
   "backup-storage-low": "Backup storage is running out",
   "worker-stopped": "The background worker has stopped",
   "scheduler-stopped": "The backup scheduler has stopped",
+  "application-stopped": "The application is not answering",
+  "monitor-stopped": "The operational monitor has stopped",
+  "reconciliation-overdue": "Document reconciliation is overdue",
   "email-delivery-failing": "Email delivery is failing",
 };
 
@@ -38,6 +42,18 @@ function missingConfiguration(env, config) {
   try { loadKeys({ keyring: config.keyring }); } catch { missing.push("readable backup keyring"); }
   if (!config.secondaryDirectory) missing.push("secondary backup destination");
   return missing;
+}
+
+const staleSeconds = (env) => Number(env.PROTAXFILER_HEARTBEAT_STALE_SECONDS) || 180;
+
+/** Any answer counts, even an unhealthy one: what it depends on is reported separately. */
+async function applicationAnswers(url) {
+  try {
+    await (await fetch(url, { signal: AbortSignal.timeout(5000) })).arrayBuffer();
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** Each entry is failing (true), healthy (false) or unknown (absent), with a safe detail. */
@@ -73,16 +89,24 @@ async function observe(env, config, client) {
   if (!client) return found;
   // A service is only expected once it has reported, or when the deployment names it.
   const expected = String(env.PROTAXFILER_EXPECT_SERVICES ?? "").split(",").filter(Boolean);
-  const stale = Number(env.PROTAXFILER_HEARTBEAT_STALE_SECONDS) || 180;
+  const stale = staleSeconds(env);
+  if (env.PROTAXFILER_APP_HEALTH_URL && await applicationAnswers(env.PROTAXFILER_APP_HEALTH_URL)) await recordHeartbeat(client, "application");
   const beats = new Map((await client.query("SELECT service,extract(epoch FROM clock_timestamp()-beat_at) AS age FROM service_heartbeats")).rows
     .map((row) => [row.service, Number(row.age)]));
-  for (const service of ["worker", "scheduler"]) {
+  for (const service of ["application", "worker", "scheduler"]) {
     if (!beats.has(service) && !expected.includes(service)) continue;
     set(`${service}-stopped`, !beats.has(service) || beats.get(service) > stale, `No heartbeat for more than ${stale} seconds.`);
   }
   const mail = (await client.query(`SELECT count(*) FILTER (WHERE status='failed')::int AS failed,
     count(*) FILTER (WHERE status IN ('pending','sending') AND attempts>0 AND last_error IS NOT NULL)::int AS retrying FROM email_outbox`)).rows[0];
   set("email-delivery-failing", mail.failed + mail.retrying > 0, `${mail.retrying} waiting to retry, ${mail.failed} given up.`);
+  if (config.reconcileIntervalMinutes) {
+    // Twice the interval, and never less than ten minutes, so one retry is not an alert.
+    const overdue = (await client.query(`SELECT clock_timestamp()-COALESCE((SELECT max(checked_at) FROM operational_checks WHERE kind='document_reconciliation'),
+      (SELECT configured_at FROM backup_schedule)) > make_interval(secs => $1::double precision) AS overdue`,
+      [Math.max(config.reconcileIntervalMinutes * 120, 600)])).rows[0].overdue;
+    set("reconciliation-overdue", overdue === true, "Stored documents have not been compared with their records on schedule.");
+  }
   const latest = async (kind) => (await client.query(
     "SELECT status FROM operational_checks WHERE kind=$1 ORDER BY checked_at DESC LIMIT 1", [kind])).rows[0]?.status;
   const [verification, restore, reconciliation] = [await latest("backup_verification"), await latest("restore_test"), await latest("document_reconciliation")];
@@ -121,6 +145,15 @@ async function resolve(client, key) {
   if (!closed.rowCount) return false;
   await notify(client, `alert:${closed.rows[0].id}:recovered`, `Recovered: ${titles[key]}`, "The condition is no longer observed.");
   return true;
+}
+
+/** Run by the scheduler, because a stopped monitor cannot report itself. */
+export async function watchMonitor(client, env = process.env) {
+  const stale = staleSeconds(env);
+  const age = (await client.query("SELECT extract(epoch FROM clock_timestamp()-beat_at) AS age FROM service_heartbeats WHERE service='monitor'")).rows[0]?.age;
+  if (age === undefined) return null;
+  if (Number(age) > stale) return await open(client, "monitor-stopped", `No heartbeat for more than ${stale} seconds. Other alerts may be out of date.`) ? "monitor-stopped" : null;
+  return await resolve(client, "monitor-stopped") ? "monitor-recovered" : null;
 }
 
 /** One pass. Returns what was opened, resolved and is currently failing. */

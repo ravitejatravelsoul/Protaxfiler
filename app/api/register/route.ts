@@ -7,7 +7,7 @@ import { isPostgresRuntime } from "@/lib/postgres";
 import { registerCustomerPostgres } from "@/lib/pg-auth";
 import { pgRefusal } from "@/lib/pg-errors";
 import { deploymentEnvironment, localWorkflowsEnabled } from "@/lib/deployment.mjs";
-import { publicOrigin } from "@/lib/request-origin";
+import { publicOrigin, rejectCrossOrigin } from "@/lib/request-origin";
 
 const registerSchema = z.object({
   firstName: z.string().trim().min(1).max(80),
@@ -18,6 +18,8 @@ const registerSchema = z.object({
 });
 
 export async function POST(request: NextRequest) {
+  const originError = rejectCrossOrigin(request);
+  if (originError) return originError;
   let raw: unknown;
   try {
     raw = await request.json();

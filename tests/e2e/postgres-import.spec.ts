@@ -49,14 +49,15 @@ async function activate(browser: Browser, email: string): Promise<Person> {
   await who.page.goto("/forgot-password");
   await who.page.getByLabel("Email address").fill(email);
   await who.page.getByRole("button", { name: "Create local recovery link" }).click();
-  await expect(who.page.getByRole("status")).toBeVisible();
+  // By its text: the development server's own "Compiling…" indicator is also a status element.
+  await expect(who.page.getByText("a recovery message was added")).toBeVisible();
   const [mail] = await rows("SELECT body FROM email_capture WHERE recipient=$1 ORDER BY created_at DESC LIMIT 1", [email]);
   await who.page.goto(mail.body);
   who.password = password;
   await who.page.getByLabel("New password").fill(password);
   await who.page.getByLabel("Confirm password").fill(password);
   await who.page.getByRole("button", { name: "Update password" }).click();
-  await expect(who.page.getByRole("status")).toBeVisible();
+  await expect(who.page.getByText("Password updated.")).toBeVisible();
   await signIn(who);
   await enroll(who);
   return who;

@@ -10,6 +10,6 @@ export default defineConfig({
   workers: 1,
   timeout: 1_800_000,
   expect: { timeout: 30_000 },
-  reporter: [["list"], ["json", { outputFile: "test-results/staging-results.json" }]],
+  reporter: [["list"], ["json", { outputFile: `test-results/${process.env.npm_lifecycle_event === "test:rehearsal" ? "rehearsal" : "staging"}-results.json` }]],
   use: { ...devices["Desktop Chrome"], baseURL: "http://localhost:3200", actionTimeout: 30_000, trace: "retain-on-failure", screenshot: "only-on-failure" },
 });

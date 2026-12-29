@@ -32,6 +32,8 @@ export function readSchedule(file) {
     maxBackupBytes: config.maxBackupBytes === undefined || config.maxBackupBytes === null ? null : number("maxBackupBytes", 1),
     minFreeBytes: number("minFreeBytes", 0, 1_073_741_824),
     warnPercent: number("warnPercent", 1, 80),
+    // Absent means reconciliation is run by hand.
+    reconcileIntervalMinutes: config.reconcileIntervalMinutes === undefined || config.reconcileIntervalMinutes === null ? null : number("reconcileIntervalMinutes", 0.001),
     stateDirectory: config.stateDirectory,
     keyring: config.keyring,
   };

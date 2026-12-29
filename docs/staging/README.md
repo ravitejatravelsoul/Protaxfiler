@@ -28,6 +28,7 @@ A newly installed scanner can report its signatures as old until it has loaded t
 |---|---|---|
 | postgres | Database | postgres-data |
 | storage | Private S3-compatible document storage (SeaweedFS) | object-data |
+| storage-gateway | Passes on storage's S3 port only | |
 | scanner | ClamAV | scanner-db |
 | mail | Email capture; it cannot relay | mail-data |
 | init | Migrations, roles, buckets, keyring, first administrator; runs at each start | keys |
@@ -36,6 +37,26 @@ A newly installed scanner can report its signatures as old until it has loaded t
 | scheduler | Scheduled encrypted backups, supervised | backups, secondary, operations-state, keys |
 | monitor | Alerts and heartbeat checks, supervised | the same as scheduler |
 | recovery | Not started. Used by an operator for restore and requeue | restore-data |
+
+With `https.yml` there is also `edge`, a TLS proxy. See [Domain and HTTPS](runbooks.md#domain-and-https).
+
+## Network boundaries
+
+| Network | Members | Route out |
+|---|---|---|
+| database | postgres, init, app, worker, scheduler, monitor, recovery | No |
+| storage-core | storage, storage-gateway | No |
+| objects | storage-gateway, init, app, scheduler, monitor, recovery | No |
+| scanning | scanner, app, scheduler, monitor | No |
+| mail | mail, worker | No |
+| web | app, monitor (and edge) | No |
+| updates | scanner, for signature downloads | Yes |
+| console | mail, to publish its page on loopback | Yes |
+| front | app, or edge when HTTPS is on, to publish a port on loopback | Yes |
+
+Processes that share the database network can also reach the application's own port. It asks for a session like any other request.
+
+Other containers reach storage only through `storage-gateway`, which passes on the S3 port. That port checks credentials; the storage server's internal ports do not.
 
 Order: postgres and storage become healthy, `init` completes, then app, worker, scheduler and monitor start. The app also waits for the scanner; the worker for mail.
 
@@ -88,5 +109,7 @@ This catches mistakes. It cannot prove that data is fictional, so do not give st
 | Bootstrap administrator password | init | First sign-in only; change it afterwards |
 
 Losing the keyring makes backups unreadable. Losing `WEED_S3_SSE_KEK` makes stored documents unreadable. Keep copies of both somewhere other than this machine's backups.
+
+A replacement for a lost installation gets new values for all of these except the MFA key and keyring. See [Replacing a lost installation](runbooks.md#replacing-a-lost-installation).
 
 Nothing rotates these automatically. To rotate a database password, edit it in the service file and in `init.env`, then run `npm run staging:up`. The PostgreSQL administrator password must also be changed inside PostgreSQL. Backup key rotation is described in [runbooks](runbooks.md#backup-and-restore).

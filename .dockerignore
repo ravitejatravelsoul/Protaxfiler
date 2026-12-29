@@ -13,3 +13,4 @@ docs
 .vscode
 **/*.sqlite*
 **/*.pem
+infra/staging/secrets*

@@ -5,8 +5,18 @@
 #   docker compose -f infra/staging/compose.yml up -d --build --wait
 name: protaxfiler-staging
 
+# Optional settings: PTF_IMAGE and PTF_OPERATIONS_IMAGE (which release), PTF_SECRETS (which installation's secrets),
+# PTF_PORT, PTF_MAIL_PORT, PTF_SCHEDULE. Use -p <name> to keep two installations apart.
+
 x-image: &image
-  image: protaxfiler-staging:local
+  image: ${PTF_IMAGE:-protaxfiler-staging:local}
+  restart: unless-stopped
+  init: true
+
+# Backups, monitoring and recovery. A release refuses to back up a schema newer than itself,
+# so when the application is rolled back these stay on the newer release.
+x-operations: &operations-image
+  image: ${PTF_OPERATIONS_IMAGE:-${PTF_IMAGE:-protaxfiler-staging:local}}
   restart: unless-stopped
   init: true
 
@@ -19,7 +29,8 @@ services:
     image: postgres:17-alpine
     restart: unless-stopped
     logging: *logging
-    env_file: secrets/postgres.env
+    env_file: ${PTF_SECRETS:-./secrets}/postgres.env
+    networks: [database]
     volumes: [postgres-data:/var/lib/postgresql/data]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d protaxfiler"]
@@ -31,11 +42,32 @@ services:
     image: chrislusf/seaweedfs:4.59
     restart: unless-stopped
     logging: *logging
-    command: ["server", "-dir=/data", "-s3", "-s3.config=/etc/seaweedfs/s3.json", "-master.volumeSizeLimitMB=512", "-volume.max=40"]
-    env_file: secrets/storage.env
+    # The master, volume and filer ports check no credentials, so they stay inside this
+    # container. The S3 port brings an internal control port with it; the gateway hides that.
+    command: ["server", "-ip=127.0.0.1", "-ip.bind=127.0.0.1", "-s3.ip.bind=0.0.0.0", "-s3.port.iceberg=0", "-s3.port.lance=0", "-dir=/data", "-s3", "-s3.config=/etc/seaweedfs/s3.json", "-master.volumeSizeLimitMB=512", "-volume.max=40"]
+    env_file: ${PTF_SECRETS:-./secrets}/storage.env
+    networks:
+      storage-core: { aliases: [storage-server] }
     volumes:
       - object-data:/data
-      - ./secrets/s3.json:/etc/seaweedfs/s3.json:ro
+      - ${PTF_SECRETS:-./secrets}/s3.json:/etc/seaweedfs/s3.json:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8333/healthz"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+
+  # What the other services know as "storage": it passes on the S3 port and nothing else.
+  storage-gateway:
+    image: caddy:2.10-alpine
+    restart: unless-stopped
+    logging: *logging
+    command: ["caddy", "reverse-proxy", "--from", ":8333", "--to", "storage-server:8333"]
+    networks:
+      storage-core:
+      objects: { aliases: [storage] }
+    depends_on:
+      storage: { condition: service_healthy }
     healthcheck:
       test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8333/healthz"]
       interval: 3s
@@ -50,6 +82,7 @@ services:
     environment:
       CLAMD_CONF_SelfCheck: "60"
     volumes: [scanner-db:/var/lib/clamav]
+    networks: [scanning, updates]
     healthcheck:
       test: ["CMD", "clamdcheck.sh"]
       interval: 10s
@@ -64,7 +97,8 @@ services:
     logging: *logging
     environment:
       MP_DATABASE: /data/mail.db
-    ports: ["127.0.0.1:8225:8025"]
+    ports: ["127.0.0.1:${PTF_MAIL_PORT:-8225}:8025"]
+    networks: [mail, console]
     volumes: [mail-data:/data]
     healthcheck:
       test: ["CMD", "/mailpit", "readyz"]
@@ -78,18 +112,20 @@ services:
     build: { context: ../.., dockerfile: infra/staging/Dockerfile }
     restart: "no"
     command: ["node", "infra/staging/init.mjs"]
-    env_file: secrets/init.env
+    env_file: ${PTF_SECRETS:-./secrets}/init.env
+    networks: [database, objects]
     volumes: [keys:/var/ptf/keys]
     depends_on:
       postgres: { condition: service_healthy }
-      storage: { condition: service_healthy }
+      storage-gateway: { condition: service_healthy }
 
   app:
     <<: *image
     logging: *logging
     command: ["node_modules/.bin/next", "start", "--hostname", "0.0.0.0", "--port", "3000"]
-    env_file: secrets/app.env
-    ports: ["127.0.0.1:3200:3000"]
+    env_file: ${PTF_SECRETS:-./secrets}/app.env
+    ports: ["127.0.0.1:${PTF_PORT:-3200}:3000"]
+    networks: [database, objects, scanning, web, front]
     volumes: [app-data:/var/ptf/data]
     depends_on:
       init: { condition: service_completed_successfully }
@@ -105,7 +141,8 @@ services:
     <<: *image
     logging: *logging
     command: ["node", "scripts/supervise.mjs", "--heartbeat", "/var/ptf/run/heartbeat", "--stale-seconds", "60", "--", "scripts/worker.mjs", "run"]
-    env_file: secrets/worker.env
+    env_file: ${PTF_SECRETS:-./secrets}/worker.env
+    networks: [database, mail]
     volumes: [faults:/var/ptf/faults]
     depends_on:
       init: { condition: service_completed_successfully }
@@ -117,11 +154,12 @@ services:
       retries: 12
 
   scheduler:
-    <<: *image
+    <<: *operations-image
     logging: *logging
     command: ["node", "scripts/supervise.mjs", "--heartbeat", "/var/ptf/run/heartbeat", "--stale-seconds", "60", "--",
       "scripts/backup-scheduler.mjs", "run", "--config", "/app/infra/staging/schedule.json", "--tick-seconds", "10", "--no-monitor"]
-    env_file: secrets/operations.env
+    env_file: ${PTF_SECRETS:-./secrets}/operations.env
+    networks: [database, objects, scanning]
     volumes: &operations
       - backups:/var/ptf/backups
       - secondary:/var/ptf/secondary
@@ -134,11 +172,15 @@ services:
 
   # A separate process, so a stopped scheduler or worker is still noticed.
   monitor:
-    <<: *image
+    <<: *operations-image
     logging: *logging
     command: ["node", "scripts/supervise.mjs", "--heartbeat", "/var/ptf/run/heartbeat", "--stale-seconds", "60", "--",
       "scripts/monitor.mjs", "--config", "/app/infra/staging/schedule.json", "--tick-seconds", "10"]
-    env_file: secrets/operations.env
+    env_file: ${PTF_SECRETS:-./secrets}/operations.env
+    environment:
+      PROTAXFILER_EXPECT_SERVICES: application,worker,scheduler
+      PROTAXFILER_APP_HEALTH_URL: http://app:3000/api/health
+    networks: [database, objects, scanning, web]
     volumes: *operations
     depends_on:
       init: { condition: service_completed_successfully }
@@ -146,14 +188,28 @@ services:
 
   # Not started with the stack. An operator runs it for a restore, into a separate database and buckets.
   recovery:
-    <<: *image
+    <<: *operations-image
     restart: "no"
     profiles: [recovery]
-    env_file: secrets/recovery.env
+    env_file: ${PTF_SECRETS:-./secrets}/recovery.env
+    networks: [database, objects]
     volumes:
       - backups:/var/ptf/backups
       - keys:/var/ptf/keys
       - restore-data:/var/ptf/data
+
+# Internal networks have no route out and cannot publish a port. The other three exist for
+# one purpose each: signature downloads, the captured-mail page, and the application's port.
+networks:
+  database: { internal: true }
+  objects: { internal: true }
+  storage-core: { internal: true }
+  scanning: { internal: true }
+  mail: { internal: true }
+  web: { internal: true }
+  updates:
+  console:
+  front:
 
 volumes:
   restore-data:
