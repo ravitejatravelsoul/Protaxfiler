@@ -136,6 +136,8 @@ jobs:
       - run: npx playwright install --with-deps firefox webkit
       - run: PLAYWRIGHT_BROWSER=firefox npm run test:e2e:postgres -- postgres-portal postgres-acceptance postgres-filing-information --output=test-results/postgres-firefox
       - run: PLAYWRIGHT_BROWSER=webkit npm run test:e2e:postgres -- postgres-portal postgres-acceptance postgres-filing-information --output=test-results/postgres-webkit
+      - run: PLAYWRIGHT_BROWSER=firefox npm run test:e2e:postgres -- postgres-business.spec.ts --grep "C: website inquiry to customer, and a support case from opening to reopening" --output=test-results/postgres-support-firefox
+      - run: PLAYWRIGHT_BROWSER=webkit npm run test:e2e:postgres -- postgres-business.spec.ts --grep "C: website inquiry to customer, and a support case from opening to reopening" --output=test-results/postgres-support-webkit
       - name: Upload PostgreSQL browser evidence
         if: always()
         uses: actions/upload-artifact@v4

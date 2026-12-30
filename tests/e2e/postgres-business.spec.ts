@@ -315,6 +315,8 @@ test("C: website inquiry to customer, and a support case from opening to reopeni
   expect((await workflow(preparer, "support.reply", { id: caseId, message: "unassigned" })).status).toBe(404);
 
   await admin.page.goto("/support");
+  await admin.page.getByLabel("Search cases").fill(subject);
+  await admin.page.getByRole("button", { name: "Search", exact: true }).click();
   await admin.page.getByRole("button", { name: new RegExp(subject) }).first().click();
   await admin.page.getByLabel("Assign staff").fill(preparer.email);
   await admin.page.getByRole("button", { name: "Save case routing" }).click();
@@ -338,15 +340,28 @@ test("C: website inquiry to customer, and a support case from opening to reopeni
   await expect(customer.page.getByText("Internal synthetic triage note.")).toHaveCount(0);
   expect(JSON.stringify((await api(customer, "/api/workflows?resource=support")).body)).not.toContain("triage");
   await reply(customer, "Thank you, one more question.");
-  await ok(preparer, "support.update", { id: caseId, status: "resolved", priority: "normal" });
+  await openCase(preparer, "/support-queue");
+  await preparer.page.getByLabel("Status").selectOption("resolved");
+  await preparer.page.getByRole("button", { name: "Save case routing" }).click();
+  await expect(preparer.page.getByText("Support case updated.")).toBeVisible();
+  await expect(preparer.page.getByText("Resolved; a customer reply reopens it.")).toBeVisible();
   await openCase(customer, "/help");
   await reply(customer, "It is still not working.");
+  await expect(customer.page.getByText("Waiting for our team to respond.")).toBeVisible();
   expect((await rows<{ status: string }>("SELECT status FROM support_requests WHERE id=$1", [caseId]))[0].status).toBe("open");
   await openCase(customer, "/help");
   await customer.page.screenshot({ path: screenshot("support-customer"), fullPage: true });
 
   // Reassignment removes the previous assignee's access.
-  await ok(admin, "support.update", { id: caseId, status: "open", priority: "high", staffEmail: reviewer.email });
+  await admin.page.goto("/support");
+  await admin.page.getByLabel("Search cases").fill(subject);
+  await admin.page.getByRole("button", { name: "Search", exact: true }).click();
+  await admin.page.getByRole("button", { name: new RegExp(subject) }).first().click();
+  await admin.page.getByLabel("Assign staff").fill(reviewer.email);
+  await admin.page.getByRole("button", { name: "Save case routing" }).click();
+  await expect(admin.page.getByText("Support case updated.")).toBeVisible();
+  await preparer.page.goto("/support-queue");
+  await expect(preparer.page.getByRole("button", { name: new RegExp(subject) })).toHaveCount(0);
   expect((await workflow(preparer, "support.reply", { id: caseId, message: "old assignee" })).status).toBe(404);
   expect(JSON.stringify((await api(preparer, "/api/workflows?resource=support")).body)).not.toContain(subject);
 });

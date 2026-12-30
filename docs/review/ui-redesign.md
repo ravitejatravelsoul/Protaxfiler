@@ -56,7 +56,7 @@ Three fixed fictional examples, labelled as illustrative. It counts up, changes 
 
 `tests/e2e/ui.spec.ts` covers public and sign-in routes at 360, 390, 768, 820, 1024 and 1440 pixels, with an automated accessibility scan (axe, WCAG A/AA) at 390 and 1440. `tests/e2e/postgres-portal.spec.ts` builds synthetic records and checks every portal screen at five widths, the same scan, keyboard use and where summaries lead. Screenshots from it are in [screenshots/final/](./screenshots/final/).
 
-Chromium runs every suite. Firefox and WebKit run the public, profile and portal journeys in CI. WebKit cannot start on the Windows development machine (a system library is missing), so it is checked only in CI. Real devices and screen readers were not tested.
+Chromium runs every suite. Firefox and WebKit run the public, profile, portal, and selected PostgreSQL workflows in CI, including the complete support lifecycle. The support lifecycle also passed locally in Firefox. Local WebKit started on Windows but timed out during staff-invitation setup before reaching that workflow, so its support result is verified in CI. Real devices and screen readers were not tested.
 
 Regenerate screenshots with a demo server on port 3200: `node scripts/capture-ui.mjs after`.
 

@@ -362,6 +362,8 @@ test("customer, preparer, reviewer and administrator complete their work on scre
     await expect(page.getByRole("button", { name: new RegExp(subject) })).toBeVisible();
 
     await admin.page.goto("/support");
+    await admin.page.getByLabel("Search cases").fill(subject);
+    await admin.page.getByRole("button", { name: "Search", exact: true }).click();
     await admin.page.getByRole("button", { name: new RegExp(subject) }).click();
     await admin.page.getByLabel("Assign staff").fill(preparer.email);
     await admin.page.getByRole("button", { name: "Save case routing" }).click();
