@@ -3,7 +3,7 @@
 // replaced from its backup; then the replacement is served over HTTPS.
 // Run `npm run rehearsal:prepare` first. Synthetic data only.
 import { execFileSync } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import https from "node:https";
 import http from "node:http";
@@ -32,6 +32,28 @@ const note = (type: string, value: unknown) => {
   test.info().annotations.push({ type, description: JSON.stringify(value) });
   console.log(`${type}: ${JSON.stringify(value)}`);
 };
+function updateEnvironment(file: string, values: Record<string, string>, remove: string[] = []) {
+  const target = path.join(previous, "infra/staging/secrets", file);
+  const current = Object.fromEntries(fs.readFileSync(target, "utf8").split("\n").filter(Boolean)
+    .map((line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]));
+  for (const name of remove) delete current[name];
+  Object.assign(current, values);
+  fs.writeFileSync(target, `${Object.entries(current).map(([name, value]) => `${name}=${value}`).join("\n")}\n`, { mode: 0o600 });
+}
+function prepareUpgradeSecrets() {
+  const initial = Object.fromEntries(fs.readFileSync(path.join(previous, "infra/staging/secrets/init.env"), "utf8").split("\n").filter(Boolean)
+    .map((line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]));
+  const backupPassword = randomBytes(32).toString("base64url");
+  const allowed = "owner@staging.protaxfiler.test,preparer@synthetic.protaxfiler.test,reviewer@synthetic.protaxfiler.test,casey@synthetic.protaxfiler.test,robin@synthetic.protaxfiler.test,taylor@synthetic.protaxfiler.test";
+  const dbUrl = (role: string, password: string) => `postgresql://${role}:${encodeURIComponent(password)}@postgres:5432/protaxfiler`;
+  updateEnvironment("init.env", { BACKUP_DB_PASSWORD: backupPassword, PROTAXFILER_DATABASE_MODE: "local", STAGING_ALLOWED_EMAILS: allowed });
+  updateEnvironment("app.env", { STAGING_ALLOWED_EMAILS: allowed });
+  updateEnvironment("operations.env", {
+    PROTAXFILER_DATABASE_MODE: "local",
+    DATABASE_OPERATIONS_URL: dbUrl("protaxfiler_ops", initial.OPS_DB_PASSWORD),
+    DATABASE_BACKUP_URL: dbUrl("protaxfiler_backup", backupPassword),
+  }, ["DATABASE_MIGRATION_URL"]);
+}
 
 // What must be identical before and after. Sessions, mail, audit and monitoring records move on.
 const tables = ["users", "profiles", "applications", "application_events", "application_household", "filing_information", "documents", "document_requests",
@@ -169,12 +191,13 @@ test("a release, a rollback, a lost installation and HTTPS", async ({ browser })
     });
     up();
     expect(version()).toBe(18);
-    people = await journey(browser);
+    people = await journey(browser, { legacyRelease: true });
     note("resources", execFileSync("docker", ["stats", "--no-stream", "--format", "{{.Name}} {{.CPUPerc}} {{.MemUsage}}"], { encoding: "utf8" })
       .split("\n").filter((line) => line.startsWith(projects[0])).map((line) => line.replace(`${projects[0]}-`, "").replace(/ \/ .*/, "")));
   });
 
   await test.step("upgrade to this release", async () => {
+    prepareUpgradeSecrets();
     await switchRelease(browser, people, "local", "upgrade");
     expect(version()).toBe(20);
     expect((await readiness()).checks.migrationsCurrent).toBe(true);

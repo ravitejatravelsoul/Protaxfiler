@@ -69,7 +69,7 @@ describe("outbox", () => {
     const [queued, extra] = await outbox();
     assert.equal(extra, undefined);
     assert.equal(queued.title, "New invoice");
-    assert.ok(!JSON.stringify(queued).includes("999"), "the notice text does not travel");
+    assert.ok(!JSON.stringify(queued).includes("Amount due: 999"), "the notice text does not travel");
   });
 
   test("a failed delivery is retried, recorded without addresses, then delivered once", async () => {

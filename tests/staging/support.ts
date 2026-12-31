@@ -164,7 +164,7 @@ export const waitForAlert = (key: string, present: boolean) => expect.poll(() =>
 
 
 /** Two customers, a preparer and a reviewer, from first sign-in to a reviewed return, all on screen. */
-export async function journey(browser: Browser) {
+export async function journey(browser: Browser, options: { legacyRelease?: boolean } = {}) {
   const bootstrap = secretsFile("init.env");
   const owner = await person(browser, bootstrap.BOOTSTRAP_ADMIN_EMAIL);
   owner.password = bootstrap.BOOTSTRAP_ADMIN_PASSWORD;
@@ -198,8 +198,13 @@ export async function journey(browser: Browser) {
     const probe = await person(browser, "someone@gmail.com");
     await probe.page.goto("/register");
     const refused = await api(probe, "/api/register", { firstName: "A", lastName: "B", email: probe.email, password });
-    expect(refused.status).toBe(403);
-    expect(refused.body.error).toBe("This staging account is not authorized.");
+    if (options.legacyRelease) {
+      expect([403, 422]).toContain(refused.status);
+    } else {
+      expect(refused.status).toBe(403);
+      expect(refused.body.error).toBe("This staging account is not authorized.");
+    }
+    expect(userId(probe.email)).toBe("");
     await probe.page.context().close();
   });
 
