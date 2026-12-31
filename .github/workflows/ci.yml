@@ -81,6 +81,8 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      # Builds an isolated TLS-enabled PostgreSQL service with managed-role restrictions.
+      - run: npm run test:managed-postgres
       - name: Create the restricted role and isolated test database
         env:
           PGPASSWORD: ci-only-admin
