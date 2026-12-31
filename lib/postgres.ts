@@ -1,14 +1,14 @@
 import { Pool, type PoolClient, type QueryResult, type QueryResultRow } from "pg";
+import { postgresClientConfig } from "@/lib/postgres-config.mjs";
 
 export const isPostgresRuntime = Boolean(process.env.DATABASE_URL);
 const pool = isPostgresRuntime
   ? new Pool({
-      connectionString: process.env.DATABASE_URL,
+      ...postgresClientConfig(process.env.DATABASE_URL!, "protaxfiler"),
       max: Number(process.env.PG_POOL_MAX ?? 10),
       connectionTimeoutMillis: 5_000,
       idleTimeoutMillis: 30_000,
       statement_timeout: 15_000,
-      application_name: "protaxfiler",
     })
   : null;
 // An idle connection lost to a database restart or network fault must not end the process.

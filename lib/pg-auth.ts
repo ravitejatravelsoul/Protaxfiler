@@ -4,6 +4,7 @@ import { cookies } from "next/headers";
 import { decryptMfaSecret, getActor, hashPassword, matchTotpStep, sessionCookieName, verifyPassword, type Actor, type UserRole } from "@/lib/auth";
 import { pgQuery, withPgActor } from "@/lib/postgres";
 import { publicOrigin } from "@/lib/request-origin";
+import { stagingEmailAllowed } from "@/lib/staging-access.mjs";
 
 export async function registerCustomerPostgres(input: {
   firstName: string;
@@ -42,6 +43,9 @@ export async function loginPostgres(
   input: { email: string; password: string; totpCode?: string | null; recoveryCode?: string | null },
   tokenFactory: (id: string) => { token: string; maxAge: number },
 ) {
+  if (!stagingEmailAllowed(input.email)) {
+    return { status: 403, error: "This staging account is not authorized.", mfaRequired: false } as const;
+  }
   const keyHash = sha256(`login-email:${input.email}`);
   const now = Math.floor(Date.now() / 1000);
   if (await isThrottled(keyHash, now)) {

@@ -29,6 +29,7 @@ export function readSchedule(file) {
     retryDelaySeconds: number("retryDelaySeconds", 0, 0),
     outputDirectory: config.outputDirectory,
     secondaryDirectory: config.secondaryDirectory || null,
+    secondaryS3: config.secondaryS3 || null,
     maxBackupBytes: config.maxBackupBytes === undefined || config.maxBackupBytes === null ? null : number("maxBackupBytes", 1),
     minFreeBytes: number("minFreeBytes", 0, 1_073_741_824),
     warnPercent: number("warnPercent", 1, 80),
@@ -46,6 +47,17 @@ export function readSchedule(file) {
     if (result.outputDirectory && (inside(result.outputDirectory, result.secondaryDirectory) || inside(result.secondaryDirectory, result.outputDirectory))) {
       problems.push("secondaryDirectory must be separate from outputDirectory");
     }
+  }
+  if (result.secondaryS3) {
+    if (typeof result.secondaryS3 !== "object" || Array.isArray(result.secondaryS3)
+      || typeof result.secondaryS3.bucket !== "string" || !/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(result.secondaryS3.bucket)) {
+      problems.push("secondaryS3.bucket must be a valid bucket name");
+    }
+    if (result.secondaryS3.prefix !== undefined
+      && (typeof result.secondaryS3.prefix !== "string" || result.secondaryS3.prefix.split("/").some((part) => part === "." || part === ".." || part.includes("\\")))) {
+      problems.push("secondaryS3.prefix must be a safe object-key prefix");
+    }
+    if (result.secondaryDirectory) problems.push("configure either secondaryDirectory or secondaryS3, not both");
   }
   if (problems.length) throw new RecoveryError(`The schedule is invalid: ${problems.join("; ")}.`);
   return result;

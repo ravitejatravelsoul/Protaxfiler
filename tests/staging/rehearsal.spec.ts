@@ -176,7 +176,7 @@ test("a release, a rollback, a lost installation and HTTPS", async ({ browser })
 
   await test.step("upgrade to this release", async () => {
     await switchRelease(browser, people, "local", "upgrade");
-    expect(version()).toBe(19);
+    expect(version()).toBe(20);
     expect((await readiness()).checks.migrationsCurrent).toBe(true);
     await everyoneWorksSoFar(people, "upgrade");
     await expect.poll(() => sql("SELECT service FROM service_heartbeats WHERE service='application'"), { timeout: 60_000 }).toBe("application");
@@ -185,7 +185,7 @@ test("a release, a rollback, a lost installation and HTTPS", async ({ browser })
   await test.step("roll back to the previous image on the newer schema", async () => {
     await switchRelease(browser, people, "previous", "rollback");
     // Migrations only go forward. The older release works on the newer schema and says it is not current.
-    expect(version()).toBe(19);
+    expect(version()).toBe(20);
     expect((await fetch(`${base}/api/health`)).status).toBe(200);
     expect((await readiness()).checks.migrationsCurrent).toBe(false);
     await everyoneWorksSoFar(people, "rollback");
@@ -244,7 +244,7 @@ test("a release, a rollback, a lost installation and HTTPS", async ({ browser })
       "--data-dir", dataDirectory, "--target-database", stack.database, ...extra]);
     const output = restore("/var/ptf/data/restored");
     const report = JSON.parse(output.slice(output.indexOf("{")));
-    expect(report).toMatchObject({ result: "restored", migrationVersion: 19, reconciliation: { differences: 0 } });
+    expect(report).toMatchObject({ result: "restored", migrationVersion: 20, reconciliation: { differences: 0 } });
 
     const key = recovery(["node", "-e", "process.stdout.write(require('fs').readFileSync('/var/ptf/data/restored/mfa.encryption-key').toString('base64url'))"]).trim();
     expect(configure(["--activate"], key)).not.toContain(key);

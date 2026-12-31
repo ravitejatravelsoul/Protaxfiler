@@ -8,7 +8,7 @@ import { argument } from "./local-database.mjs";
 import { readSchedule } from "./operations/config.mjs";
 import { recordHeartbeat, touchHeartbeat } from "./operations/heartbeat.mjs";
 import { monitorOnce } from "./operations/monitor-lib.mjs";
-import { connect, localAdminUrl } from "./recovery/lib.mjs";
+import { connect, databaseRoleUrl } from "./recovery/lib.mjs";
 
 assertStagingConfiguration("operations");
 const config = { ...readSchedule(argument("config")), database: argument("database") };
@@ -22,7 +22,7 @@ for (;;) {
     const result = await monitorOnce(config, { test });
     if (result.opened.length || result.resolved.length || !result.database) report({ monitor: result });
     if (result.database) {
-      const client = await connect(localAdminUrl(config.database));
+      const client = await connect(databaseRoleUrl("operations", config.database));
       try {
         await recordHeartbeat(client, "monitor");
       } finally {

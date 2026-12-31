@@ -1,4 +1,5 @@
 import { localWorkflowsEnabled } from "@/lib/deployment.mjs";
+import { stagingEmailAllowed } from "@/lib/staging-access.mjs";
 import { protectJson } from "@/lib/sensitive";
 import { randomBytes, randomUUID } from "node:crypto";
 import { paginate, pageRequest } from "@/lib/pg-pagination";
@@ -141,6 +142,7 @@ export async function postPostgresStaffAdministration(
     if (action === "staff.invite") {
       const parsed = z.object({ email: z.string().trim().toLowerCase().email().max(254), role: staffRole }).safeParse(data);
       if (!parsed.success) return invalid("Enter a valid email address and staff role.");
+      if (!stagingEmailAllowed(parsed.data.email)) return NextResponse.json({ error: "This staging account is not authorized." }, { status: 403 });
       const token = randomBytes(32).toString("base64url");
       await withPgActor(actor.id, async (client) => {
         await client.query("SELECT app_create_staff_invitation($1,$2,$3,$4,$5,$6)", [
@@ -202,6 +204,10 @@ export async function acceptPostgresStaffInvitation(input: { token: string; name
   const userId = randomUUID();
   const session = createSessionToken(userId);
   try {
+    const invitee = await pgQuery<{ email: string }>("SELECT app_staff_invitation_email($1) AS email", [sha256(input.token)]);
+    if (!invitee.rows[0]?.email || !stagingEmailAllowed(invitee.rows[0].email)) {
+      return NextResponse.json({ error: "Invitation is invalid, expired or not authorized for this staging environment." }, { status: 403 });
+    }
     const result = await pgQuery<{ ok: boolean }>("SELECT app_accept_staff_invitation($1,$2,$3,$4,$5,$6) AS ok", [
       sha256(input.token), userId, input.name, hashPassword(input.password), sha256(session.token),
       Math.floor(Date.now() / 1000) + session.maxAge,

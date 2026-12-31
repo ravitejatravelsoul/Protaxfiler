@@ -8,15 +8,18 @@
 // restore buckets, with an identity that cannot reach any other bucket. The whole backup is
 // authenticated before anything is created.
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { createDocumentStore } from "../lib/object-store.mjs";
+import { databaseMode, databaseRoles } from "../lib/postgres-config.mjs";
 import { argument } from "./local-database.mjs";
 import {
-  connect, databaseName, differences, fingerprint, localAdminUrl, open, openBackup, pgRestore, readKey, reconciliation,
+  connect, databaseName, databaseRoleUrl, differences, fingerprint, localAdminUrl, open, openBackup, pgRestore, readKey, reconciliation,
   RecoveryError, recordCheck, repositoryMigrations, sha256, assertSameServer,
 } from "./recovery/lib.mjs";
 import { loadKeys } from "./recovery/keys.mjs";
+import { s3Destination } from "./operations/destination.mjs";
 
 const started = Date.now();
 const marker = ".protaxfiler-restore";
@@ -63,13 +66,17 @@ async function invalidateAccess(client) {
   };
 }
 
-async function restore() {
-  const backup = argument("backup");
+async function restore(backupOverride) {
+  const backup = backupOverride ?? argument("backup");
   const dataDirectory = argument("data-dir") && path.resolve(argument("data-dir"));
   if (!backup || !dataDirectory) throw new RecoveryError("--backup and --data-dir are required.");
-  const target = argument("target-database") ?? "protaxfiler_restore";
+  const managed = databaseMode() === "managed";
+  const target = managed
+    ? (argument("target-database") ?? databaseName(databaseRoleUrl("migration")))
+    : (argument("target-database") ?? "protaxfiler_restore");
   if (!/^protaxfiler_restore[a-z0-9_]*$/.test(target)) throw new RecoveryError("The target database name must start with protaxfiler_restore.");
   const reset = process.argv.includes("--reset-target");
+  if (managed && reset) throw new RecoveryError("Managed restores require a newly provisioned empty target database; --reset-target is unavailable.");
 
   // 1. Everything about the backup and the keys is checked before anything is created.
   const keys = loadKeys({ keyring: argument("keyring"), keyFile: argument("key-file") }, path.resolve(backup));
@@ -97,25 +104,31 @@ async function restore() {
   }
   mark("verified");
 
-  const maintenance = localAdminUrl("postgres");
-  const targetUrl = localAdminUrl(target);
+  const maintenance = managed ? null : localAdminUrl("postgres");
+  const targetUrl = managed ? databaseRoleUrl("migration", target) : localAdminUrl(target);
   const appUrl = process.argv.includes("--test") ? process.env.DATABASE_TEST_URL : process.env.DATABASE_URL;
-  if ([localAdminUrl(), appUrl].some((url) => url && databaseName(url) === target)) throw new RecoveryError("The target is a database in use.");
+  const activeUrls = managed
+    ? [process.env.DATABASE_URL, process.env.WORKER_DATABASE_URL, process.env.DATABASE_OPERATIONS_URL, process.env.DATABASE_BACKUP_URL]
+    : [localAdminUrl(), appUrl];
+  if (activeUrls.some((url) => url && databaseName(url) === target)) throw new RecoveryError("The target is a database in use.");
   const store = restoreStorage();
   await store.check();
   const server = Number(String(manifest.serverVersion).slice(0, 2));
 
-  const admin = await connect(maintenance);
+  const admin = await connect(maintenance ?? targetUrl);
   let created = false;
   const written = [];
   try {
-    await assertSameServer(admin);
+    await assertSameServer(admin, maintenance ?? targetUrl);
     if (Number((await admin.query("SHOW server_version_num")).rows[0].server_version_num.slice(0, 2)) < server) {
       throw new RecoveryError("Incompatible backup: it was taken from a newer PostgreSQL version.");
     }
-    const exists = (await admin.query("SELECT 1 FROM pg_database WHERE datname=$1", [target])).rowCount;
+    const exists = managed || (await admin.query("SELECT 1 FROM pg_database WHERE datname=$1", [target])).rowCount > 0;
     const occupied = (await store.list("documents")).length + (await store.list("quarantine")).length;
-    if ((exists || occupied) && !reset) throw new RecoveryError("The restore installation is not empty. Use --reset-target to replace it.");
+    if (((!managed && exists) || occupied) && !reset) throw new RecoveryError("The restore installation is not empty. Use --reset-target to replace it.");
+    if (managed && (await admin.query("SELECT 1 FROM information_schema.tables WHERE table_schema='public' LIMIT 1")).rowCount) {
+      throw new RecoveryError("The managed restore database must be newly provisioned and empty.");
+    }
     if (reset) {
       if (exists) await admin.query(`DROP DATABASE "${target}" WITH (FORCE)`);
       for (const area of ["documents", "quarantine"]) {
@@ -125,11 +138,13 @@ async function restore() {
     }
 
     // 2. Database.
-    await admin.query(`CREATE DATABASE "${target}"`);
-    created = true;
-    await admin.query(`REVOKE CONNECT ON DATABASE "${target}" FROM PUBLIC`);
+    if (!managed) {
+      await admin.query(`CREATE DATABASE "${target}"`);
+      created = true;
+      await admin.query(`REVOKE CONNECT ON DATABASE "${target}" FROM PUBLIC`);
+    }
     // Authenticated again as it streams, in case a file changed after the first pass.
-    await pgRestore(["-d", target, "--exit-on-error", "--single-transaction"], opened.artifact(manifest.database));
+    await pgRestore(["-d", target, "--exit-on-error", "--single-transaction"], opened.artifact(manifest.database), targetUrl);
     mark("databaseRestored");
 
     const client = await connect(targetUrl);
@@ -161,7 +176,8 @@ async function restore() {
       await client.query("INSERT INTO audit_logs(action,target_id,details_json) VALUES('restore.completed',$1,$2::jsonb)",
         [manifest.backupId, JSON.stringify(access)]);
       await client.query("COMMIT");
-      await client.query(`GRANT CONNECT ON DATABASE "${target}" TO protaxfiler_app`);
+      const roles = databaseRoles();
+      await client.query(`GRANT CONNECT ON DATABASE "${target}" TO "${roles.app}","${roles.worker}","${roles.operations}","${roles.backup}"`);
       report = {
         result: "restored", backup: manifest.backupId, backupCreatedAt: manifest.createdAt, targetDatabase: target, dataDirectory,
         migrationVersion: manifest.migrations.at(-1).version, documentsVerified: documents.length,
@@ -192,15 +208,30 @@ async function restore() {
   }
 }
 
-const subject = path.basename(path.resolve(argument("backup") ?? "unknown"));
+const remoteBackup = argument("remote-backup");
+if (remoteBackup && argument("backup")) throw new RecoveryError("Use either --backup or --remote-backup, not both.");
+const subject = remoteBackup ?? path.basename(path.resolve(argument("backup") ?? "unknown"));
 const record = (status, summary) => argument("record-database") === undefined ? null
-  : recordCheck(localAdminUrl(argument("record-database")), "restore_test", status, subject, summary);
+  : recordCheck(databaseRoleUrl("operations", argument("record-database")), "restore_test", status, subject, summary);
+let temporaryBackupDirectory;
 try {
-  const report = await restore();
+  let backupOverride;
+  if (remoteBackup) {
+    const bucket = argument("remote-bucket") ?? process.env.BACKUP_S3_BUCKET;
+    if (!bucket) throw new RecoveryError("Set BACKUP_S3_BUCKET or pass --remote-bucket with --remote-backup.");
+    temporaryBackupDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "protaxfiler-remote-restore-"));
+    backupOverride = await s3Destination({
+      bucket,
+      prefix: argument("remote-prefix") ?? process.env.BACKUP_S3_PREFIX,
+    }).restore(remoteBackup, path.join(temporaryBackupDirectory, "backup"));
+  }
+  const report = await restore(backupOverride);
   await record("passed", { documents: report.documentsVerified, seconds: report.seconds.total });
   console.log(JSON.stringify(report, null, 2));
 } catch (error) {
   await record("failed", {});
   console.error(error instanceof RecoveryError ? error.message : `Restore failed: ${error.code ?? error.name}: ${error.message}`);
   process.exitCode = 1;
+} finally {
+  if (temporaryBackupDirectory) fs.rmSync(temporaryBackupDirectory, { recursive: true, force: true });
 }

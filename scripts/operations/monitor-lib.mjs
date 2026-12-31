@@ -5,7 +5,7 @@ import path from "node:path";
 import { createDocumentStore, testStorageEnvironment } from "../../lib/object-store.mjs";
 import { scannerStatus } from "../../lib/scanner.mjs";
 import { loadKeys } from "../recovery/keys.mjs";
-import { applicationMfaKey, connect, localAdminUrl } from "../recovery/lib.mjs";
+import { applicationMfaKey, connect, databaseRoleUrl } from "../recovery/lib.mjs";
 import { capacity } from "./capacity.mjs";
 import { recordHeartbeat } from "./heartbeat.mjs";
 import { readState, writeState } from "./journal.mjs";
@@ -40,7 +40,13 @@ function missingConfiguration(env, config) {
   if (!env.PROTAXFILER_CLAMD_ADDRESS && !env.PROTAXFILER_CLAMSCAN_PATH) missing.push("malware scanner address");
   try { applicationMfaKey(env); } catch { missing.push("MFA encryption key"); }
   try { loadKeys({ keyring: config.keyring }); } catch { missing.push("readable backup keyring"); }
-  if (!config.secondaryDirectory) missing.push("secondary backup destination");
+  if (config.secondaryS3) {
+    for (const name of ["BACKUP_S3_ENDPOINT", "BACKUP_S3_ACCESS_KEY_ID", "BACKUP_S3_SECRET_ACCESS_KEY"]) {
+      if (!env[name]) missing.push(name);
+    }
+  } else if (!config.secondaryDirectory) {
+    missing.push("secondary backup destination");
+  }
   return missing;
 }
 
@@ -97,8 +103,7 @@ async function observe(env, config, client) {
     if (!beats.has(service) && !expected.includes(service)) continue;
     set(`${service}-stopped`, !beats.has(service) || beats.get(service) > stale, `No heartbeat for more than ${stale} seconds.`);
   }
-  const mail = (await client.query(`SELECT count(*) FILTER (WHERE status='failed')::int AS failed,
-    count(*) FILTER (WHERE status IN ('pending','sending') AND attempts>0 AND last_error IS NOT NULL)::int AS retrying FROM email_outbox`)).rows[0];
+  const mail = (await client.query("SELECT * FROM app_email_delivery_metrics()")).rows[0];
   set("email-delivery-failing", mail.failed + mail.retrying > 0, `${mail.retrying} waiting to retry, ${mail.failed} given up.`);
   if (config.reconcileIntervalMinutes) {
     // Twice the interval, and never less than ten minutes, so one retry is not an alert.
@@ -161,7 +166,7 @@ export async function monitorOnce(config, { test = false } = {}) {
   const env = test ? { ...process.env, ...testStorageEnvironment(process.env) } : process.env;
   let client = null;
   try {
-    client = await connect(localAdminUrl(config.database));
+    client = await connect(databaseRoleUrl("operations", config.database));
     client.on("error", () => {});
     await client.query("SELECT 1");
   } catch {

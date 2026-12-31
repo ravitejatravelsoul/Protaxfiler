@@ -7,9 +7,9 @@ import { api, assign, confirmInformation, enroll, invite, openTab, password, per
 
 /** The installation under test. The rehearsal points this at its own, one after another. */
 export const stack = {
-  base: "http://localhost:3200",
-  mailApi: "http://127.0.0.1:8225/api/v1",
-  secrets: "infra/staging/secrets",
+  base: `http://localhost:${process.env.PTF_PORT ?? "3200"}`,
+  mailApi: `http://127.0.0.1:${process.env.PTF_MAIL_PORT ?? "8225"}/api/v1`,
+  secrets: process.env.PTF_SECRETS ?? "infra/staging/secrets",
   files: ["infra/staging/compose.yml"],
   // Another project name leaves an existing staging installation's data alone.
   project: process.env.PTF_PROJECT ?? "protaxfiler-staging",
@@ -17,7 +17,7 @@ export const stack = {
   env: {} as Record<string, string>,
 };
 export const run = `${Date.now()}`.slice(-7);
-export const address = (name: string) => `${name}-${run}@synthetic.protaxfiler.test`;
+export const address = (name: string) => `${name}@synthetic.protaxfiler.test`;
 export const shot = (name: string) => `docs/review/screenshots/staging-${name}.png`;
 
 /** Secrets are read from the generated files and never printed. */
@@ -194,12 +194,12 @@ export async function journey(browser: Browser) {
     }
   });
 
-  await test.step("data that looks real is refused", async () => {
+  await test.step("a non-allowlisted email is refused before account creation", async () => {
     const probe = await person(browser, "someone@gmail.com");
     await probe.page.goto("/register");
     const refused = await api(probe, "/api/register", { firstName: "A", lastName: "B", email: probe.email, password });
-    expect(refused.status).toBe(422);
-    expect(refused.body.error).toContain("synthetic data only");
+    expect(refused.status).toBe(403);
+    expect(refused.body.error).toBe("This staging account is not authorized.");
     await probe.page.context().close();
   });
 

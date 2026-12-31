@@ -16,7 +16,7 @@ import { randomUUID } from "node:crypto";
 import { createDocumentStore, testStorageEnvironment } from "../lib/object-store.mjs";
 import { argument } from "./local-database.mjs";
 import {
-  applicationMfaKey, assertSameServer, connect, databaseName, fingerprint, format, localAdminUrl, openBackup, pgDump,
+  applicationMfaKey, assertSameServer, connect, databaseName, databaseRoleUrl, fingerprint, format, openBackup, pgDump,
   readKey, reconciliation, RecoveryError, recordCheck, repositoryMigrations, seal, sha256, writeNewKey,
 } from "./recovery/lib.mjs";
 import { initialiseKeyring, listKeys, loadKeys, revokeKey, rotateKeyring } from "./recovery/keys.mjs";
@@ -44,7 +44,7 @@ async function create() {
   const directory = path.resolve(out, backupId);
   const { key, version: keyVersion } = loadKeys(keyArguments(), path.resolve(out)).active;
   const mfaKey = applicationMfaKey();
-  const url = localAdminUrl(argument("database"));
+  const url = databaseRoleUrl("backup", argument("database"));
   const partial = `${directory}.partial`;
   fs.mkdirSync(path.join(partial, "documents"), { recursive: true, mode: 0o700 });
   const write = async (name, source) => ({ file: name, ...await encryptToFile(key, name, source, path.join(partial, name)) });
@@ -65,7 +65,7 @@ async function create() {
     const legacyProfileCopies = applied.includes(1)
       ? (await client.query("SELECT count(*)::int AS n FROM applications WHERE taxpayer_json<>'{}'::jsonb")).rows[0].n : 0;
     // The dump is encrypted as it arrives; it is never held whole.
-    const dump = pgDump(["-d", databaseName(url), "--format=custom", `--snapshot=${snapshot}`]);
+    const dump = pgDump(["-d", databaseName(url), "--format=custom", "--enable-row-security", `--snapshot=${snapshot}`], url);
     let databaseFile;
     try {
       databaseFile = await write("database.dump.enc", dump.output);
@@ -115,7 +115,7 @@ async function create() {
 async function verify() {
   const directory = argument("backup");
   if (!directory) throw new RecoveryError("--backup <directory> is required.");
-  const url = localAdminUrl(argument("database"));
+  const url = databaseRoleUrl("operations", argument("database"));
   const subject = path.basename(path.resolve(directory));
   try {
     const opened = await openBackup(path.resolve(directory), loadKeys(keyArguments(), path.resolve(directory)));

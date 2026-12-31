@@ -9,6 +9,7 @@ import pg from "pg";
 import { RecoveryError } from "./errors.mjs";
 import { decryptFile } from "./stream.mjs";
 import { localHosts, localWorkflowsEnabled } from "../../lib/deployment.mjs";
+import { databaseMode, databaseRoles, postgresClientConfig } from "../../lib/postgres-config.mjs";
 
 export { RecoveryError };
 // Format 2 encrypts in chunks. Format 1 backups are still read.
@@ -93,10 +94,53 @@ export function localAdminUrl(database) {
   return url.toString();
 }
 
+export function databaseRoleUrl(role, database) {
+  const env = process.env;
+  const test = process.argv.includes("--test");
+  const key = role === "migration" ? "MIGRATION" : role === "operations" ? "OPERATIONS" : role === "backup" ? "BACKUP" : null;
+  if (!key) throw new RecoveryError(`Unsupported database role: ${role}.`);
+  const name = test ? `DATABASE_TEST_${key}_URL` : `DATABASE_${key}_URL`;
+  let base = env[name];
+  if (!base && databaseMode(env) === "local") {
+    base = test ? env.DATABASE_TEST_MIGRATION_URL : env.DATABASE_MIGRATION_URL;
+  }
+  if (!base) throw new RecoveryError(`${name} is required.`);
+  if (databaseMode(env) === "local") {
+    if (!localWorkflowsEnabled(env) || env.ENABLE_LOCAL_WORKFLOWS !== "true") {
+      throw new RecoveryError("Database operations only run with ENABLE_LOCAL_WORKFLOWS=true outside production.");
+    }
+    if (!localHosts(env).includes(new URL(base).hostname)) throw new RecoveryError("Refusing to use a database that is not on this machine.");
+  } else if (env.PROTAXFILER_ENV !== "staging") {
+    throw new RecoveryError("Managed database operations are unavailable in production.");
+  }
+  if (database) {
+    const url = new URL(base);
+    url.pathname = `/${database}`;
+    base = url.toString();
+  }
+  try {
+    postgresClientConfig(base, `protaxfiler-${role}`, env);
+    if (env[name]) {
+      const roleKey = role === "migration" ? "migration" : role;
+      const actual = decodeURIComponent(new URL(base).username);
+      if (actual !== databaseRoles(env)[roleKey]) throw new RecoveryError(`${name} must use the configured ${role} role.`);
+    }
+  } catch (error) {
+    throw new RecoveryError(error instanceof Error ? error.message : "PostgreSQL connection configuration is invalid.");
+  }
+  return base;
+}
+
 export const databaseName = (url) => decodeURIComponent(new URL(url).pathname.slice(1));
 
 export async function connect(url) {
-  const client = new pg.Client({ connectionString: url, application_name: "protaxfiler-recovery" });
+  let settings;
+  try {
+    settings = postgresClientConfig(url, "protaxfiler-recovery");
+  } catch (error) {
+    throw new RecoveryError(error instanceof Error ? error.message : "PostgreSQL connection configuration is invalid.");
+  }
+  const client = new pg.Client(settings);
   await client.connect();
   return client;
 }
@@ -106,19 +150,33 @@ const container = () => process.env.PROTAXFILER_PG_CONTAINER || "postgres-postgr
 const localTools = () => process.env.PROTAXFILER_PG_TOOLS === "local";
 
 /** The login travels in the environment, never on a command line. */
-function connectionEnvironment() {
-  const url = new URL(localAdminUrl());
-  return { PGHOST: url.hostname, PGPORT: url.port || "5432", PGUSER: decodeURIComponent(url.username), PGPASSWORD: decodeURIComponent(url.password) };
+function connectionEnvironment(connectionString = databaseRoleUrl("backup")) {
+  const url = new URL(connectionString);
+  const dockerLocalDatabase = !localTools() && databaseMode() === "local" && localHosts().includes(url.hostname);
+  const environment = {
+    PGHOST: url.hostname,
+    PGPORT: dockerLocalDatabase ? "5432" : url.port || "5432",
+    PGUSER: decodeURIComponent(url.username),
+    PGPASSWORD: decodeURIComponent(url.password),
+    PGDATABASE: databaseName(connectionString),
+  };
+  const sslMode = url.searchParams.get("sslmode") ?? process.env.PGSSLMODE;
+  const caFile = url.searchParams.get("sslrootcert") ?? process.env.PGSSLROOTCERT;
+  if (sslMode) environment.PGSSLMODE = sslMode;
+  if (caFile) environment.PGSSLROOTCERT = caFile;
+  return environment;
 }
 
 /**
  * Starts a PostgreSQL client tool inside the local server's container, so versions always
  * match. Output is consumed as a stream; `done` settles when the tool exits.
  */
-function startTool(command, args) {
+function startTool(command, args, connectionString) {
+  const connection = connectionEnvironment(connectionString);
   const child = localTools()
-    ? spawn(command, args, { windowsHide: true, env: { ...process.env, ...connectionEnvironment(args) } })
-    : spawn("docker", ["exec", "-i", container(), command, "-U", "postgres", ...args], { windowsHide: true });
+    ? spawn(command, args, { windowsHide: true, env: { ...process.env, ...connection } })
+    : spawn("docker", ["exec", "-i", ...Object.entries(connection).filter(([name]) => name !== "PGPASSWORD").flatMap(([name, value]) => ["-e", `${name}=${value}`]),
+      container(), command, "-U", connection.PGUSER, ...args], { windowsHide: true });
   let errors = "";
   child.stderr.on("data", (chunk) => { if (errors.length < 4000) errors += chunk; });
   child.stdin.on("error", () => {});
@@ -131,8 +189,8 @@ function startTool(command, args) {
   return { child, done };
 }
 
-export async function pgTool(command, args) {
-  const { child, done } = startTool(command, args);
+export async function pgTool(command, args, connectionString) {
+  const { child, done } = startTool(command, args, connectionString);
   const out = [];
   child.stdout.on("data", (chunk) => out.push(chunk));
   child.stdin.end();
@@ -141,15 +199,15 @@ export async function pgTool(command, args) {
 }
 
 /** A dump as an async iterable; iterate it fully, then await `done`. */
-export function pgDump(args) {
-  const { child, done } = startTool("pg_dump", args);
+export function pgDump(args, connectionString) {
+  const { child, done } = startTool("pg_dump", args, connectionString);
   child.stdin.end();
   return { output: child.stdout, done, stop: () => child.kill() };
 }
 
 /** Feeds a dump to pg_restore chunk by chunk. A failing source stops the tool. */
-export async function pgRestore(args, source) {
-  const { child, done } = startTool("pg_restore", args);
+export async function pgRestore(args, source, connectionString) {
+  const { child, done } = startTool("pg_restore", args, connectionString);
   child.stdout.resume();
   try {
     await pipeline(source, child.stdin);
@@ -163,12 +221,15 @@ export async function pgRestore(args, source) {
 }
 
 /** The tools must talk to the very server the connection string names. */
-export async function assertSameServer(client) {
+export async function assertSameServer(client, connectionString = databaseRoleUrl("backup")) {
   // Local tools are given the connection string's own host, so there is nothing to compare.
   if (localTools()) return;
-  const query = "SELECT system_identifier::text FROM pg_control_system()";
-  const viaUrl = (await client.query(query)).rows[0].system_identifier;
-  const viaTool = String(await pgTool("psql", ["-d", "postgres", "-Atc", query])).trim();
+  const dockerLocalDatabase = databaseMode() === "local" && localHosts().includes(new URL(connectionString).hostname);
+  const query = dockerLocalDatabase
+    ? "SELECT current_database() AS identity"
+    : "SELECT current_database()||':'||COALESCE(inet_server_addr()::text,'local')||':'||COALESCE(inet_server_port()::text,'local') AS identity";
+  const viaUrl = (await client.query(query)).rows[0].identity;
+  const viaTool = String(await pgTool("psql", ["-Atc", query], connectionString)).trim();
   if (viaUrl !== viaTool) throw new RecoveryError(`Container ${container()} is not the server in the connection string.`);
 }
 

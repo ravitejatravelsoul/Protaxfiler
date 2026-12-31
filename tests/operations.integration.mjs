@@ -7,11 +7,13 @@ import fs from "node:fs";
 import path from "node:path";
 import { after, before, describe, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
+import { DeleteObjectsCommand, ListObjectsV2Command, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import pg from "pg";
 import { createDocumentStore, testStorageEnvironment } from "../lib/object-store.mjs";
 import { sha256 } from "../scripts/recovery/lib.mjs";
 import { confirmFixtureInformation } from "./support/filing-information.mjs";
 import { createImportTarget } from "./support/import-target.mjs";
+import { s3Destination } from "../scripts/operations/destination.mjs";
 
 const env = process.env;
 let target;
@@ -131,6 +133,44 @@ describe("scheduled backups", { timeout: 600_000 }, () => {
     assert.ok(Number(job.bytes) > 0 && Number(job.seconds) > 0);
     assert.deepEqual(fs.readdirSync(secondary), [job.backup_id]);
     assert.equal(command("backup", ["verify", "--backup", path.join(secondary, job.backup_id), "--keyring", keyring]).status, 0);
+    assert.ok(env.S3_BACKUP_TEST_BUCKET && env.BACKUP_S3_ACCESS_KEY_ID && env.BACKUP_S3_SECRET_ACCESS_KEY,
+      "Run storage:configure, storage:up and storage:init to test the isolated remote backup bucket.");
+    const remoteEnv = environment({ PROTAXFILER_ENV: "test" });
+    const remotePrefix = "operations-test";
+    const remote = s3Destination({ bucket: env.S3_BACKUP_TEST_BUCKET, prefix: remotePrefix, env: remoteEnv });
+    const s3 = new S3Client({
+      endpoint: remoteEnv.BACKUP_S3_ENDPOINT, region: remoteEnv.BACKUP_S3_REGION, forcePathStyle: true,
+      credentials: { accessKeyId: remoteEnv.BACKUP_S3_ACCESS_KEY_ID, secretAccessKey: remoteEnv.BACKUP_S3_SECRET_ACCESS_KEY },
+    });
+    const remoteName = path.basename(run.backup);
+    try {
+      await s3.send(new PutObjectCommand({
+        Bucket: env.S3_BACKUP_TEST_BUCKET, Key: `${remotePrefix}/${remoteName}/interrupted.partial`, Body: "synthetic partial upload",
+      }));
+      assert.equal(await remote.store(run.backup, keyring), `${env.S3_BACKUP_TEST_BUCKET}/${remoteName}`);
+      const downloaded = await remote.restore(remoteName, at("remote-restored-backup"));
+      const verified = command("backup", ["verify", "--backup", downloaded, "--keyring", keyring]);
+      assert.equal(verified.status, 0, verified.stderr);
+      await s3.send(new PutObjectCommand({
+        Bucket: env.S3_BACKUP_TEST_BUCKET, Key: `${remotePrefix}/${remoteName}/header.json`, Body: "corrupted",
+      }));
+      await assert.rejects(remote.restore(remoteName, at("corrupt-remote-backup")), /verification failed/);
+      const stale = await s3.send(new ListObjectsV2Command({
+        Bucket: env.S3_BACKUP_TEST_BUCKET, Prefix: `${remotePrefix}/${remoteName}/`,
+      }));
+      assert.ok(!(stale.Contents ?? []).some((item) => item.Key?.endsWith("interrupted.partial")));
+    } finally {
+      const remaining = await s3.send(new ListObjectsV2Command({
+        Bucket: env.S3_BACKUP_TEST_BUCKET, Prefix: `${remotePrefix}/${remoteName}/`,
+      }));
+      if (remaining.Contents?.length) {
+        await s3.send(new DeleteObjectsCommand({
+          Bucket: env.S3_BACKUP_TEST_BUCKET,
+          Delete: { Objects: remaining.Contents.map((item) => ({ Key: item.Key })), Quiet: true },
+        }));
+      }
+      s3.destroy();
+    }
     assert.equal(lines(once(file))[0].outcome, "not-due");
   });
 

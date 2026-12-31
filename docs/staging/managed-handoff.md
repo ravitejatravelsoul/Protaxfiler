@@ -15,7 +15,7 @@ One image, `infra/staging/Dockerfile`, runs every Protaxfiler process. Build it 
 
 | Process | Instances | Always on | Needs a disk | Health |
 |---|---|---|---|---|
-| Application | 1 (more is untested) | Yes | Small working directory | `GET /api/health` |
+| Application | 1 (more is untested) | Yes | Small working directory | Authenticated `GET /api/health/external` |
 | Worker | 1 | Yes | No | Heartbeat file |
 | Scheduler | exactly 1 | Yes | Backups, state, keyring (read) | Heartbeat file |
 | Monitor | 1 | Yes | State; must see the backup disk to measure it | Heartbeat file |
@@ -28,18 +28,22 @@ One image, `infra/staging/Dockerfile`, runs every Protaxfiler process. Build it 
 - [ ] Secrets are injected at run time, separately for each process, as in the [secrets table](README.md#required-secrets).
 - [ ] Only the TLS edge is public. The others follow the network table in the [guide](README.md#network-boundaries).
 
-The code currently accepts databases, storage and capture services only on the machine itself or by a name in `PROTAXFILER_STACK_HOSTS`. Managed host names, database TLS settings and a provider's storage endpoint must be added there and tested. This is deliberate: it stops staging settings from reaching anything unintended.
+Managed database and backup-storage endpoints are enabled only with explicit host and TLS configuration. Document-storage and capture-service boundaries remain separate. Do not add external endpoints to `PROTAXFILER_STACK_HOSTS`; that list is only for the isolated local stack.
 
 ## 3. PostgreSQL
 
 - [ ] Version 17. The dump and restore tools must be the same major version or newer.
 - [ ] Forced row-level security, `SECURITY DEFINER` functions, advisory locks and `FOR UPDATE SKIP LOCKED`. No extensions are needed.
-- [ ] Four logins: a migration owner, `protaxfiler_app`, `protaxfiler_worker` and `protaxfiler_ops`.
-- [ ] **Check first:** migrations assign function ownership to a role named `postgres`, and backups need a role with `BYPASSRLS` and `pg_read_all_data`. Some managed services restrict either. If so, a new migration and a different backup login are needed.
-- [ ] TLS required, with certificate verification.
+- [ ] Provision separate migration, application, worker, operations and backup logins. The migration login owns the schema and applies migrations; it is not used by a running service.
+- [ ] Set `PROTAXFILER_DATABASE_MODE=managed`, `PROTAXFILER_DATABASE_HOSTS` to exact database hostnames, and `DATABASE_MIGRATION_ROLE`, `DATABASE_APP_ROLE`, `DATABASE_WORKER_ROLE`, `DATABASE_OPERATIONS_ROLE` and `DATABASE_BACKUP_ROLE` to the provisioned role names.
+- [ ] Supply separate `DATABASE_MIGRATION_URL`, `DATABASE_URL`, `WORKER_DATABASE_URL`, `DATABASE_OPERATIONS_URL` and `DATABASE_BACKUP_URL`. Each URL's login must match its configured role. Keep each URL only in the secret environment that needs it.
+- [ ] Set `sslmode=verify-full` on every connection URL and mount the provider CA certificate; set `PGSSLROOTCERT` to its file path. The application verifies the CA and hostname. Do not use `sslmode=require`, disabled verification or `rejectUnauthorized=false`.
+- [ ] Application, worker, operations and backup roles must be `NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS`. The backup role receives SELECT grants and explicit RLS read policies, never `BYPASSRLS` or `pg_read_all_data`. Operations receives only operational-table policies and a count-only email metric function. The migration login is a schema owner and has no `BYPASSRLS` requirement.
+- [ ] Migrations bind function ownership and role grants to the configured names. The migration owner has a dedicated RLS policy for security-definer functions and bootstrap operations; its credential is never given to a running service.
 - [ ] A direct or session-mode connection. Transaction-mode pooling is untested; the scheduler holds an advisory lock for a whole backup.
 - [ ] Connections: up to 10 for each application instance, plus about 5 for the other processes.
 - [ ] Provider backups and point-in-time recovery are in addition to application backups, not instead of them.
+- [ ] For a restore rehearsal, provision a separate empty database named `protaxfiler_restore...`, separate restore document buckets, and a recovery-only migration URL to that database. The restore tool refuses a populated target and does not create or drop managed databases.
 
 ## 4. Document storage
 
@@ -58,7 +62,10 @@ The code currently accepts databases, storage and capture services only on the m
 
 ## 5. Backups and keys
 
-- [ ] A destination in another account and region that the running services cannot delete from. The current second copy is a directory adapter; writing to remote storage is not built.
+- [ ] A private S3-compatible destination in another account and region. Configure `secondaryS3` in the scheduler file and set `BACKUP_S3_ENDPOINT` (HTTPS only), `BACKUP_S3_REGION`, `BACKUP_S3_ACCESS_KEY_ID`, `BACKUP_S3_SECRET_ACCESS_KEY`, and optionally `BACKUP_S3_CA_FILE`, `BACKUP_S3_RETRIES` and `BACKUP_S3_RETRY_DELAY_MS` for a private CA. Set `BACKUP_S3_BUCKET` and `BACKUP_S3_PREFIX` for operator restores.
+- [ ] Use an identity separate from document-storage credentials, scoped to the backup prefix only. Block public access and deny public reads. The application, worker and restore-document identity receive no remote-backup credentials.
+- [ ] Uploads contain the AES-256-GCM encrypted backup artifacts, use verified HTTPS, are read back and SHA-256 checked, and publish a completion marker only after verification. Incomplete object sets are cleared and retried. Configure provider-side retention and cross-account deletion protection.
+- [ ] Local tests against the isolated object-store container verify protocol behavior and checksums only. They do **not** establish TLS provider behavior, account/region separation, deletion protection or off-site durability.
 - [ ] Interval, retention, size limit and free-space reserve approved. Current values are test settings.
 - [ ] A restore rehearsed in the hosted environment before anyone relies on it.
 
@@ -95,11 +102,13 @@ External delivery is not built. `lib/email/transport.mjs` accepts only the captu
 - [ ] `APP_BASE_URL` is the exact public address, including any port. Requests from any other origin are refused.
 - [ ] The edge **replaces** `X-Forwarded-For` with the client's address. If there are two proxies, confirm what the application receives; public-form limits use the first value.
 - [ ] The gate from the [access policy](access-policy.md) works before the first account is created.
+- [ ] Set `STAGING_ALLOWED_EMAILS` to the exact authorized tester/operator addresses in the application and setup (`init`) secret environments. No wildcards or domains are accepted. Include the bootstrap administrator; remove users from the gate and allowlist when access ends.
 
 ## 8. Monitoring
 
-- [ ] An outside uptime check on `/api/health`, and a separate one on `/api/health?readiness=1`.
-- [ ] An outside "dead man's switch" that expects a regular signal from the monitor.
+- [ ] An outside uptime check on `/api/health/external`, sending `Authorization: Bearer <PROTAXFILER_EXTERNAL_HEALTH_TOKEN>`. Set `PROTAXFILER_EXTERNAL_HEALTH_ENABLED=true`, use a generated token of at least 32 characters, and keep it only in the external checker and app secret stores.
+- [ ] The external endpoint returns only `{"status":"ok"}` or `{"status":"unhealthy"}`. It detects the responding application process and recent worker, scheduler and monitor heartbeats. Outages, timeouts and unauthorized responses must page the external service. Set `PROTAXFILER_EXTERNAL_HEALTH_STALE_SECONDS` (15–300 seconds) to match the heartbeat interval.
+- [ ] Configure alert routing, on-call recipients and recovery notifications in the uptime vendor's console. Do not send alert webhooks through the application database or expose the token in a URL.
 - [ ] A route for alerts that does not use the Protaxfiler database. See [database-down alerts](runbooks.md#alerts-while-the-database-is-down).
 - [ ] Log collection with limited access and a retention period. Logs hold identifiers and error names, not form contents.
 - [ ] A named person on call, with hours.

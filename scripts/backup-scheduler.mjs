@@ -14,7 +14,7 @@ import { recordHeartbeat, touchHeartbeat } from "./operations/heartbeat.mjs";
 import { readState } from "./operations/journal.mjs";
 import { monitorOnce, watchMonitor } from "./operations/monitor-lib.mjs";
 import { reconcileDue, runDue } from "./operations/scheduler-lib.mjs";
-import { connect, localAdminUrl, RecoveryError } from "./recovery/lib.mjs";
+import { connect, databaseRoleUrl, RecoveryError } from "./recovery/lib.mjs";
 
 const command = process.argv[2];
 const test = process.argv.includes("--test");
@@ -50,7 +50,7 @@ try {
       }
       touchHeartbeat();
       try {
-        const client = await connect(localAdminUrl(config.database));
+        const client = await connect(databaseRoleUrl("operations", config.database));
         try {
           await recordHeartbeat(client, "scheduler");
           // The monitor watches this process, so this process watches the monitor.
@@ -71,7 +71,7 @@ try {
       await delay(tick);
     }
   } else if (command === "status") {
-    const client = await connect(localAdminUrl(config.database));
+    const client = await connect(databaseRoleUrl("operations", config.database));
     try {
       report({
         jobs: (await client.query("SELECT started_at,status,attempts,secondary_status,failure FROM backup_jobs ORDER BY started_at DESC LIMIT 10")).rows,

@@ -4,6 +4,7 @@
 import fs from "node:fs";
 import { sha256 } from "../lib/document-lifecycle.mjs";
 import { argument, connectLocalAdmin } from "./local-database.mjs";
+import { connect, databaseRoleUrl } from "./recovery/lib.mjs";
 import { maintenanceStorage } from "./storage.mjs";
 
 const remove = process.argv.includes("--delete");
@@ -14,11 +15,25 @@ if (!Number.isFinite(minimumAge) || minimumAge < 0 || (minimumAge < 15 && !proce
 }
 
 const { store } = maintenanceStorage();
-const client = await connectLocalAdmin();
+let reader;
+let writer;
 try {
+  if (remove) {
+    reader = await connectLocalAdmin();
+    writer = reader;
+  } else {
+    reader = await connect(databaseRoleUrl("backup"));
+    try {
+      writer = await connect(databaseRoleUrl("operations"));
+    } catch (error) {
+      await reader.end();
+      reader = undefined;
+      throw error;
+    }
+  }
   await store.check();
-  const installation = (await client.query("SELECT id FROM storage_installation")).rows[0].id;
-  const records = (await client.query("SELECT id,object_name,sha256,byte_size,storage_backend FROM documents")).rows;
+  const installation = (await reader.query("SELECT id FROM storage_installation")).rows[0].id;
+  const records = (await reader.query("SELECT id,object_name,sha256,byte_size,storage_backend FROM documents")).rows;
   const referenced = new Set(records.map((row) => row.object_name));
   const report = { adapter: store.kind, records: records.length, onOtherAdapter: 0, verified: 0, missing: [], corrupted: [],
     unreferenced: [], tooRecent: [], otherDatabase: [], removed: [] };
@@ -42,15 +57,15 @@ try {
       report.unreferenced.push(label);
       if (!remove) continue;
       // Looked up again immediately before removal: a record may have appeared meanwhile.
-      if ((await client.query("SELECT 1 FROM documents WHERE object_name=$1", [object.key])).rowCount && area === "documents") continue;
+      if ((await reader.query("SELECT 1 FROM documents WHERE object_name=$1", [object.key])).rowCount && area === "documents") continue;
       await store.delete(area, object.key);
-      await client.query("INSERT INTO audit_logs(action,target_id) VALUES('document.storage_object_removed',$1)", [label]);
+      await writer.query("INSERT INTO audit_logs(action,target_id) VALUES('document.storage_object_removed',$1)", [label]);
       report.removed.push(label);
     }
   }
   // The operations view shows the latest result: counts only, no names or contents. It passes
   // only when every record was read; records held by the other adapter were not.
-  await client.query("INSERT INTO operational_checks(kind,status,subject,summary) VALUES('document_reconciliation',$1,$2,$3::jsonb)",
+  await writer.query("INSERT INTO operational_checks(kind,status,subject,summary) VALUES('document_reconciliation',$1,$2,$3::jsonb)",
     [report.missing.length + report.corrupted.length + report.onOtherAdapter ? "failed" : "passed", store.kind, JSON.stringify({
       records: report.records, verified: report.verified, notChecked: report.onOtherAdapter, missing: report.missing.length,
       corrupted: report.corrupted.length, unreferenced: report.unreferenced.length })]);
@@ -58,5 +73,6 @@ try {
   if (argument("report")) fs.writeFileSync(argument("report"), `${output}\n`);
   console.log(output);
 } finally {
-  await client.end();
+  if (writer && writer !== reader) await writer.end();
+  if (reader) await reader.end();
 }

@@ -73,7 +73,8 @@ test("PostgreSQL staff identity, administration, assignment and recovery", async
     }
     const replay = await api(customer.page.url() === "about:blank" ? (await customer.page.goto("/login"), customer) : customer,
       "/api/staff-invitation", { token: new URL(used).searchParams.get("token"), name: "Replay", password });
-    expect(replay.status).toBe(400);
+    expect(replay.status).toBe(403);
+    expect(replay.body.error).toBe("Invitation is invalid, expired or not authorized for this staging environment.");
   });
 
   let filingId = "";

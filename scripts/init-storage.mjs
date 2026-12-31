@@ -18,7 +18,7 @@ const admin = new S3Client({
 // Staging has no test buckets; every other installation here names all six.
 const required = [env.S3_QUARANTINE_BUCKET, env.S3_DOCUMENT_BUCKET, env.S3_RESTORE_QUARANTINE_BUCKET, env.S3_RESTORE_DOCUMENT_BUCKET];
 if (required.some((name) => !name)) throw new Error("A bucket name is missing from the environment.");
-for (const bucket of [...required, env.S3_TEST_QUARANTINE_BUCKET, env.S3_TEST_DOCUMENT_BUCKET].filter(Boolean)) {
+for (const bucket of [...required, env.S3_TEST_QUARANTINE_BUCKET, env.S3_TEST_DOCUMENT_BUCKET, env.S3_BACKUP_TEST_BUCKET].filter(Boolean)) {
   let outcome = "created";
   try {
     await admin.send(new CreateBucketCommand({ Bucket: bucket }));

@@ -1,0 +1,37 @@
+services:
+  postgres:
+    build:
+      context: ../..
+      dockerfile: infra/postgres/managed-test.Dockerfile
+    environment:
+      POSTGRES_DB: postgres
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${PTF_MANAGED_POSTGRES_ADMIN_PASSWORD:?missing test admin password}
+      PTF_MIGRATOR_PASSWORD: ${PTF_MANAGED_MIGRATOR_PASSWORD:?missing test migrator password}
+      PTF_APP_PASSWORD: ${PTF_MANAGED_APP_PASSWORD:?missing test app password}
+      PTF_WORKER_PASSWORD: ${PTF_MANAGED_WORKER_PASSWORD:?missing test worker password}
+      PTF_OPERATIONS_PASSWORD: ${PTF_MANAGED_OPERATIONS_PASSWORD:?missing test operations password}
+      PTF_BACKUP_PASSWORD: ${PTF_MANAGED_BACKUP_PASSWORD:?missing test backup password}
+    command:
+      - postgres
+      - -c
+      - ssl=on
+      - -c
+      - ssl_cert_file=/var/lib/postgresql/tls/server.crt
+      - -c
+      - ssl_key_file=/var/lib/postgresql/tls/server.key
+      - -c
+      - ssl_min_protocol_version=TLSv1.2
+    ports:
+      - "127.0.0.1:${PTF_MANAGED_POSTGRES_PORT:?missing test port}:5432"
+    volumes:
+      - managed-test-data:/var/lib/postgresql/data
+      - ./managed-test-roles.sql:/docker-entrypoint-initdb.d/10-managed-test-roles.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d postgres"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
+volumes:
+  managed-test-data:

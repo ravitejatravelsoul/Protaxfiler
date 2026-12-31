@@ -21,6 +21,7 @@ const identities = [
   identity("admin", ["Admin", "Read", "Write", "List", "Tagging"]),
   identity("application", bucketAccess("ptf-quarantine", "ptf-documents")),
   identity("tests", bucketAccess("ptf-test-quarantine", "ptf-test-documents")),
+  identity("backup-tests", bucketAccess("ptf-test-backups", "ptf-test-backups")),
   // Used only to restore a backup into an isolated installation; it cannot reach the other buckets.
   identity("restore", bucketAccess("ptf-restore-quarantine", "ptf-restore-documents")),
 ];
@@ -44,6 +45,11 @@ const settings = {
   S3_TEST_SECRET_ACCESS_KEY: credentials("tests").secretKey,
   S3_TEST_QUARANTINE_BUCKET: "ptf-test-quarantine",
   S3_TEST_DOCUMENT_BUCKET: "ptf-test-documents",
+  S3_BACKUP_TEST_BUCKET: "ptf-test-backups",
+  BACKUP_S3_ENDPOINT: "http://127.0.0.1:54390",
+  BACKUP_S3_REGION: "us-east-1",
+  BACKUP_S3_ACCESS_KEY_ID: credentials("backup-tests").accessKey,
+  BACKUP_S3_SECRET_ACCESS_KEY: credentials("backup-tests").secretKey,
   S3_ADMIN_ACCESS_KEY_ID: credentials("admin").accessKey,
   S3_ADMIN_SECRET_ACCESS_KEY: credentials("admin").secretKey,
   S3_RESTORE_ACCESS_KEY_ID: credentials("restore").accessKey,

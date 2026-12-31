@@ -17,6 +17,24 @@ test("staging: registration to reviewed return, then restarts and failures", asy
     expect(health.checks).toMatchObject({ databaseConnectivity: true, migrationsCurrent: true, documentStorage: true, malwareScanner: true });
   });
 
+  await test.step("an unlisted synthetic user cannot register", async () => {
+    const outsider = await browser.newPage();
+    try {
+      await outsider.goto("/register");
+      await outsider.getByLabel("First name").fill("Unauthorized");
+      await outsider.getByLabel("Last name").fill("Synthetic");
+      await outsider.getByLabel("Email address").fill("visitor@synthetic.protaxfiler.test");
+      await outsider.getByLabel("Create password").fill(password);
+      await outsider.getByLabel("Confirm password").fill(password);
+      await outsider.getByRole("checkbox").check();
+      await outsider.getByRole("button", { name: "Create account" }).click();
+      await expect(outsider.getByText("This staging account is not authorized.", { exact: true })).toBeVisible();
+      expect(count("SELECT count(*) FROM users WHERE email='visitor@synthetic.protaxfiler.test'")).toBe(0);
+    } finally {
+      await outsider.close();
+    }
+  });
+
   const { owner, casey, robin, filing, invoiceId } = await journey(browser);
 
   await test.step("password recovery sends a single-use link", async () => {

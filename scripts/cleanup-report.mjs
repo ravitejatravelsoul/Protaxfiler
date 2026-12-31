@@ -8,7 +8,7 @@ import { argument } from "./local-database.mjs";
 import { capacity, directoryBytes } from "./operations/capacity.mjs";
 import { readSchedule } from "./operations/config.mjs";
 import { loadKeys } from "./recovery/keys.mjs";
-import { connect, localAdminUrl, openBackup, RecoveryError } from "./recovery/lib.mjs";
+import { connect, databaseRoleUrl, openBackup, RecoveryError } from "./recovery/lib.mjs";
 import { eligibility, eligibleBackups, validatePolicy } from "./recovery/retention.mjs";
 
 try {
@@ -17,7 +17,7 @@ try {
   if (!file) throw new RecoveryError("--policy <file> is required.");
   const policy = validatePolicy(JSON.parse(fs.readFileSync(file, "utf8")));
   const asOf = new Date();
-  const client = await connect(localAdminUrl(argument("database")));
+  const client = await connect(databaseRoleUrl("backup", argument("database")));
   let holds;
   try {
     await client.query("BEGIN TRANSACTION READ ONLY");

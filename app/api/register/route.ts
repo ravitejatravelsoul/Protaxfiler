@@ -7,6 +7,7 @@ import { isPostgresRuntime } from "@/lib/postgres";
 import { registerCustomerPostgres } from "@/lib/pg-auth";
 import { pgRefusal } from "@/lib/pg-errors";
 import { deploymentEnvironment, localWorkflowsEnabled } from "@/lib/deployment.mjs";
+import { stagingEmailAllowed } from "@/lib/staging-access.mjs";
 import { publicOrigin, rejectCrossOrigin } from "@/lib/request-origin";
 
 const registerSchema = z.object({
@@ -33,6 +34,9 @@ export async function POST(request: NextRequest) {
 
   if (!localWorkflowsEnabled()) {
     return NextResponse.json({ error: "Account creation is disabled until approved verification email delivery is configured." }, { status: 503 });
+  }
+  if (!stagingEmailAllowed(parsed.data.email)) {
+    return NextResponse.json({ error: "This staging account is not authorized." }, { status: 403 });
   }
 
   if (isPostgresRuntime) {

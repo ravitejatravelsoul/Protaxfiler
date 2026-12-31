@@ -5,9 +5,9 @@ import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
-import { connect, localAdminUrl, RecoveryError } from "../recovery/lib.mjs";
+import { connect, databaseRoleUrl, RecoveryError } from "../recovery/lib.mjs";
 import { capacity } from "./capacity.mjs";
-import { directoryDestination } from "./destination.mjs";
+import { directoryDestination, s3Destination } from "./destination.mjs";
 import { readState, writeState } from "./journal.mjs";
 
 const lockName = "protaxfiler-backup";
@@ -50,7 +50,7 @@ async function replayJournal(client, config) {
 export async function runDue(config, { force = false, flags = [] } = {}) {
   let client;
   try {
-    client = await connect(localAdminUrl(config.database));
+    client = await connect(databaseRoleUrl("operations", config.database));
   } catch {
     const pending = readState(config.stateDirectory, "scheduler-journal.json", []);
     const latest = pending.at(-1);
@@ -68,7 +68,7 @@ export async function runDue(config, { force = false, flags = [] } = {}) {
     await replayJournal(client, config);
     await client.query(`INSERT INTO backup_schedule(interval_minutes,grace_minutes,secondary_configured) VALUES($1,$2,$3)
       ON CONFLICT(singleton) DO UPDATE SET interval_minutes=EXCLUDED.interval_minutes,grace_minutes=EXCLUDED.grace_minutes,
-      secondary_configured=EXCLUDED.secondary_configured`, [config.intervalMinutes, config.graceMinutes, Boolean(config.secondaryDirectory)]);
+      secondary_configured=EXCLUDED.secondary_configured`, [config.intervalMinutes, config.graceMinutes, Boolean(config.secondaryDirectory || config.secondaryS3)]);
     // Holding the lock, anything still marked running belongs to a process that stopped.
     await client.query("UPDATE backup_jobs SET status='abandoned',finished_at=clock_timestamp(),failure='The scheduler stopped during this backup.' WHERE status='running'");
     const last = (await client.query("SELECT extract(epoch FROM clock_timestamp()-max(started_at)) AS age FROM backup_jobs WHERE status<>'abandoned'")).rows[0].age;
@@ -97,9 +97,12 @@ export async function runDue(config, { force = false, flags = [] } = {}) {
       }
     }
     let secondary = "not_configured";
-    if (created && config.secondaryDirectory) {
+    if (created && (config.secondaryDirectory || config.secondaryS3)) {
       try {
-        await directoryDestination(config.secondaryDirectory).store(created.backup, config.keyring);
+        const destination = config.secondaryS3
+          ? s3Destination({ bucket: config.secondaryS3.bucket, prefix: config.secondaryS3.prefix })
+          : directoryDestination(config.secondaryDirectory);
+        await destination.store(created.backup, config.keyring);
         secondary = "verified";
       } catch (error) {
         secondary = "failed";
@@ -127,7 +130,7 @@ export async function reconcileDue(config, { flags = [] } = {}) {
   if (!config.reconcileIntervalMinutes || config.database) return { outcome: "not-due" };
   let client;
   try {
-    client = await connect(localAdminUrl(config.database));
+    client = await connect(databaseRoleUrl("operations", config.database));
   } catch {
     return { outcome: "database-unavailable" };
   }

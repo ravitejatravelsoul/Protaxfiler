@@ -18,7 +18,7 @@ curl "http://localhost:3200/api/health?readiness=1"
 | http://localhost:3200 | The application |
 | http://localhost:8225 | Captured email (Mailpit). Anyone who can open it can use the sign-in links in it, so keep it on loopback. |
 
-The first administrator is `BOOTSTRAP_ADMIN_EMAIL` with `BOOTSTRAP_ADMIN_PASSWORD`, both in `infra/staging/secrets/init.env`. MFA is enrolled at first sign-in.
+The first administrator is `BOOTSTRAP_ADMIN_EMAIL` with `BOOTSTRAP_ADMIN_PASSWORD`, both in `infra/staging/secrets/init.env`. MFA is enrolled at first sign-in. Staging accepts registration, sign-in and invitations only for exact addresses in `STAGING_ALLOWED_EMAILS`; the generated local list contains the bootstrap owner and named synthetic browser-test users. To choose a different exact list, pass `--allowed-emails owner@staging.protaxfiler.test,tester@synthetic.protaxfiler.test` to `configure.mjs`. The bootstrap address must remain in the list. Existing secret files are not overwritten; add the same list to `app.env` and `init.env` before restarting an older installation.
 
 A newly installed scanner can report its signatures as old until it has loaded the current set. Readiness stays `not_ready` until then.
 

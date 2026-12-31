@@ -2,8 +2,8 @@
 // service receives only what it needs. Existing files are kept: rotating is deliberate.
 // The files are ignored by Git and excluded from the image.
 //
-//   node infra/staging/configure.mjs [--directory <dir>] [--base-url <url>]
-//   node infra/staging/configure.mjs --replacement <name> --directory <dir> [--base-url <url>]
+//   node infra/staging/configure.mjs [--directory <dir>] [--base-url <url>] [--allowed-emails <list>]
+//   node infra/staging/configure.mjs --replacement <name> --directory <dir> [--base-url <url>] [--allowed-emails <list>]
 //       a replacement for a lost installation: every credential is new, and nothing can start
 //       until a backup has been restored into it
 //   node infra/staging/configure.mjs --activate --directory <dir>   (MFA key on standard input)
@@ -15,7 +15,14 @@ import path from "node:path";
 const argument = (name) => process.argv.includes(`--${name}`) ? process.argv[process.argv.indexOf(`--${name}`) + 1] : undefined;
 const directory = path.resolve(argument("directory") ?? path.join(import.meta.dirname, "secrets"));
 const replacement = argument("replacement");
+const bootstrapEmail = "owner@staging.protaxfiler.test";
+const allowedEmails = (argument("allowed-emails") ??
+  `${bootstrapEmail},preparer@synthetic.protaxfiler.test,reviewer@synthetic.protaxfiler.test,casey@synthetic.protaxfiler.test,robin@synthetic.protaxfiler.test,taylor@synthetic.protaxfiler.test`)
+  .split(",").map((email) => email.trim().toLowerCase()).filter(Boolean);
 if (process.argv.includes("--replacement") && !/^[a-z][a-z0-9]{0,19}$/.test(replacement ?? "")) throw new Error("--replacement needs a short lower-case name.");
+if (!allowedEmails.includes(bootstrapEmail) || allowedEmails.some((email) => !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email))) {
+  throw new Error("--allowed-emails must be a comma-separated list of exact email addresses including the bootstrap administrator.");
+}
 if (process.argv.includes("--activate")) {
   activate(fs.readFileSync(0, "utf8").trim());
   process.exit(0);
@@ -25,7 +32,7 @@ if (fs.existsSync(path.join(directory, "app.env"))) {
   process.exit(0);
 }
 const secret = (bytes = 32) => randomBytes(bytes).toString("base64url");
-const passwords = { admin: secret(), app: secret(), worker: secret(), ops: secret() };
+const passwords = { admin: secret(), app: secret(), worker: secret(), ops: secret(), backup: secret() };
 const mfa = secret();
 const kek = randomBytes(32).toString("hex");
 const identity = () => ({ accessKey: randomBytes(12).toString("hex"), secretKey: randomBytes(32).toString("hex") });
@@ -41,6 +48,9 @@ const access = (verbs, names) => Object.values(names).flatMap((name) => verbs.ma
 const database = (user, password, name = databaseName) => `postgresql://${user}:${password}@postgres:5432/${name}`;
 const common = {
   PROTAXFILER_ENV: "staging", ENABLE_LOCAL_WORKFLOWS: "true", ENABLE_DEMO_SEED: "false",
+  PROTAXFILER_DATABASE_MODE: "local",
+  DATABASE_MIGRATION_ROLE: "postgres", DATABASE_APP_ROLE: "protaxfiler_app",
+  DATABASE_WORKER_ROLE: "protaxfiler_worker", DATABASE_OPERATIONS_ROLE: "protaxfiler_ops", DATABASE_BACKUP_ROLE: "protaxfiler_backup",
   PROTAXFILER_STACK_HOSTS: "postgres,storage,scanner,mail", APP_BASE_URL: argument("base-url") ?? "http://localhost:3200",
 };
 // A replacement has none until the restored one is given to it, and will not start without it.
@@ -63,20 +73,26 @@ const files = {
   "storage.env": { WEED_S3_SSE_KEK: kek },
   "init.env": {
     ...common, DATABASE_MIGRATION_URL: database("postgres", passwords.admin),
-    APP_DB_PASSWORD: passwords.app, WORKER_DB_PASSWORD: passwords.worker, OPS_DB_PASSWORD: passwords.ops,
+    STAGING_ALLOWED_EMAILS: allowedEmails.join(","),
+    APP_DB_PASSWORD: passwords.app, WORKER_DB_PASSWORD: passwords.worker, OPS_DB_PASSWORD: passwords.ops, BACKUP_DB_PASSWORD: passwords.backup,
     S3_ENDPOINT: "http://storage:8333", S3_ADMIN_ACCESS_KEY_ID: storage.admin.accessKey, S3_ADMIN_SECRET_ACCESS_KEY: storage.admin.secretKey,
     S3_QUARANTINE_BUCKET: buckets.quarantine, S3_DOCUMENT_BUCKET: buckets.documents,
     S3_RESTORE_QUARANTINE_BUCKET: spare.quarantine, S3_RESTORE_DOCUMENT_BUCKET: spare.documents,
-    BOOTSTRAP_ADMIN_EMAIL: "owner@staging.protaxfiler.test", BOOTSTRAP_ADMIN_PASSWORD: secret(18),
+    BOOTSTRAP_ADMIN_EMAIL: bootstrapEmail, BOOTSTRAP_ADMIN_PASSWORD: secret(18),
   },
-  "app.env": { ...common, ...store(storage.application), DATABASE_URL: database("protaxfiler_app", passwords.app), SESSION_SECRET: secret(48), ...mfaKey, PROTAXFILER_DATA_DIR: "/var/ptf/data", PROTAXFILER_DB_PATH: ":memory:" },
+  "app.env": {
+    ...common, ...store(storage.application), DATABASE_URL: database("protaxfiler_app", passwords.app),
+    SESSION_SECRET: secret(48), STAGING_ALLOWED_EMAILS: allowedEmails.join(","), ...mfaKey,
+    PROTAXFILER_DATA_DIR: "/var/ptf/data", PROTAXFILER_DB_PATH: ":memory:",
+  },
   "worker.env": {
     ...common, WORKER_DATABASE_URL: database("protaxfiler_worker", passwords.worker), EMAIL_TRANSPORT: "capture",
     SMTP_HOST: "mail", SMTP_PORT: "1025", MAIL_CAPTURE_API: "http://mail:8025",
     EMAIL_LEASE_SECONDS: "15", EMAIL_RETRY_BASE_SECONDS: "2", PROTAXFILER_FAULT_DIR: "/var/ptf/faults",
   },
   "operations.env": {
-    ...common, ...store(storage.backup), DATABASE_MIGRATION_URL: database("protaxfiler_ops", passwords.ops), ...mfaKey,
+    ...common, ...store(storage.backup), DATABASE_OPERATIONS_URL: database("protaxfiler_ops", passwords.ops),
+    DATABASE_BACKUP_URL: database("protaxfiler_backup", passwords.backup), ...mfaKey,
     PROTAXFILER_PG_TOOLS: "local", PROTAXFILER_DATA_DIR: "/var/ptf/state", PROTAXFILER_EXPECT_SERVICES: "worker,scheduler",
     PROTAXFILER_HEARTBEAT_STALE_SECONDS: "45",
   },

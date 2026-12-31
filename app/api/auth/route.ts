@@ -7,6 +7,7 @@ import { createSessionToken, decryptMfaSecret, hashPassword, issueSession, recor
 import { isPostgresRuntime } from "@/lib/postgres";
 import { rejectCrossOrigin } from "@/lib/request-origin";
 import { loginPostgres, revokePostgresSession, setPostgresSessionCookie, getPostgresPrincipal } from "@/lib/pg-auth";
+import { stagingEmailAllowed } from "@/lib/staging-access.mjs";
 
 const loginSchema = z.object({
   email: z.string().email().max(254),
@@ -38,6 +39,9 @@ export async function POST(request: NextRequest) {
 
   const parsed = loginSchema.safeParse(rawBody);
   if (!parsed.success) return NextResponse.json({ error: "Enter a valid email and password." }, { status: 400 });
+  if (!stagingEmailAllowed(parsed.data.email)) {
+    return NextResponse.json({ error: "This staging account is not authorized." }, { status: 403 });
+  }
   if (isPostgresRuntime) {
     try {
       const result = await loginPostgres({

@@ -7,39 +7,48 @@ import { randomBytes, randomUUID, scryptSync } from "node:crypto";
 import fs from "node:fs";
 import pg from "pg";
 import { deploymentEnvironment } from "../../lib/deployment.mjs";
+import { databaseMode, databaseRoles, postgresClientConfig } from "../../lib/postgres-config.mjs";
+import { stagingEmailAllowed } from "../../lib/staging-access.mjs";
 import { initialiseKeyring } from "../../scripts/recovery/keys.mjs";
 
 const env = process.env;
 if (deploymentEnvironment(env) !== "staging") throw new Error("This setup is for staging only.");
-for (const name of ["DATABASE_MIGRATION_URL", "APP_DB_PASSWORD", "WORKER_DB_PASSWORD", "OPS_DB_PASSWORD", "BOOTSTRAP_ADMIN_EMAIL", "BOOTSTRAP_ADMIN_PASSWORD"]) {
+const roles = databaseRoles(env);
+const managed = databaseMode(env) === "managed";
+for (const name of ["DATABASE_MIGRATION_URL", "BOOTSTRAP_ADMIN_EMAIL", "BOOTSTRAP_ADMIN_PASSWORD"]) {
   if (!env[name]) throw new Error(`${name} is required.`);
+}
+if (!managed) {
+  for (const name of ["APP_DB_PASSWORD", "WORKER_DB_PASSWORD", "OPS_DB_PASSWORD", "BACKUP_DB_PASSWORD"]) {
+    if (!env[name]) throw new Error(`${name} is required.`);
+  }
+}
+if (!stagingEmailAllowed(env.BOOTSTRAP_ADMIN_EMAIL, env)) {
+  throw new Error("BOOTSTRAP_ADMIN_EMAIL must be included in STAGING_ALLOWED_EMAILS.");
 }
 const prepare = process.argv.includes("--prepare");
 const run = (script) => execFileSync(process.execPath, [script], { stdio: "inherit", env });
-const client = new pg.Client({ connectionString: prepare
-  ? Object.assign(new URL(env.DATABASE_MIGRATION_URL), { pathname: "/postgres" }).toString() : env.DATABASE_MIGRATION_URL });
+const migrationUrl = new URL(env.DATABASE_MIGRATION_URL);
+if (prepare && !managed) migrationUrl.pathname = "/postgres";
+const client = new pg.Client(postgresClientConfig(migrationUrl.toString(), "protaxfiler-staging-init", env));
 await client.connect();
 try {
   const role = async (name, password, options) => {
     const exists = (await client.query("SELECT 1 FROM pg_roles WHERE rolname=$1", [name])).rowCount;
-    await client.query(`${exists ? "ALTER" : "CREATE"} ROLE ${name} LOGIN ${options} PASSWORD ${client.escapeLiteral(password)}`);
+    if (managed) {
+      if (!exists) throw new Error(`Managed PostgreSQL role ${name} must be provisioned before staging setup.`);
+      return;
+    }
+    await client.query(`${exists ? "ALTER" : "CREATE"} ROLE "${name}" LOGIN ${options} PASSWORD ${client.escapeLiteral(password)}`);
   };
   const restricted = "NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT";
-  await role("protaxfiler_app", env.APP_DB_PASSWORD, `${restricted} NOBYPASSRLS`);
-  await role("protaxfiler_worker", env.WORKER_DB_PASSWORD, `${restricted} NOBYPASSRLS`);
-  // Operations must read every row to back it up, and writes only its own records.
-  await role("protaxfiler_ops", env.OPS_DB_PASSWORD, "NOSUPERUSER NOCREATEDB NOCREATEROLE INHERIT BYPASSRLS");
+  await role(roles.app, env.APP_DB_PASSWORD, `${restricted} NOBYPASSRLS`);
+  await role(roles.worker, env.WORKER_DB_PASSWORD, `${restricted} NOBYPASSRLS`);
+  await role(roles.operations, env.OPS_DB_PASSWORD, `${restricted} NOBYPASSRLS`);
+  await role(roles.backup, env.BACKUP_DB_PASSWORD, `${restricted} NOBYPASSRLS`);
   if (!prepare) {
     run("scripts/migrate-postgres.mjs");
-    // A restored database admits only the application until this is repeated for the others.
-    const name = (await client.query("SELECT quote_ident(current_database()) AS name")).rows[0].name;
-    await client.query(`GRANT CONNECT ON DATABASE ${name} TO protaxfiler_app,protaxfiler_worker,protaxfiler_ops`);
     await client.query(`
-      GRANT pg_read_all_data TO protaxfiler_ops;
-      GRANT INSERT, UPDATE ON backup_schedule,backup_jobs,monitor_state,operational_alerts,operational_checks TO protaxfiler_ops;
-      GRANT EXECUTE ON FUNCTION app_notify_admins(text,text,text,text,text), app_heartbeat(text,text) TO protaxfiler_ops;
-      GRANT EXECUTE ON FUNCTION app_claim_email(integer), app_finish_email(uuid,text,text,integer), app_heartbeat(text,text) TO protaxfiler_worker;
-      GRANT USAGE ON SCHEMA public TO protaxfiler_worker;
       UPDATE deployment_policy SET synthetic_only=true, email_outbox=true;`);
 
     if (!(await client.query("SELECT 1 FROM users WHERE role='super_administrator'")).rowCount) {
@@ -48,6 +57,7 @@ try {
       const id = randomUUID();
       await client.query("INSERT INTO users(id,email,password_hash,name,role,email_verified_at) VALUES($1,$2,$3,'Staging Owner','super_administrator',now())",
         [id, env.BOOTSTRAP_ADMIN_EMAIL, hash]);
+      await client.query("SELECT set_config('app.user_id',$1,false)", [id]);
       await client.query("INSERT INTO audit_logs(actor_id,action,target_id) VALUES($1,'staff.provisioned_staging_setup',$2)", [id, id]);
       console.log("Created the first staging administrator. MFA is enrolled at first sign-in.");
     }
