@@ -98,8 +98,8 @@ test("staging: registration to reviewed return, then restarts and failures", asy
     expect(count(`SELECT count(*) FROM invoice_entries WHERE invoice_id='${invoiceId}' AND amount_cents=-1000`)).toBe(1);
   });
 
-  const trigger = async (who: Person, description: string) => expect((await workflow(owner, "invoice.create",
-    { requestId: randomUUID(), customerId: userId(who.email), description, amountCents: 100 })).status).toBeLessThan(300);
+  const trigger = async (who: Person, description: string, requestId = randomUUID()) => expect((await workflow(owner, "invoice.create",
+    { requestId, customerId: userId(who.email), description, amountCents: 100 })).status).toBeLessThan(300);
   const newest = (email: string) => sql(`SELECT id||'|'||status||'|'||attempts FROM email_outbox WHERE recipient='${email}' ORDER BY created_at DESC LIMIT 1`).split("|");
 
   await test.step("mail outage: retries, an alert, then one delivery", async () => {
@@ -117,14 +117,29 @@ test("staging: registration to reviewed return, then restarts and failures", asy
 
   await test.step("worker dies after sending: the message is confirmed, not sent again", async () => {
     const already = (await inbox(casey.email, "New invoice")).length;
-    compose(["exec", "-T", "worker", "sh", "-c", "touch /var/ptf/faults/crash-after-send"]);
-    await trigger(casey, "Sent as the worker died");
-    await expect.poll(() => newest(casey.email)[1], { timeout: 120_000 }).toBe("sent");
-    const [id, , attempts] = newest(casey.email);
+    const requestId = randomUUID();
+    const customerId = userId(casey.email);
+    let id = "";
+    signalChild("worker", "scripts/worker.mjs run", "STOP");
+    try {
+      await trigger(casey, "Sent as the worker died", requestId);
+      id = sql(`SELECT o.id FROM email_outbox o
+        JOIN user_notifications n ON o.dedupe_key='notification:'||n.id::text
+        WHERE n.source_key='invoice:${requestId}:${customerId}'`);
+      expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
+      compose(["exec", "-T", "worker", "sh", "-c", `printf '%s' '${id}' > /var/ptf/faults/crash-after-send`]);
+    } finally {
+      signalChild("worker", "scripts/worker.mjs run", "CONT");
+    }
+    const delivery = () => sql(`SELECT status||'|'||attempts FROM email_outbox WHERE id='${id}'`).split("|");
+    await expect.poll(() => delivery()[0], { timeout: 120_000 }).toBe("sent");
+    const [, attempts] = delivery();
     expect(Number(attempts)).toBe(2);
     expect(sql(`SELECT outcome FROM email_attempts WHERE outbox_id='${id}'`)).toBe("confirmed");
     expect((await inbox(casey.email, "New invoice")).length).toBe(already + 1);
-    expect(compose(["logs", "worker"])).toContain('"fault":"crash-after-send"');
+    const captured = ((await (await mailFetch(`${stack.mailApi}/messages?limit=1000`)).json()) as { messages: Array<{ MessageID: string }> }).messages;
+    expect(captured.filter(({ MessageID }) => MessageID === `${id}@protaxfiler.mail`)).toHaveLength(1);
+    expect(compose(["logs", "worker"])).toContain(`"fault":"crash-after-send","outboxId":"${id}"`);
   });
 
   await test.step("a hung worker and a killed scheduler are restarted by their supervisors", async () => {

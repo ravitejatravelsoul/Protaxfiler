@@ -32,7 +32,7 @@ export const count = (query: string) => Number(sql(query));
 export const up = () => compose(["up", "-d", "--wait"]);
 
 /** Kills the supervised child inside a service, leaving its supervisor to notice. */
-export function signalChild(service: string, script: string, signal: "KILL" | "STOP") {
+export function signalChild(service: string, script: string, signal: "CONT" | "KILL" | "STOP") {
   compose(["exec", "-T", service, "sh", "-c",
     `for p in /proc/[0-9]*; do c=$(tr '\\0' ' ' < $p/cmdline 2>/dev/null); case "$c" in *supervise*) ;; *"${script}"*) kill -${signal} \${p#/proc/}; exit 0;; esac; done; exit 1`]);
 }

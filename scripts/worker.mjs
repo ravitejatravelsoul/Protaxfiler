@@ -34,11 +34,11 @@ async function open() {
  * Staging tests only: stop dead between sending and recording, the worst moment to fail.
  * The request is a file, consumed as it fires.
  */
-async function faultAfterSend() {
+async function faultAfterSend(message) {
   const file = env.PROTAXFILER_FAULT_DIR && path.join(env.PROTAXFILER_FAULT_DIR, "crash-after-send");
-  if (file && fs.existsSync(file)) {
+  if (file && fs.existsSync(file) && fs.readFileSync(file, "utf8").trim() === message.id) {
     fs.rmSync(file);
-    log({ event: "fault-injected", fault: "crash-after-send" });
+    log({ event: "fault-injected", fault: "crash-after-send", outboxId: message.id });
     process.exit(70);
   }
 }
