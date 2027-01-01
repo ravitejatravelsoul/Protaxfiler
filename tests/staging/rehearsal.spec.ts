@@ -116,8 +116,20 @@ async function switchRelease(browser: Browser, people: People, image: "local" | 
   backup();
   compose(["stop", "worker"]);
   const already = await invoiceMail(people);
+  const runningImage = Object.fromEntries(release()).app;
+  const financialStepUp = runningImage === "protaxfiler-staging:local";
+  const canCreateInvoice = financialStepUp || version() < 22;
   await people.owner.page.goto("/admin");
-  await invoice(people, `Queued before ${label}`, 500, image === "previous");
+  if (canCreateInvoice) {
+    await invoice(people, `Queued before ${label}`, 500, financialStepUp);
+  } else {
+    const invoicesBefore = count("SELECT count(*) FROM invoices");
+    const response = await workflow(people.owner, "invoice.create", {
+      requestId: randomUUID(), customerId: userId(people.robin.email), description: `Blocked invoice ${label}`, amountCents: 500,
+    });
+    expect(response.status).toBe(403);
+    expect(count("SELECT count(*) FROM invoices")).toBe(invoicesBefore);
+  }
   const before = snapshot();
   await idle(browser);
   compose(["stop", "app", "worker", "scheduler", "monitor"]);
@@ -131,7 +143,7 @@ async function switchRelease(browser: Browser, people: People, image: "local" | 
   expect(images).toMatchObject({ app: `protaxfiler-staging:${image}`, worker: `protaxfiler-staging:${image}`, scheduler: "protaxfiler-staging:local", monitor: "protaxfiler-staging:local" });
   expect(snapshot()).toEqual(before);
   // The message queued under the other release is delivered by this one, once.
-  await expect.poll(() => invoiceMail(people), { timeout: 90_000 }).toBe(already + 1);
+  await expect.poll(() => invoiceMail(people), { timeout: 90_000 }).toBe(already + Number(canCreateInvoice));
   expect(count("SELECT count(*) FROM email_outbox WHERE status IN ('pending','sending','failed') AND attempts>0")).toBe(0);
   // Sessions carry over, and new sign-ins with an authenticator work.
   await people.casey.page.goto("/dashboard");
