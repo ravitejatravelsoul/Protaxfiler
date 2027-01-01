@@ -324,7 +324,7 @@ export async function journey(browser: Browser, options: { legacyRelease?: boole
   const invoiceRequest = randomUUID();
   let invoiceId = "";
   await test.step("invoices, a test payment, referral credit and support", async () => {
-    await unlockFinancialActions(owner);
+    if (count("SELECT max(version) FROM schema_migrations") >= 22) await unlockFinancialActions(owner);
     const invoice = async (who: Person, description: string, amountCents: number, requestId = randomUUID() as string) => {
       expect((await workflow(owner, "invoice.create", { requestId, customerId: userId(who.email), description, amountCents })).status).toBeLessThan(300);
       return requestId;
@@ -364,7 +364,7 @@ export async function journey(browser: Browser, options: { legacyRelease?: boole
 }
 
 export async function unlockFinancialActions(owner: Person) {
-  await owner.page.goto("/payments");
+  await owner.page.goto("/billing");
   await owner.page.getByLabel("Administrator authenticator code").fill(await totp(owner));
   await owner.page.getByRole("button", { name: "Verify financial action" }).click();
   await expect(owner.page.getByText("Financial actions unlocked for this session for five minutes.")).toBeVisible();
