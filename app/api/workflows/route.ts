@@ -8,13 +8,14 @@ import { isPostgresRuntime } from "@/lib/postgres";
 import { mergeProfile } from "@/lib/profile";
 import { createPostgresLead } from "@/lib/pg-business";
 import { getPortalSummary } from "@/lib/portal-summaries";
+import { getPostgresPrincipal } from "@/lib/pg-auth";
 import { protectJson } from "@/lib/sensitive";
 import { getPostgresWorkflow, postPostgresWorkflow } from "@/lib/pg-workflows";
 import { publicOrigin, rejectCrossOrigin } from "@/lib/request-origin";
 import { localWorkflowsEnabled } from "@/lib/deployment.mjs";
 
 const requestSchema = z.object({
-  action: z.enum(["lead.create", "lead.update", "profile.update", "filing.create", "filing.submit", "filing.assign", "filing.status", "filing.customer-review", "filing.request-correction", "questionnaire.save", "filing.confirm-information", "message.create", "message.read", "support.create", "support.update", "support.reply", "notification.read", "notification.read-all", "notification.preferences", "staff.update", "staff.invite", "staff.revoke-sessions", "staff.reset-mfa", "document.upload", "document.review", "document.request", "task.create", "task.update", "invoice.create", "referral.campaign.create", "referral.update", "referral.approve", "referral.redeem", "filing.reopen", "document.request-cancel", "appointment.schedule", "appointment.cancel", "lead.convert", "invoice.adjust", "invoice.payment", "invoice.redeem-credit", "invoice.cancel", "payment.checkout", "referral.campaign.update", "referral.reverse", "content.save", "content.settings", "mfa-recovery.request", "mfa-recovery.decide"]),
+  action: z.enum(["lead.create", "lead.update", "profile.update", "filing.create", "filing.submit", "filing.assign", "filing.status", "filing.external-milestone", "filing.customer-review", "filing.request-correction", "questionnaire.save", "filing.confirm-information", "message.create", "message.read", "support.create", "support.update", "support.reply", "notification.read", "notification.read-all", "notification.preferences", "staff.update", "staff.invite", "staff.revoke-sessions", "staff.reset-mfa", "document.upload", "document.review", "document.request", "task.create", "task.update", "invoice.create", "referral.campaign.create", "referral.update", "referral.approve", "referral.redeem", "filing.reopen", "document.request-cancel", "appointment.schedule", "appointment.cancel", "lead.convert", "invoice.adjust", "invoice.payment", "invoice.payment.report", "invoice.payment.resolve", "invoice.payment.reverse", "invoice.redeem-credit", "invoice.cancel", "payment.checkout", "referral.campaign.update", "referral.reverse", "content.save", "content.settings", "mfa-recovery.request", "mfa-recovery.decide"]),
   data: z.record(z.string(), z.unknown()),
 });
 
@@ -326,9 +327,9 @@ export async function POST(request: NextRequest) {
   if (isPostgresRuntime) {
     return whileAvailable(async () => {
       if (action === "lead.create") return createPostgresLead(request, data);
-      const actor = await getActor();
-      if (!actor) return NextResponse.json({ error: "Sign in to continue." }, { status: 401 });
-      return postPostgresWorkflow(actor, { action, data }, publicOrigin(request));
+      const principal = await getPostgresPrincipal();
+      if (!principal || principal.enrollmentOnly) return NextResponse.json({ error: "Sign in to continue." }, { status: 401 });
+      return postPostgresWorkflow(principal.actor, { action, data }, publicOrigin(request), principal.sessionHash);
     });
   }
 

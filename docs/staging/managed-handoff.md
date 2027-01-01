@@ -106,8 +106,8 @@ External delivery is not built. `lib/email/transport.mjs` accepts only the captu
 
 ## 8. Monitoring
 
-- [ ] An outside uptime check on `/api/health/external`, sending `Authorization: Bearer <PROTAXFILER_EXTERNAL_HEALTH_TOKEN>`. Set `PROTAXFILER_EXTERNAL_HEALTH_ENABLED=true`, use a generated token of at least 32 characters, and keep it only in the external checker and app secret stores.
-- [ ] The external endpoint returns only `{"status":"ok"}` or `{"status":"unhealthy"}`. It detects the responding application process and recent worker, scheduler and monitor heartbeats. Outages, timeouts and unauthorized responses must page the external service. Set `PROTAXFILER_EXTERNAL_HEALTH_STALE_SECONDS` (15–300 seconds) to match the heartbeat interval.
+- [ ] Set the explicit staging deployment mode, `PROTAXFILER_EXTERNAL_HEALTH_ENABLED=true` and a random `PROTAXFILER_EXTERNAL_HEALTH_TOKEN` of at least 32 characters. Inject the token only into the external monitor secret store.
+- [ ] Configure a GET probe to `/api/health/external` with `Authorization: Bearer <token>`. The endpoint reports only `ok` or `unhealthy` and checks application availability plus worker, scheduler and monitor heartbeats; keep the token out of URLs.
 - [ ] Configure alert routing, on-call recipients and recovery notifications in the uptime vendor's console. Do not send alert webhooks through the application database or expose the token in a URL.
 - [ ] A route for alerts that does not use the Protaxfiler database. See [database-down alerts](runbooks.md#alerts-while-the-database-is-down).
 - [ ] Log collection with limited access and a retention period. Logs hold identifiers and error names, not form contents.
@@ -141,3 +141,23 @@ Every item is required. Staging results do not satisfy them.
 - [ ] Load and availability testing, with approved recovery objectives.
 - [ ] MFA recovery policy approved.
 - [ ] Production gates opened deliberately in code, with review. No setting opens them today.
+
+## 11. Production bootstrap and release checks
+
+Production remains blocked until the owner approves the remaining provider, legal, security, privacy, recovery and release controls. Never use this sequence against staging or a database containing existing accounts.
+
+1. Owner supplies the exact legal business name, address, support contacts, approved payment instructions, domain and privacy/legal text. Do not copy preview content or invent these values.
+2. Provision the managed services, roles, TLS CA, isolated restore target, private object buckets, external uptime check and independent alert route described above. Choose an email provider and complete its data-processing, domain-authentication and delivery-recovery review before enabling the worker.
+3. Confirm synthetic data restrictions and all production activation blocks remain enabled. Use `PROTAXFILER_ENV=production`, `PROTAXFILER_DATABASE_MODE=managed`, `ENABLE_DEMO_SEED=false` and `ENABLE_LOCAL_WORKFLOWS=false`. The running app, worker and operations processes must not receive migration, bootstrap or cross-service credentials.
+4. Run `npm run production:preflight -- app` and `npm run production:preflight -- operations` in their respective isolated task environments. The worker preflight intentionally fails until an email provider is owner-approved and implemented; do not bypass this guard.
+5. With the migration-only task, set `DATABASE_MIGRATION_URL` to the configured migration role and set the read-only audit task's `DATABASE_BACKUP_URL` to the backup role. Set `BOOTSTRAP_ADMIN_EMAIL`, `BOOTSTRAP_ADMIN_NAME` and a generated `BOOTSTRAP_ADMIN_PASSWORD` of at least 20 characters only in the one-shot initializer environment.
+6. Run `npm run production:init` once. It applies pending migrations, runs the read-only synthetic/demo-marker audit and creates one explicitly named super-administrator only if the users table is empty. The account must enroll MFA at first sign-in. The task writes a singleton initialization marker; a second run is refused.
+7. Remove the bootstrap values and stop the initializer. Never expose the migration or backup URL to the web application. Review the audit result, enroll MFA, configure owner-approved company details and payment instructions in the administrator panel, and complete the independent release audit before accepting real information.
+
+The invoice workflow currently supports manually reported Zelle/ACH payments only when approved instructions are configured. Reports do not alter balances until an administrator verifies them with a session-bound authenticator step-up; reversals append compensating ledger entries. No payment gateway is connected. Invoice PDFs and receipts are private, authenticated downloads.
+
+External tax filing remains a staff-recorded milestone timeline only. It does not authorize, prepare, transmit or retrieve returns from external software or tax authorities. Do not treat a recorded milestone as a transmission integration.
+
+## 12. AWS preparation
+
+No AWS Terraform configuration or deployment workflow exists; this section lists preparation owner actions only. No account, region, hosted zone, certificate, domain, budget or service has been selected or provisioned. A private backup bucket in a separate account/region, restore rehearsal, IAM trust policy, GitHub environment reviewers and budget alarms require named owner approval. Do not provision resources or publish DNS as part of this preparation.

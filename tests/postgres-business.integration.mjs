@@ -32,6 +32,18 @@ async function scenario(run) {
     }
   };
   const one = async (text, values = []) => (await admin.query(text, values)).rows[0];
+  const sessionFor = async (userId) => {
+    const tokenHash = sha();
+    await admin.query("INSERT INTO auth_sessions(token_hash,user_id,expires_at) VALUES($1,$2,$3)",
+      [tokenHash, userId, Math.floor(Date.now() / 1000) + 3600]);
+    return tokenHash;
+  };
+  const financialSessionFor = async (userId) => {
+    const tokenHash = await sessionFor(userId);
+    await admin.query("INSERT INTO financial_step_up_grants(session_hash,user_id,expires_at) VALUES($1,$2,now()+interval '5 minutes')",
+      [tokenHash, userId]);
+    return tokenHash;
+  };
   const user = async (role, email) => {
     const id = uuid();
     await admin.query("INSERT INTO users(id,email,password_hash,name,role,email_verified_at,referral_code) VALUES($1,$2,'scrypt$00$00',$3,$4,now(),$5)",
@@ -49,7 +61,7 @@ async function scenario(run) {
     };
     const notes = async (userId, category) => (await one(
       "SELECT count(*)::int AS n FROM user_notifications WHERE user_id=$1 AND ($2::text IS NULL OR category=$2)", [userId, category ?? null])).n;
-    await run({ admin, as, one, user, p, notes });
+    await run({ admin, as, one, user, p, notes, sessionFor, financialSessionFor });
   } finally {
     await app.end();
     await admin.end();
@@ -284,18 +296,26 @@ test("staff see only the contact name of their own upcoming appointments", { ski
   assert.deepEqual(await names(p.otherPreparer), {});
 }));
 
-test("invoice ledger stays balanced under duplicates, concurrency and cancellation", { skip }, () => scenario(async ({ as, one, p }) => {
+test("invoice ledger stays balanced under duplicates, concurrency and cancellation", { skip }, () => scenario(async ({ as, one, p, sessionFor, financialSessionFor }) => {
   const invoice = uuid();
-  const create = () => as(p.administrator, "SELECT app_create_invoice($1,$2,NULL,'Synthetic service',20000)", [invoice, p.customer]);
+  const absentGrantSession = await sessionFor(p.administrator);
+  await assert.rejects(as(p.administrator,
+    "SELECT app_create_invoice_commercial($1,$2,NULL,'Synthetic service',20000,CURRENT_DATE,NULL,$3)",
+    [uuid(), p.customer, absentGrantSession]), refused("PT428"), "financial mutations require step-up");
+  const adminSession = await financialSessionFor(p.administrator);
+  const create = () => as(p.administrator,
+    "SELECT app_create_invoice_commercial($1,$2,NULL,'Synthetic service',20000,CURRENT_DATE,NULL,$3)",
+    [invoice, p.customer, adminSession]);
   await Promise.all([create(), create()]);
   const balance = async () => (await one("SELECT sum(amount_cents)::int AS b FROM invoice_entries WHERE invoice_id=$1", [invoice])).b;
   assert.equal(await balance(), 20000);
   for (const actor of [p.customer, p.preparer]) {
     await assert.rejects(as(actor, "SELECT app_record_test_payment($1,$2,100)", [uuid(), invoice]), refused("PT403"));
-    await assert.rejects(as(actor, "SELECT app_adjust_invoice($1,$2,'discount',100,'x')", [uuid(), invoice]), refused("PT403"));
-    await assert.rejects(as(actor, "SELECT app_cancel_invoice($1,'x')", [invoice]), refused("PT403"));
+    const actorSession = await sessionFor(actor);
+    await assert.rejects(as(actor, "SELECT app_adjust_invoice_commercial($1,$2,'discount',100,'x',$3)", [uuid(), invoice, actorSession]), refused("PT403"));
+    await assert.rejects(as(actor, "SELECT app_cancel_invoice_commercial($1,'x',$2)", [invoice, actorSession]), refused("PT403"));
   }
-  await as(p.administrator, "SELECT app_adjust_invoice($1,$2,'discount',2000,'Synthetic discount')", [uuid(), invoice]);
+  await as(p.administrator, "SELECT app_adjust_invoice_commercial($1,$2,'discount',2000,'Synthetic discount',$3)", [uuid(), invoice, adminSession]);
   const payment = uuid();
   const pay = (amount, key = uuid()) => as(p.administrator, "SELECT app_record_test_payment($1,$2,$3)", [key, invoice, amount]);
   await pay(5000, payment);
@@ -305,12 +325,12 @@ test("invoice ledger stays balanced under duplicates, concurrency and cancellati
   const race = await Promise.allSettled([pay(10000), pay(10000)]);
   assert.equal(race.filter((item) => item.status === "fulfilled").length, 1);
   assert.equal(await balance(), 3000);
-  await assert.rejects(as(p.administrator, "SELECT app_adjust_invoice($1,$2,'discount',4000,'too much')", [uuid(), invoice]), refused("PT409"));
+  await assert.rejects(as(p.administrator, "SELECT app_adjust_invoice_commercial($1,$2,'discount',4000,'too much',$3)", [uuid(), invoice, adminSession]), refused("PT409"));
   assert.equal((await as(p.customer, "SELECT id FROM invoices WHERE id=$1", [invoice])).rowCount, 1);
   assert.equal((await as(p.otherCustomer, "SELECT id FROM invoice_entries WHERE invoice_id=$1", [invoice])).rowCount, 0);
-  await as(p.administrator, "SELECT app_cancel_invoice($1,'Synthetic cancellation')", [invoice]);
+  await as(p.administrator, "SELECT app_cancel_invoice_commercial($1,'Synthetic cancellation',$2)", [invoice, adminSession]);
   assert.equal(await balance(), 0);
-  await assert.rejects(as(p.administrator, "SELECT app_cancel_invoice($1,'again')", [invoice]), refused("PT409"));
+  await assert.rejects(as(p.administrator, "SELECT app_cancel_invoice_commercial($1,'again',$2)", [invoice, adminSession]), refused("PT409"));
   await assert.rejects(pay(100), refused("PT409"));
   for (const table of ["invoices", "invoice_entries", "referral_ledger", "referrals"]) {
     await assert.rejects(as(p.administrator, `DELETE FROM ${table}`), refused("42501"), table);
@@ -319,7 +339,7 @@ test("invoice ledger stays balanced under duplicates, concurrency and cancellati
 }));
 
 test("referrals resist self-referral and duplicates, and credit cannot be overspent", { skip }, () => scenario(async (ctx) => {
-  const { admin, as, one, p } = ctx;
+  const { admin, as, one, p, financialSessionFor } = ctx;
   await admin.query("UPDATE referral_campaigns SET enabled=false");
   const referrer = await one("SELECT referral_code,email FROM users WHERE id=$1", [p.customer]);
   const register = (email, code = referrer.referral_code, id = uuid()) => as(null,
@@ -328,8 +348,8 @@ test("referrals resist self-referral and duplicates, and credit cannot be oversp
   const fresh = () => `${uuid()}@synthetic.protaxfiler.test`;
   await assert.rejects(register(fresh()), refused("PT400"), "no enabled campaign");
   const campaign = uuid();
-  await assert.rejects(as(p.customer, "SELECT app_create_campaign($1,'x','x','fixed',2500,'return_acknowledged',1,true)", [campaign]), refused("PT403"));
-  await as(p.administrator, "SELECT app_create_campaign($1,'Synthetic','Synthetic terms','fixed',2500,'account_verified',1,true)", [campaign]);
+  await assert.rejects(as(p.customer, "SELECT app_create_campaign_commercial($1,'x','x','fixed',2500,'return_acknowledged',1,true,NULL,NULL)", [campaign]), refused("PT403"));
+  await as(p.administrator, "SELECT app_create_campaign_commercial($1,'Synthetic','Synthetic terms','fixed',2500,'account_verified',1,true,NULL,NULL)", [campaign]);
   await assert.rejects(register(referrer.email.replace("@", "+alias@")), refused("PT400"), "self-referral through an alias");
   await assert.rejects(register(fresh(), "NOTACODE"), refused("PT400"));
   const email = fresh();
@@ -352,7 +372,9 @@ test("referrals resist self-referral and duplicates, and credit cannot be oversp
   assert.equal(await credit(), 2500);
 
   const invoices = [uuid(), uuid()];
-  for (const id of invoices) await as(p.administrator, "SELECT app_create_invoice($1,$2,NULL,'Synthetic',5000)", [id, p.customer]);
+  const adminSession = await financialSessionFor(p.administrator);
+  for (const id of invoices) await as(p.administrator,
+    "SELECT app_create_invoice_commercial($1,$2,NULL,'Synthetic',5000,CURRENT_DATE,NULL,$3)", [id, p.customer, adminSession]);
   const redeem = (invoice, amount = 2500, actor = p.customer, key = uuid()) => as(actor, "SELECT app_redeem_credit($1,$2,$3)", [key, invoice, amount]);
   await assert.rejects(redeem(invoices[0], 2500, p.otherCustomer), refused("PT404"));
   await assert.rejects(redeem(invoices[0], 2600), refused("PT409"));
@@ -362,7 +384,7 @@ test("referrals resist self-referral and duplicates, and credit cannot be oversp
   const used = race[0].status === "fulfilled" ? invoices[0] : invoices[1];
   const reverse = () => as(p.administrator, "SELECT app_reverse_referral($1,'Synthetic reversal')", [awarded]);
   await assert.rejects(reverse(), refused("PT409"), "used credit cannot be clawed back into a negative balance");
-  await as(p.administrator, "SELECT app_cancel_invoice($1,'Synthetic')", [used]);
+  await as(p.administrator, "SELECT app_cancel_invoice_commercial($1,'Synthetic',$2)", [used, adminSession]);
   assert.equal(await credit(), 2500);
   await reverse();
   await assert.rejects(reverse(), refused("PT409"));
@@ -372,11 +394,13 @@ test("referrals resist self-referral and duplicates, and credit cannot be oversp
   await admin.query("UPDATE referral_campaigns SET enabled=false");
 }));
 
-test("audit history, content and administration are restricted", { skip }, () => scenario(async ({ as, p }) => {
+test("audit history, content and administration are restricted", { skip }, () => scenario(async ({ as, p, sessionFor }) => {
   for (const actor of [p.customer, p.preparer, p.reviewer, null]) {
     await assert.rejects(as(actor, "SELECT * FROM app_audit_history('','',NULL,NULL)"), refused("PT403"));
     await assert.rejects(as(actor, "SELECT * FROM app_notification_stats()"), refused("PT403"));
-    await assert.rejects(as(actor, "SELECT app_save_company_settings('x','','')"), refused("PT403"));
+    const sessionHash = actor ? await sessionFor(actor) : sha();
+    await assert.rejects(as(actor, "SELECT app_save_commercial_settings($1,$2,$3,$4,$5,$6,$7,$8)",
+      ["x", "", "", "", "", "", "", sessionHash]), refused("PT403"));
     await assert.rejects(as(actor, "SELECT app_save_content_item($1,'faq','x','x',1,true)", [uuid()]), refused("PT403"));
   }
   await assert.rejects(as(p.administrator, "SELECT details_json FROM audit_logs"), refused("42501"));
@@ -386,6 +410,101 @@ test("audit history, content and administration are restricted", { skip }, () =>
   await as(p.administrator, "SELECT app_save_content_item($1,'faq','Draft question','Draft answer',900,false)", [draft]);
   assert.equal((await as(null, "SELECT id FROM content_items WHERE id=$1", [draft])).rowCount, 0);
   assert.equal((await as(p.administrator, "SELECT id FROM content_items WHERE id=$1", [draft])).rowCount, 1);
+}));
+
+test("external payment reports require customer ownership and verified step-up, with balanced reversals", { skip }, () => scenario(async (ctx) => {
+  const { as, one, p, financialSessionFor, sessionFor } = ctx;
+  const invoice = uuid();
+  const createSession = await financialSessionFor(p.administrator);
+  await as(p.administrator, "SELECT app_create_invoice_commercial($1,$2,NULL,'Synthetic service',10000,CURRENT_DATE,NULL,$3)",
+    [invoice, p.customer, createSession]);
+  const requestKey = uuid();
+  const reportId = uuid();
+  const reference = `SYNTHETIC-TRACE-${uuid()}`;
+  const report = () => as(p.customer,
+    "SELECT app_report_external_payment($1,$2,$3,'ach',5000,CURRENT_DATE,$4)",
+    [reportId, requestKey, invoice, reference]);
+  await report();
+  await report();
+  assert.equal((await one("SELECT sum(amount_cents)::int AS total FROM invoice_entries WHERE invoice_id=$1", [invoice])).total, 10000,
+    "a payment report alone never changes the invoice balance");
+  await assert.rejects(as(p.otherCustomer,
+    "SELECT app_report_external_payment($1,$2,$3,'ach',5000,CURRENT_DATE,'SYNTHETIC-TRACE-OTHER')",
+    [uuid(), uuid(), invoice]), refused("PT404"));
+  await assert.rejects(as(p.customer,
+    "SELECT app_report_external_payment($1,$2,$3,'ach',5000,CURRENT_DATE,$4)",
+    [uuid(), uuid(), invoice, reference]), refused("PT409"), "a payment reference cannot be reported twice");
+  assert.equal((await as(p.otherCustomer, "SELECT id FROM external_payment_reports WHERE id=$1", [reportId])).rowCount, 0);
+  const withoutStepUp = await sessionFor(p.administrator);
+  await assert.rejects(as(p.administrator, "SELECT app_resolve_external_payment($1,'verify','',$2)", [reportId, withoutStepUp]), refused("PT428"));
+  await assert.rejects(as(p.customer, "SELECT app_resolve_external_payment($1,'verify','',$2)", [reportId, withoutStepUp]), refused("PT403"));
+  const verifySession = await financialSessionFor(p.administrator);
+  const verify = () => as(p.administrator, "SELECT app_resolve_external_payment($1,'verify','',$2)", [reportId, verifySession]);
+  await verify();
+  await verify();
+  assert.equal((await one("SELECT sum(amount_cents)::int AS total FROM invoice_entries WHERE invoice_id=$1", [invoice])).total, 5000,
+    "verified payment is added exactly once");
+  assert.equal((await one("SELECT status FROM external_payment_reports WHERE id=$1", [reportId])).status, "verified");
+  const reverseSession = await financialSessionFor(p.administrator);
+  const reverse = () => as(p.administrator, "SELECT app_reverse_external_payment($1,'Synthetic correction',$2)", [reportId, reverseSession]);
+  await reverse();
+  await reverse();
+  assert.equal((await one("SELECT sum(amount_cents)::int AS total FROM invoice_entries WHERE invoice_id=$1", [invoice])).total, 10000,
+    "reversal appends a balancing entry exactly once");
+  assert.equal((await one("SELECT status FROM external_payment_reports WHERE id=$1", [reportId])).status, "reversed");
+}));
+
+test("external filing milestones are assignment-gated and require authorization, submission and acceptance", { skip }, () => scenario(async (ctx) => {
+  const { admin, as, p } = ctx;
+  const filing = await filingWithAssignment(ctx);
+  const source = await upload(ctx, p.customer, filing, "W-2");
+  await as(p.customer, "SELECT app_submit_filing($1)", [filing]);
+  await move(ctx, p.preparer, filing, "In Preparation");
+  await as(p.preparer, "SELECT app_review_document($1,'approved','',false)", [source]);
+  await reviewAndAcknowledge(ctx, filing);
+  const today = (await admin.query("SELECT CURRENT_DATE::text AS value")).rows[0].value;
+  const record = (actor, milestone, sourceType = "") =>
+    as(actor, "SELECT app_record_external_filing_milestone($1,$2,$3::date,$4,'SYNTHETIC-EXT-REF','Synthetic workflow check')",
+      [filing, milestone, today, sourceType]);
+  await assert.rejects(record(p.customer, "authorization_recorded", "signed_form_received"), refused("PT403"), "customers cannot record filing milestones");
+  await assert.rejects(record(p.otherPreparer, "authorization_recorded", "signed_form_received"), refused("PT403"), "unassigned preparers cannot record milestones");
+  await assert.rejects(record(p.reviewer, "authorization_recorded", "signed_form_received"), refused("PT403"), "reviewers cannot record external filing milestones");
+  await assert.rejects(record(p.preparer, "submitted"), refused("PT409"), "external authorization must precede submission");
+  await assert.rejects(record(p.preparer, "accepted"), refused("PT409"), "acceptance requires a recorded submission");
+  await record(p.preparer, "authorization_recorded", "signed_form_received");
+  await record(p.preparer, "submitted");
+  await record(p.preparer, "accepted");
+  await record(p.preparer, "completed");
+  assert.equal((await admin.query("SELECT status FROM applications WHERE id=$1", [filing])).rows[0].status, "Completed");
+  assert.equal((await as(p.customer, "SELECT id FROM external_filing_milestones WHERE application_id=$1", [filing])).rowCount, 0,
+    "customers cannot read staff-only external processing references");
+  assert.equal((await as(p.preparer, "SELECT id FROM external_filing_milestones WHERE application_id=$1", [filing])).rowCount, 4);
+  assert.equal((await as(p.otherPreparer, "SELECT id FROM external_filing_milestones WHERE application_id=$1", [filing])).rowCount, 0,
+    "unassigned staff cannot read external processing references");
+  await assert.rejects(record(p.preparer, "submitted"), refused("PT409"), "closed filings cannot record more milestones");
+}));
+
+test("referral campaign date windows prevent early attribution and qualification", { skip }, () => scenario(async ({ admin, as, one, p }) => {
+  await admin.query("UPDATE referral_campaigns SET enabled=false");
+  const future = uuid();
+  await as(p.administrator, `SELECT app_create_campaign_commercial($1,'Future','Synthetic terms','fixed',1000,
+    'account_verified',NULL,true,CURRENT_DATE+1,NULL)`, [future]);
+  const referrer = await one("SELECT referral_code FROM users WHERE id=$1", [p.customer]);
+  const register = (id = uuid()) => as(null,
+    "SELECT register_referred_customer($1,$2,'scrypt$00$00','Synthetic Referred',$3,$4,9999999999,'http://localhost/v','{}'::jsonb,$5)",
+    [id, `${id}@synthetic.protaxfiler.test`, sha().slice(0, 14).toUpperCase(), sha(), referrer.referral_code]);
+  await assert.rejects(register(), refused("PT400"), "a not-yet-active campaign cannot accept referrals");
+
+  const active = uuid();
+  await as(p.administrator, `SELECT app_create_campaign_commercial($1,'Active','Synthetic terms','fixed',1000,
+    'account_verified',NULL,true,CURRENT_DATE,CURRENT_DATE)`, [active]);
+  const referredId = uuid();
+  await register(referredId);
+  await admin.query("UPDATE users SET email_verified_at=now() WHERE id=$1", [referredId]);
+  await admin.query("UPDATE referral_campaigns SET starts_on=CURRENT_DATE+1,ends_on=CURRENT_DATE+1 WHERE id=$1", [active]);
+  const referralId = (await one("SELECT id FROM referrals WHERE referred_id=$1", [referredId])).id;
+  await assert.rejects(as(p.administrator, "SELECT app_review_referral($1,'qualified')", [referralId]), refused("PT409"),
+    "an attribution outside the configured date window cannot qualify");
 }));
 
 test("MFA recovery fails closed, needs two people and forces fresh enrollment", { skip }, () => scenario(async (ctx) => {

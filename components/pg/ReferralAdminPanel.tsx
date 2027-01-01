@@ -4,7 +4,7 @@ import { useState } from "react";
 import Pager, { SearchBox, type PageInfo } from "@/components/Pager";
 import { card, danger, Feedback, heading, input, area, label, money, primary, secondary, useWorkflow } from "@/components/pg/shared";
 
-type Campaign = { id: string; name: string; terms: string; reward_type: string; reward_value: number; qualifying_event: string; max_rewards: number | null; enabled: boolean };
+type Campaign = { id: string; name: string; terms: string; reward_type: string; reward_value: number; qualifying_event: string; max_rewards: number | null; enabled: boolean; starts_on: string | null; ends_on: string | null };
 type Referral = { id: string; status: string; referrer_name: string; referred_name: string; campaign_name: string; qualifying_event: string };
 type Data = { campaigns: Campaign[]; referrals: Referral[]; rewardsAllowed: boolean; pagination: PageInfo };
 
@@ -42,6 +42,8 @@ export default function ReferralAdminPanel() {
           <label className={label}>Reward value<input name="rewardValue" required inputMode="decimal" className={input} /></label>
           <label className={label}>Qualifying milestone<select name="qualifyingEvent" className={input}>{Object.entries(events).filter(([value]) => value !== "application_completed").map(([value, text]) => <option key={value} value={value}>{text}</option>)}</select></label>
           <label className={label}>Maximum rewards (optional)<input name="maxRewards" type="number" min={1} className={input} /></label>
+          <label className={label}>Campaign starts<input name="startsOn" type="date" className={input} /></label>
+          <label className={label}>Campaign ends<input name="endsOn" type="date" className={input} /></label>
           <label className="flex items-center gap-2 text-sm font-semibold text-slate-700"><input type="checkbox" name="enabled" value="true" />Enable this local campaign</label>
           <label className={`${label} sm:col-span-2`}>Terms<textarea name="terms" required maxLength={2000} rows={2} className={area} /></label>
         </div>
@@ -51,7 +53,7 @@ export default function ReferralAdminPanel() {
         <h2 className={heading}>Campaigns</h2>
         {!data.campaigns.length && <p className="mt-3 text-sm text-slate-600">No campaigns yet.</p>}
         <ul className="mt-3 divide-y divide-slate-100">{data.campaigns.map((item) => <li key={item.id} className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm">
-          <span><strong>{item.name}</strong> · {item.reward_type === "fixed" ? money(item.reward_value) : `${item.reward_value / 100}%`} · {events[item.qualifying_event]} · {item.max_rewards ? `limit ${item.max_rewards}` : "no limit"} · {item.enabled ? "Enabled" : "Disabled"}</span>
+          <span><strong>{item.name}</strong> · {item.reward_type === "fixed" ? money(item.reward_value) : `${item.reward_value / 100}%`} · {events[item.qualifying_event]} · {item.max_rewards ? `limit ${item.max_rewards}` : "no limit"} · {item.starts_on ?? "no start"}–{item.ends_on ?? "no end"} · {item.enabled ? "Enabled" : "Disabled"}</span>
           <button type="button" disabled={busy || item.qualifying_event === "application_completed"} onClick={() => void post("referral.campaign.update", { id: item.id, enabled: !item.enabled })} className={secondary}>{item.enabled ? "Disable" : "Enable"}</button>
         </li>)}</ul>
       </section>

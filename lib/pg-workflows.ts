@@ -69,7 +69,9 @@ export async function getPostgresWorkflow(actor: Actor, request: NextRequest): P
   }
 }
 
-export async function postPostgresWorkflow(actor: Actor, raw: unknown, origin: string): Promise<NextResponse> {
+export async function postPostgresWorkflow(
+  actor: Actor, raw: unknown, origin: string, sessionHash: string | null = null
+): Promise<NextResponse> {
   const parsed = z.object({
     action: z.string(),
     data: z.record(z.string(), z.unknown()),
@@ -78,7 +80,7 @@ export async function postPostgresWorkflow(actor: Actor, raw: unknown, origin: s
   const { action, data } = parsed.data;
   if (isStaffAdministrationAction(action)) return postPostgresStaffAdministration(actor, action, data, origin);
   if (isFilingAction(action)) return postPostgresFilingAction(actor, action, data);
-  if (isBusinessAction(action)) return postPostgresBusinessAction(actor, action, data, origin);
+  if (isBusinessAction(action)) return postPostgresBusinessAction(actor, action, data, origin, sessionHash);
   if (action === "document.upload") return NextResponse.json({ error: "Upload files through /api/documents." }, { status: 400 });
   if (action === "referral.redeem") {
     // Credit is only spendable against a specific invoice, so the ledger entry and the balance move together.

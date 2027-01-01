@@ -13,6 +13,9 @@ import { createTransport } from "../lib/email/transport.mjs";
 import { recordHeartbeat, touchHeartbeat } from "./operations/heartbeat.mjs";
 
 const env = process.env;
+if (deploymentEnvironment(env) === "production" && env.PROTAXFILER_FAULT_DIR) {
+  throw new Error("Fault injection is not available in production.");
+}
 const command = process.argv[2] ?? "run";
 const log = (value) => console.log(JSON.stringify({ at: new Date().toISOString(), ...value }));
 if (deploymentEnvironment(env) === "production") throw new Error("The worker does not run in production: external email delivery is not approved.");

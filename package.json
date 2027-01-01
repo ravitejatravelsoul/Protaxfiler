@@ -43,7 +43,10 @@
     "test:rehearsal": "playwright test --config=playwright.staging.config.ts tests/staging/rehearsal.spec.ts --output=test-results/rehearsal",
     "test:email": "node --env-file=.env.local --test tests/email.integration.mjs",
     "test:operations": "node --env-file=.env.local --test tests/operations.integration.mjs",
-    "test:managed-postgres": "node tests/managed-postgres.integration.mjs"
+    "test:managed-postgres": "node tests/managed-postgres.integration.mjs",
+    "production:preflight": "node scripts/production/preflight.mjs",
+    "production:zero-demo-audit": "node scripts/production/audit-zero-demo-data.mjs",
+    "production:init": "node scripts/production/init.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1197.0",

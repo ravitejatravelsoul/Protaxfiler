@@ -3,10 +3,16 @@
 import { chromium, devices } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
+import { deploymentEnvironment, localWorkflowsEnabled } from "../lib/deployment.mjs";
 
 const label = process.argv[2];
 const base = process.argv[3] ?? "http://localhost:3200";
 if (!["before", "after"].includes(label)) throw new Error("Pass 'before' or 'after'.");
+const baseUrl = new URL(base);
+if (deploymentEnvironment() === "production" || !localWorkflowsEnabled()
+  || !["localhost", "127.0.0.1", "[::1]"].includes(baseUrl.hostname)) {
+  throw new Error("Demo UI captures are limited to the isolated local development server.");
+}
 const output = path.join("docs", "review", "screenshots", "redesign", label);
 fs.mkdirSync(output, { recursive: true });
 

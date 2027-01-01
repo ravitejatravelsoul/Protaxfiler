@@ -90,36 +90,22 @@ test("the mobile menu opens and closes from the keyboard", async ({ page }) => {
   await expect(page).toHaveURL(/#services$/);
 });
 
-test("the refund example counts up, switches, pauses and stays labelled as fictional", async ({ page }) => {
-  await page.goto("/", { waitUntil: "commit" });
+test("the homepage describes preparation steps without fabricated refund estimates", async ({ page }) => {
+  await page.goto("/");
   const card = page.getByTestId("refund-showcase");
-  const total = card.getByTestId("refund-total");
-  const seen = new Set<string>();
-  await expect.poll(async () => { const value = await total.textContent(); seen.add(value ?? ""); return value; }, { intervals: [60], timeout: 15_000 }).toBe("$2,450");
-  expect(seen.size, "the total passes through intermediate values").toBeGreaterThan(2);
-  await expect(card).toContainText("Illustrative example");
-  await expect(card).toContainText("not an estimate, a calculation or a guarantee");
-  await expect(card).toContainText("$1,850");
-  await expect(card).toContainText("$600");
-  // It moves on by itself, and stops once paused.
-  await expect(total).toHaveText("$3,125", { timeout: 15_000 });
-  await card.getByRole("button", { name: "Pause animation" }).click();
-  await expect(card).toHaveAttribute("data-motion", "paused");
-  await page.waitForTimeout(8_000);
-  await expect(total).toHaveText("$3,125");
-  await card.getByRole("button", { name: "C", exact: true }).click();
-  await expect(total).toHaveText("$1,290");
+  await expect(card.getByRole("heading", { name: "From documents to review" })).toBeVisible();
+  await expect(card.getByRole("listitem")).toHaveCount(3);
+  await expect(card).toContainText("No refund estimate is displayed");
+  await expect(card).not.toContainText(/\$\s?\d/);
 });
 
-test("reduced motion shows final values at once, without automatic movement", async ({ page }) => {
+test("preparation steps remain clear with reduced motion enabled", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/");
   await page.waitForLoadState("networkidle");
   const card = page.getByTestId("refund-showcase");
-  await expect(card.getByTestId("refund-total")).toHaveText("$2,450", { timeout: 2_000 });
-  await expect(card.getByRole("button", { name: "Pause animation" })).toHaveCount(0);
-  await page.waitForTimeout(8_000);
-  await expect(card.getByTestId("refund-total")).toHaveText("$2,450");
+  await expect(card.getByRole("listitem")).toHaveCount(3);
+  await expect(card).toContainText("tax calculation and e-file transmission are not connected");
   await expect(page.locator(".journey")).not.toHaveAttribute("data-state", "armed");
 });
 

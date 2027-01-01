@@ -3,6 +3,7 @@ import { randomBytes, scryptSync } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { deploymentEnvironment } from "@/lib/deployment.mjs";
 
 const dataDirectory = process.env.PROTAXFILER_DATA_DIR ?? path.join(os.homedir(), ".protaxfiler");
 const dbPath = process.env.PROTAXFILER_DB_PATH ?? path.join(dataDirectory, "protaxfiler.sqlite");
@@ -72,7 +73,7 @@ if (!auditColumns.some((column) => column.name === "details_json")) {
 db.exec("CREATE UNIQUE INDEX IF NOT EXISTS users_referral_code_idx ON users(referral_code) WHERE referral_code IS NOT NULL");
 db.exec("CREATE INDEX IF NOT EXISTS applications_assigned_idx ON applications(assigned_preparer_id, status)");
 const hasLegacySeed = db.prepare("SELECT COUNT(*) AS total FROM users").get() as { total: number };
-if (hasLegacySeed.total === 0 && process.env.NODE_ENV !== "production" && process.env.ENABLE_DEMO_SEED !== "false") {
+if (hasLegacySeed.total === 0 && deploymentEnvironment() !== "production" && process.env.ENABLE_DEMO_SEED !== "false") {
   const insertUser = db.prepare("INSERT INTO users (id,email,password_hash,name,role,email_verified_at,referral_code) VALUES (?,?,?,?,?,CURRENT_TIMESTAMP,?)");
   const demoSalt = randomBytes(16);
   const demoHash = `scrypt$${demoSalt.toString("hex")}$${scryptSync("demo", demoSalt, 64).toString("hex")}`;

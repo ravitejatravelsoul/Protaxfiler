@@ -1,15 +1,51 @@
 "use client";
 
 import { area, card, Feedback, heading, input, label, primary, secondary, useWorkflow } from "@/components/pg/shared";
+import { useEffect, useState } from "react";
 
 type Item = { id: string; kind: "service" | "faq"; title: string; body: string; position: number; published: boolean };
-type Data = { items: Item[]; settings: { display_name: string; support_email: string; support_phone: string } };
+type Data = { items: Item[]; settings: {
+  display_name: string; support_email: string; support_phone: string; legal_name: string;
+  business_address: string; website_url: string; payment_instructions: string;
+} };
 
 export default function ContentAdminPanel() {
-  const { data, error, message, busy, post } = useWorkflow<Data>("resource=content");
+  const { data, error, message, busy, post, setError } = useWorkflow<Data>("resource=content");
+  const [stepUpCode, setStepUpCode] = useState("");
+  const [stepUpExpiresAt, setStepUpExpiresAt] = useState(0);
+  const [stepUpMessage, setStepUpMessage] = useState("");
+  const stepUpActive = stepUpExpiresAt > 0;
+
+  useEffect(() => {
+    if (!stepUpExpiresAt) return;
+    const timer = window.setTimeout(() => setStepUpExpiresAt(0), Math.max(0, stepUpExpiresAt - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [stepUpExpiresAt]);
+
+  async function verifyStepUp(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setStepUpMessage("");
+    try {
+      const response = await fetch("/api/billing/step-up", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: stepUpCode }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error ?? "Authenticator verification failed.");
+      setStepUpExpiresAt(Date.parse(result.expiresAt));
+      setStepUpCode("");
+      setStepUpMessage("Company and payment settings unlocked for this session for five minutes.");
+    } catch (reason) {
+      setStepUpExpiresAt(0);
+      setStepUpMessage(reason instanceof Error ? reason.message : "Authenticator verification failed.");
+    }
+  }
 
   async function save(event: React.FormEvent<HTMLFormElement>, action: string, extra: Record<string, unknown> = {}) {
     event.preventDefault();
+    if (action === "content.settings" && !stepUpActive) {
+      setError("Verify your authenticator before changing company or payment settings.");
+      return;
+    }
     const form = event.currentTarget;
     const values = Object.fromEntries(new FormData(form).entries());
     const ok = await post(action, { ...values, ...extra, ...(action === "content.save" ? { published: values.published === "true" } : {}) });
@@ -33,15 +69,24 @@ export default function ContentAdminPanel() {
   return (
     <div className="mt-7 space-y-5">
       <Feedback error={error} message={message} />
+      <form onSubmit={(event) => void verifyStepUp(event)} className={`${card} flex flex-wrap items-end gap-3`}>
+        <label className={label}>Administrator authenticator code<input value={stepUpCode} onChange={(event) => setStepUpCode(event.target.value)} inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required className={input} /></label>
+        <button disabled={busy || stepUpCode.length !== 6} className={secondary}>Verify financial action</button>
+        <p role="status" className="basis-full text-sm text-slate-600">{stepUpMessage || (stepUpActive ? "Settings are verified for this session." : "Authenticator verification is required to change company or payment settings.")}</p>
+      </form>
       <form onSubmit={(event) => void save(event, "content.settings")} className={card}>
         <h2 className={heading}>Company settings</h2>
-        <p className="mt-1 text-sm text-slate-600">Shown on the public contact page. Enter only details the business has confirmed.</p>
+        <p className="mt-1 text-sm text-slate-600">Shown on public pages, invoices and receipts. Enter only company details and payment instructions that the business has approved.</p>
         <div className="mt-3 grid gap-3 sm:grid-cols-3">
           <label className={label}>Business display name<input name="displayName" required maxLength={120} defaultValue={data.settings.display_name} className={input} /></label>
           <label className={label}>Support email<input name="supportEmail" type="email" maxLength={254} defaultValue={data.settings.support_email} className={input} /></label>
           <label className={label}>Support phone<input name="supportPhone" maxLength={40} defaultValue={data.settings.support_phone} className={input} /></label>
+          <label className={label}>Legal business name<input name="legalName" maxLength={160} defaultValue={data.settings.legal_name} className={input} /></label>
+          <label className={label}>Business address<input name="businessAddress" maxLength={500} defaultValue={data.settings.business_address} className={input} /></label>
+          <label className={label}>Website URL<input name="websiteUrl" type="url" maxLength={254} defaultValue={data.settings.website_url} className={input} /></label>
+          <label className={`${label} sm:col-span-3`}>Approved Zelle/ACH payment instructions<textarea name="paymentInstructions" rows={4} maxLength={2000} defaultValue={data.settings.payment_instructions} className={area} /></label>
         </div>
-        <button disabled={busy} className={`${primary} mt-3`}>Save company settings</button>
+        <button disabled={busy || !stepUpActive} className={`${primary} mt-3`}>Save company settings</button>
       </form>
       <section className={card}><h2 className={heading}>Add a service or FAQ</h2><div className="mt-3">{editor()}</div></section>
       <section className={card}>

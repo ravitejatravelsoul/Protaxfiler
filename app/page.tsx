@@ -68,7 +68,7 @@ export default function Home() {
             <div>
               <p className="eyebrow">Professional tax preparation, organized</p>
               <h1 className="mt-5 text-[2.6rem] font-semibold leading-[1.02] text-navy sm:text-6xl xl:text-[4.4rem]">Make tax season <em className="text-brand-600">work for you.</em></h1>
-              <p className="display mt-5 text-2xl text-navy sm:text-3xl">Discover your potential tax savings.</p>
+              <p className="display mt-5 text-2xl text-navy sm:text-3xl">A clearer path from documents to review.</p>
               <p className="mt-5 max-w-xl text-lg leading-8 text-slate-700">Gather your documents, answer guided questions and have a tax professional prepare your return, with an independent review before you see it.</p>
               <div className="mt-8 flex flex-col gap-3 sm:flex-row">
                 <Link href="/register" className="btn btn-primary">Start my tax journey <ArrowRight size={18} aria-hidden="true" /></Link>

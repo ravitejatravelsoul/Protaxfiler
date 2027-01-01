@@ -63,6 +63,23 @@ dc --profile recovery run --rm --no-deps recovery node scripts/worker.mjs requeu
 
 Delivery is at least once. If the worker stops between sending and recording, it asks the capture service whether that Message-ID arrived before sending again. A real provider would need the same check or an idempotency key.
 
+Notification emails use category-specific, privacy-preserving copy for filing, documents, messages, support, billing, referrals and appointments. All links remain on the configured application origin. This does not enable external delivery: the only transport is the capture service, and production worker startup remains blocked until the owner approves and configures a provider with delivery-recovery support.
+
+## Production bootstrap
+
+Production initialization is separate from the staging `init` container and refuses an existing user table or an existing initialization marker. It accepts only the managed migration URL, read-only backup URL and the one authorized initial administrator supplied to a one-shot task. See [managed handoff](managed-handoff.md#11-production-bootstrap-and-release-checks) for exact controls and owner approvals.
+
+Run preflight from each service's own secret environment:
+
+```bash
+npm run production:preflight -- app
+npm run production:preflight -- operations
+npm run production:zero-demo-audit
+npm run production:init
+```
+
+Do not run the initializer in staging, pass bootstrap credentials to a running service, or skip the owner-approved independent release audit. The worker preflight must fail until the external email provider is approved and implemented.
+
 ## Backup and restore
 
 The schedule is `infra/staging/schedule.json`: every 240 minutes, at most 5 GiB of backups, at least 1 GiB left free, warning at 80 %. These are test values, not an approved service level. A backup that would cross a limit is refused and raises `backup-storage-low`. Set `PTF_SCHEDULE` to use another file.

@@ -33,4 +33,6 @@ The scanner (ClamAV) has no managed equivalent in this design; it runs as a cont
 | Transactional email API or SMTP (for example Amazon SES, Postmark, SendGrid) | Delivery, bounce and complaint feedback | Domain verification with SPF, DKIM and DMARC; an idempotency key or delivery lookup; data-processing terms. Needs a new transport and owner approval |
 | Capture only (current) | Testing | Nothing reaches a real inbox |
 
+The application prepares category-specific notification copy but has no production transport, provider credentials, sender identity or webhook integration. Provider choice and provisioning remain blocked pending explicit owner approval. Preserve the outbox's stable message ID and accepted-message lookup/idempotency guarantee; do not enable plain SMTP as a shortcut.
+
 For any of these, handling taxpayer information calls for a security and legal review of the provider, its data location and its agreements.

@@ -28,6 +28,7 @@ type DocumentRow = { id: string; category: string; safe_name: string; status: st
 type TaskRow = { id: string; application_id: string; title: string; details: string; status: string; tax_year: number };
 type ApplicationDetails = { id: string; customer_id: string; customer_name: string; customer_email: string; tax_year: number; filing_type: string; filing_scope?: string; submitted_at?: string | null; status: string; questionnaire_json: string; taxpayer_json?: string; assigned_reviewer_id: string | null };
 type HistoryRow = { event_type: string; from_status: string | null; to_status: string | null; details_json: string; created_at: string };
+type ExternalMilestone = { id: string; milestone: string; occurred_on: string; authorization_source: string; external_reference: string; internal_note: string; recorded_at: string };
 type RequestRow = { id: string; category: string; instructions: string; status: string; cancel_reason: string | null };
 type HouseholdRow = { member_type: string; first_name: string; last_name: string; relationship: string; details_json: string };
 
@@ -57,6 +58,7 @@ export default function StaffWorkflowPanel({ role, initialTab = "overview" }: { 
   const [application, setApplication] = useState<ApplicationDetails | null>(null);
   const [household, setHousehold] = useState<HouseholdRow[]>([]);
   const [history, setHistory] = useState<HistoryRow[]>([]);
+  const [externalMilestones, setExternalMilestones] = useState<ExternalMilestone[]>([]);
   const [documents, setDocuments] = useState<DocumentRow[]>([]);
   const [tasks, setTasks] = useState<TaskRow[]>([]);
   const [note, setNote] = useState("");
@@ -80,6 +82,14 @@ export default function StaffWorkflowPanel({ role, initialTab = "overview" }: { 
   const [cancelReason, setCancelReason] = useState("");
   const [reopenReason, setReopenReason] = useState("");
   const [checklistVerified, setChecklistVerified] = useState(false);
+  const [externalMilestone, setExternalMilestone] = useState("authorization_recorded");
+  const [externalDate, setExternalDate] = useState(() => {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  });
+  const [authorizationSource, setAuthorizationSource] = useState("signed_form_received");
+  const [externalReference, setExternalReference] = useState("");
+  const [externalNote, setExternalNote] = useState("");
 
   const fetchQueue = useCallback(async (include: string) => {
     const [sort, dir] = queueSort.split(":");
@@ -101,6 +111,7 @@ export default function StaffWorkflowPanel({ role, initialTab = "overview" }: { 
     if (!applicationId) {
       setApplication(null);
       setDocuments([]);
+      setExternalMilestones([]);
       return;
     }
     const [detailResponse, documentResponse, taskResponse] = await Promise.all([
@@ -119,6 +130,7 @@ export default function StaffWorkflowPanel({ role, initialTab = "overview" }: { 
     setApplication(detail.application ?? null);
     setHousehold(detail.household ?? []);
     setHistory(detail.events ?? []);
+    setExternalMilestones(detail.externalMilestones ?? []);
     setDocuments(documentData.documents ?? []);
     setTasks(taskData.tasks ?? []);
   }, [applicationId]);
@@ -170,6 +182,7 @@ export default function StaffWorkflowPanel({ role, initialTab = "overview" }: { 
       setApplication(detail.application ?? null);
       setHousehold(detail.household ?? []);
       setHistory(detail.events ?? []);
+      setExternalMilestones(detail.externalMilestones ?? []);
       setDocuments(documentData.documents ?? []);
       setTasks(taskData.tasks ?? []);
     }).catch((reason: unknown) => {
@@ -452,6 +465,59 @@ export default function StaffWorkflowPanel({ role, initialTab = "overview" }: { 
                     {item.note && <p className="mt-1">{item.note}</p>}
                   </li>
                 ))}</ul>
+              </Card>
+            )}
+            {postgres && (role === "tax_preparer" || isAdmin) && (
+              <Card title="External tax-software milestones" description="Record only events verified outside Protaxfiler. Customer acknowledgement is not legal filing authorization, and this application never submits a return.">
+                {!externalMilestones.length ? <Empty>No external filing milestones have been recorded.</Empty> : (
+                  <ol className="space-y-2">
+                    {externalMilestones.map((item) => (
+                      <li key={item.id} className="rounded-lg border border-navy/10 p-3 text-sm">
+                        <p className="font-semibold text-navy">{item.milestone.replaceAll("_", " ")} · {item.occurred_on}</p>
+                        {item.authorization_source && <p className="mt-1 text-slate-600">Evidence: {item.authorization_source.replaceAll("_", " ")}</p>}
+                        {item.external_reference && <p className="mt-1 break-all text-slate-600">External reference: {item.external_reference}</p>}
+                        {item.internal_note && <p className="mt-1 text-slate-600">Internal note: {item.internal_note}</p>}
+                      </li>
+                    ))}
+                  </ol>
+                )}
+                {!["Cancelled", "Completed"].includes(current.status) && (
+                  <form onSubmit={(event) => {
+                    event.preventDefault();
+                    void post("filing.external-milestone", {
+                      filingId: applicationId,
+                      milestone: externalMilestone,
+                      occurredOn: externalDate,
+                      authorizationSource: externalMilestone === "authorization_recorded" ? authorizationSource : "",
+                      reference: externalReference,
+                      note: externalNote,
+                    }).then((saved) => {
+                      if (!saved) return;
+                      clearSent(setExternalReference, externalReference);
+                      clearSent(setExternalNote, externalNote);
+                      void loadSelected().catch((reason: unknown) => setError(reason instanceof Error ? reason.message : "Could not refresh filing milestones."));
+                    });
+                  }} className="mt-4 grid gap-3 sm:grid-cols-2">
+                    <label className={label}>Milestone<select value={externalMilestone} onChange={(event) => setExternalMilestone(event.target.value)} className={input}>
+                      <option value="authorization_recorded">External authorization recorded</option>
+                      <option value="submitted">Submitted in external tax software</option>
+                      <option value="accepted">Accepted by tax authority</option>
+                      <option value="rejected">Rejected by tax authority</option>
+                      <option value="completed">Filing completed</option>
+                    </select></label>
+                    <label className={label}>Verified date<input type="date" value={externalDate} max={new Date().toISOString().slice(0, 10)} onChange={(event) => setExternalDate(event.target.value)} required className={input} /></label>
+                    {externalMilestone === "authorization_recorded" && (
+                      <label className={label}>External authorization evidence<select value={authorizationSource} onChange={(event) => setAuthorizationSource(event.target.value)} className={input}>
+                        <option value="signed_form_received">Signed authorization form received</option>
+                        <option value="external_software_record">Authorization recorded in external software</option>
+                        <option value="other">Other verified external record</option>
+                      </select></label>
+                    )}
+                    <label className={label}>Non-sensitive external reference<input value={externalReference} onChange={(event) => setExternalReference(event.target.value)} maxLength={120} className={input} /></label>
+                    <label className={`${label} sm:col-span-2`}>Internal note (no taxpayer IDs or tax details)<textarea value={externalNote} onChange={(event) => setExternalNote(event.target.value)} maxLength={500} rows={2} className={area} /></label>
+                    <button disabled={busy || !externalDate} className={`${secondary} sm:col-span-2`}>Record verified milestone</button>
+                  </form>
+                )}
               </Card>
             )}
             {postgres && isAdmin && current.status === "Customer Acknowledged Review" && (

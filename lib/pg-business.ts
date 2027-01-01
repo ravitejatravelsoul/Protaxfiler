@@ -24,9 +24,9 @@ const yes = z.union([z.boolean(), z.enum(["true", "false"])]).optional().default
 const cents = z.coerce.number().int().min(-100_000_000).max(100_000_000);
 
 type Outcome = { message: string; status?: number };
-type Action = { schema: z.ZodType; run: (client: PoolClient, actor: Actor, data: never) => Promise<Outcome> };
+type Action = { schema: z.ZodType; run: (client: PoolClient, actor: Actor, data: never, sessionHash: string | null) => Promise<Outcome> };
 
-function action<S extends z.ZodType>(schema: S, run: (client: PoolClient, actor: Actor, data: z.output<S>) => Promise<Outcome>): Action {
+function action<S extends z.ZodType>(schema: S, run: (client: PoolClient, actor: Actor, data: z.output<S>, sessionHash: string | null) => Promise<Outcome>): Action {
   return { schema, run: run as Action["run"] };
 }
 
@@ -116,16 +116,22 @@ const actions: Record<string, Action> = {
   "invoice.create": action(z.object({
     requestId: id, customerId: id, filingId: z.union([z.literal(""), id]).optional().default(""),
     description: shortText(240), amountCents: cents,
-  }), async (client, _actor, data) => {
-    await client.query("SELECT app_create_invoice($1,$2,$3,$4,$5)",
-      [data.requestId, data.customerId, data.filingId || null, data.description, data.amountCents]);
+    issueDate: z.union([z.literal(""), z.string().regex(/^\d{4}-\d{2}-\d{2}$/)]).optional().default(""),
+    dueDate: z.union([z.literal(""), z.string().regex(/^\d{4}-\d{2}-\d{2}$/)]).optional().default(""),
+  }), async (client, _actor, data, sessionHash) => {
+    if (!sessionHash) throw new Refusal("Sign in again before recording an invoice.", 401);
+    const issueDate = data.issueDate || (await client.query<{ date: string }>("SELECT CURRENT_DATE::text AS date")).rows[0].date;
+    await client.query("SELECT app_create_invoice_commercial($1,$2,$3,$4,$5,$6::date,$7::date,$8)",
+      [data.requestId, data.customerId, data.filingId || null, data.description, data.amountCents,
+        issueDate, data.dueDate || null, sessionHash]);
     return { message: "Invoice saved. No payment was requested or collected.", status: 201 };
   }),
   "invoice.adjust": action(z.object({
     requestId: id, invoiceId: id, kind: z.enum(["charge", "adjustment", "discount"]), amountCents: cents, description: shortText(240),
-  }), async (client, _actor, data) => {
-    await client.query("SELECT app_adjust_invoice($1,$2,$3,$4,$5)",
-      [data.requestId, data.invoiceId, data.kind, data.amountCents, data.description]);
+  }), async (client, _actor, data, sessionHash) => {
+    if (!sessionHash) throw new Refusal("Sign in again before adjusting an invoice.", 401);
+    await client.query("SELECT app_adjust_invoice_commercial($1,$2,$3,$4,$5,$6)",
+      [data.requestId, data.invoiceId, data.kind, data.amountCents, data.description, sessionHash]);
     return { message: "Invoice entry recorded." };
   }),
   "invoice.payment": action(z.object({ requestId: id, invoiceId: id, amountCents: cents }), async (client, _actor, data) => {
@@ -133,14 +139,38 @@ const actions: Record<string, Action> = {
     await client.query("SELECT app_record_test_payment($1,$2,$3)", [data.requestId, data.invoiceId, data.amountCents]);
     return { message: "Manual test payment recorded. No money moved." };
   }),
+  "invoice.payment.report": action(z.object({
+    requestId: id, invoiceId: id, paymentMethod: z.enum(["zelle", "ach"]),
+    amountCents: z.number().int().min(1).max(100_000_000),
+    receivedOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), reference: shortText(120),
+  }), async (client, _actor, data) => {
+    await client.query("SELECT app_report_external_payment($1,$2,$3,$4,$5,$6::date,$7)", [
+      randomUUID(), data.requestId, data.invoiceId, data.paymentMethod, data.amountCents, data.receivedOn, data.reference,
+    ]);
+    return { message: "Payment report saved for staff verification. The invoice is not marked paid yet.", status: 201 };
+  }),
+  "invoice.payment.resolve": action(z.object({
+    reportId: id, decision: z.enum(["verify", "reject"]), reason: optionalText(500),
+  }), async (client, _actor, data, sessionHash) => {
+    if (!sessionHash) throw new Refusal("Sign in again before resolving a payment report.", 401);
+    await client.query("SELECT app_resolve_external_payment($1,$2,$3,$4)",
+      [data.reportId, data.decision, data.reason, sessionHash]);
+    return { message: data.decision === "verify" ? "Payment verified and recorded in the invoice ledger." : "Payment report rejected." };
+  }),
+  "invoice.payment.reverse": action(z.object({ reportId: id, reason: shortText(500) }),
+    async (client, _actor, data, sessionHash) => {
+      if (!sessionHash) throw new Refusal("Sign in again before reversing a payment.", 401);
+      await client.query("SELECT app_reverse_external_payment($1,$2,$3)", [data.reportId, data.reason, sessionHash]);
+      return { message: "Payment reversal recorded in the invoice ledger." };
+    }),
   "invoice.redeem-credit": action(z.object({ requestId: id, invoiceId: id, amountCents: cents }), async (client, _actor, data) => {
-    localOnly("Referral credit redemption");
     await client.query("SELECT app_redeem_credit($1,$2,$3)", [data.requestId, data.invoiceId, data.amountCents]);
     return { message: "Referral credit applied to the invoice." };
   }),
-  "invoice.cancel": action(z.object({ invoiceId: id, reason: shortText(500) }), async (client, _actor, data) => {
-    await client.query("SELECT app_cancel_invoice($1,$2)", [data.invoiceId, data.reason]);
-    return { message: "Invoice cancelled; applied credit and test payments were reversed." };
+  "invoice.cancel": action(z.object({ invoiceId: id, reason: shortText(500) }), async (client, _actor, data, sessionHash) => {
+    if (!sessionHash) throw new Refusal("Sign in again before cancelling an invoice.", 401);
+    await client.query("SELECT app_cancel_invoice_commercial($1,$2,$3)", [data.invoiceId, data.reason, sessionHash]);
+    return { message: "Invoice cancelled; applied credits and verified payment records were reversed." };
   }),
   "payment.checkout": action(z.object({}), async () => {
     throw new Refusal("Online payment is disabled: no payment provider is connected.", 503);
@@ -153,20 +183,22 @@ const actions: Record<string, Action> = {
     qualifyingEvent: z.enum(["account_verified", "return_acknowledged", "invoice_paid"]),
     maxRewards: z.union([z.literal(""), z.coerce.number().int().min(1).max(100_000)]).optional().default(""),
     enabled: yes,
+    startsOn: z.union([z.literal(""), z.string().regex(/^\d{4}-\d{2}-\d{2}$/)]).optional().default(""),
+    endsOn: z.union([z.literal(""), z.string().regex(/^\d{4}-\d{2}-\d{2}$/)]).optional().default(""),
   }), async (client, _actor, data) => {
     if (data.enabled) localOnly("Enabling referral rewards");
     const [whole, fraction = ""] = data.rewardValue.split(".");
     const value = Number(whole) * 100 + Number(fraction.padEnd(2, "0"));
     if (value <= 0 || (data.rewardType === "percentage" && value > 10_000)) throw new Refusal("Check the reward value.", 400);
-    await client.query("SELECT app_create_campaign($1,$2,$3,$4,$5,$6,$7,$8)", [
+    await client.query("SELECT app_create_campaign_commercial($1,$2,$3,$4,$5,$6,$7,$8,$9::date,$10::date)", [
       randomUUID(), data.name, data.terms, data.rewardType, value, data.qualifyingEvent,
-      data.maxRewards === "" ? null : data.maxRewards, data.enabled,
+      data.maxRewards === "" ? null : data.maxRewards, data.enabled, data.startsOn || null, data.endsOn || null,
     ]);
     return { message: "Referral campaign created.", status: 201 };
   }),
   "referral.campaign.update": action(z.object({ id, enabled: yes }), async (client, _actor, data) => {
     if (data.enabled) localOnly("Enabling referral rewards");
-    await client.query("SELECT app_set_campaign_enabled($1,$2)", [data.id, data.enabled]);
+    await client.query("SELECT app_set_campaign_enabled_commercial($1,$2)", [data.id, data.enabled]);
     return { message: data.enabled ? "Campaign enabled." : "Campaign disabled." };
   }),
   "referral.update": action(z.object({ id, status: z.enum(["qualified", "rejected"]) }), async (client, _actor, data) => {
@@ -191,9 +223,16 @@ const actions: Record<string, Action> = {
       [data.id || randomUUID(), data.kind, data.title, data.body, data.position, data.published]);
     return { message: data.published ? "Content saved and published." : "Draft saved; it is not public." };
   }),
-  "content.settings": action(z.object({ displayName: shortText(120), supportEmail: optionalEmail, supportPhone: optionalText(40) }),
-    async (client, _actor, data) => {
-      await client.query("SELECT app_save_company_settings($1,$2,$3)", [data.displayName, data.supportEmail, data.supportPhone]);
+  "content.settings": action(z.object({
+    displayName: shortText(120), supportEmail: optionalEmail, supportPhone: optionalText(40),
+    legalName: optionalText(160), businessAddress: optionalText(500), websiteUrl: optionalText(254),
+    paymentInstructions: optionalText(2000),
+  }), async (client, _actor, data, sessionHash) => {
+      if (!sessionHash) throw new Refusal("Sign in again before changing company settings.", 401);
+      await client.query("SELECT app_save_commercial_settings($1,$2,$3,$4,$5,$6,$7,$8)", [
+        data.displayName, data.supportEmail, data.supportPhone, data.legalName, data.businessAddress,
+        data.websiteUrl, data.paymentInstructions, sessionHash,
+      ]);
       return { message: "Company settings saved." };
     }),
 
@@ -211,7 +250,9 @@ export function isBusinessAction(name: string): boolean {
   return name === "mfa-recovery.decide" || Object.prototype.hasOwnProperty.call(actions, name);
 }
 
-export async function postPostgresBusinessAction(actor: Actor, name: string, raw: Record<string, unknown>, origin: string): Promise<NextResponse> {
+export async function postPostgresBusinessAction(
+  actor: Actor, name: string, raw: Record<string, unknown>, origin: string, sessionHash: string | null = null
+): Promise<NextResponse> {
   const invalid = () => NextResponse.json({ error: "Check the values you entered." }, { status: 400 });
   try {
     if (name === "mfa-recovery.decide") {
@@ -231,7 +272,7 @@ export async function postPostgresBusinessAction(actor: Actor, name: string, raw
     const definition = actions[name];
     const parsed = definition.schema.safeParse(raw);
     if (!parsed.success) return invalid();
-    const outcome = await withPgActor(actor.id, (client) => definition.run(client, actor, parsed.data as never));
+    const outcome = await withPgActor(actor.id, (client) => definition.run(client, actor, parsed.data as never, sessionHash));
     return NextResponse.json({ ok: true, message: outcome.message }, { status: outcome.status ?? 200 });
   } catch (error) {
     if (error instanceof Refusal) return NextResponse.json({ error: error.message }, { status: error.status });
@@ -283,7 +324,8 @@ export async function publicContent() {
 // Reads ----------------------------------------------------------------------------
 
 export async function invoicesFor(client: PoolClient, customerId: string | null) {
-  const invoices = await client.query(`SELECT i.id,i.customer_id,i.customer_name,i.application_id,i.description,i.created_at,
+  const invoices = await client.query(`SELECT i.id,i.customer_id,i.customer_name,i.application_id,i.invoice_number,
+      i.issue_date,i.due_date,i.description,i.created_at,
       i.cancelled_at,i.cancel_reason,
       COALESCE(sum(e.amount_cents) FILTER (WHERE e.kind IN ('charge','adjustment','discount')),0)::float8 AS amount_cents,
       COALESCE(-sum(e.amount_cents) FILTER (WHERE e.kind IN ('payment','payment_reversal')),0)::float8 AS paid_cents,
@@ -304,7 +346,8 @@ export async function invoicesFor(client: PoolClient, customerId: string | null)
 
 // Status is derived from the ledger, so it can be filtered and paged in the database.
 const invoiceList = `SELECT * FROM (
-  SELECT i.id,i.customer_id,i.customer_name,i.application_id,i.description,i.created_at,i.cancelled_at,i.cancel_reason,
+  SELECT i.id,i.customer_id,i.customer_name,i.application_id,i.invoice_number,i.issue_date,i.due_date,
+    i.description,i.created_at,i.cancelled_at,i.cancel_reason,
     COALESCE(sum(e.amount_cents) FILTER (WHERE e.kind IN ('charge','adjustment','discount')),0)::float8 AS amount_cents,
     COALESCE(-sum(e.amount_cents) FILTER (WHERE e.kind IN ('payment','payment_reversal')),0)::float8 AS paid_cents,
     COALESCE(-sum(e.amount_cents) FILTER (WHERE e.kind IN ('credit_applied','credit_reversal')),0)::float8 AS credit_cents,
@@ -322,10 +365,17 @@ async function invoicePage(client: PoolClient, query: (key: string) => string) {
   const page = await paginate(client, request, invoiceList, values);
   const entries = (await client.query(`SELECT e.id,e.invoice_id,e.kind,e.amount_cents::float8 AS amount_cents,e.description,e.created_at
     FROM invoice_entries e WHERE e.invoice_id=ANY($1::uuid[]) ORDER BY e.created_at,e.id`, [page.rows.map((row) => row.id)])).rows;
+  const paymentReports = (await client.query(`SELECT id,invoice_id,payment_method,amount_cents::float8 AS amount_cents,
+      received_on,transaction_reference,status,created_at,verified_at,rejected_at,resolution_note,reversal_reason,reversed_at
+    FROM external_payment_reports WHERE invoice_id=ANY($1::uuid[]) ORDER BY created_at DESC,id`, [page.rows.map((row) => row.id)])).rows;
   // Totals cover every match, not only the visible page.
   const outstanding = (await client.query(`SELECT COALESCE(sum(balance_cents),0)::float8 AS cents FROM (${invoiceList}) totals WHERE status<>'void'`, values)).rows[0].cents;
   return {
-    invoices: page.rows.map((invoice) => ({ ...invoice, entries: entries.filter((entry) => entry.invoice_id === invoice.id) })),
+    invoices: page.rows.map((invoice) => ({
+      ...invoice,
+      entries: entries.filter((entry) => entry.invoice_id === invoice.id),
+      paymentReports: paymentReports.filter((report) => report.invoice_id === invoice.id),
+    })),
     pagination: page.pagination,
     outstandingCents: outstanding as number,
   };
@@ -385,16 +435,18 @@ async function read(client: PoolClient, actor: Actor, resource: string, query: (
     }
     case "invoices": {
       const page = await invoicePage(client, query);
+      const settings = await rows("SELECT legal_name,display_name,business_address,support_email,support_phone,website_url,payment_instructions FROM company_settings");
       // Customers see their own balance even when a page is empty; administrators only those on the page.
       const creditBalances = await rows(`SELECT user_id,sum(amount_cents)::float8 AS balance_cents
         FROM referral_ledger WHERE $1::uuid[] IS NULL OR user_id=ANY($1::uuid[]) GROUP BY user_id`,
       [admin ? [...new Set(page.invoices.map((item) => item.customer_id))] : null]);
       return {
         ...page,
+        company: settings[0] ?? null,
         creditBalances: Object.fromEntries(creditBalances.map((row) => [row.user_id, row.balance_cents])),
         customers: admin ? await rows(`SELECT id,name,email FROM users WHERE role='customer' AND is_active
           AND ($1='' OR strpos(lower(name||' '||email),lower($1))>0) ORDER BY created_at DESC,id LIMIT 50`, [query("customerQuery")]) : [],
-        paymentProviders: { enabled: false },
+        paymentProviders: { enabled: false, manualExternalPayments: true },
       };
     }
     case "referrals": {
@@ -423,7 +475,7 @@ async function read(client: PoolClient, actor: Actor, resource: string, query: (
           WHERE ($1='' OR strpos(lower(r.referrer_name||' '||r.referred_name),lower($1))>0) AND ($2='' OR r.status=$2)`,
         [query("q"), query("status")]);
       return {
-        campaigns: await rows(`SELECT id,name,terms,reward_type,reward_value,qualifying_event,max_rewards,enabled,created_at
+        campaigns: await rows(`SELECT id,name,terms,reward_type,reward_value,qualifying_event,max_rewards,enabled,starts_on,ends_on,created_at
           FROM referral_campaigns ORDER BY created_at DESC,id LIMIT 100`),
         referrals: page.rows, pagination: page.pagination,
         rewardsAllowed: localEmailWorkflowsEnabled(),
@@ -448,7 +500,7 @@ async function read(client: PoolClient, actor: Actor, resource: string, query: (
     }
     case "content": return {
       items: await rows("SELECT id,kind,title,body,position,published FROM content_items ORDER BY kind,position,title"),
-      settings: (await rows("SELECT display_name,support_email,support_phone FROM company_settings"))[0],
+      settings: (await rows("SELECT display_name,support_email,support_phone,legal_name,business_address,website_url,payment_instructions FROM company_settings"))[0],
     };
     case "audit": {
       const date = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value)) ? value : null;

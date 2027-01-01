@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { deploymentEnvironment, localHosts, localWorkflowsEnabled, stagingProblems } from "../lib/deployment.mjs";
+import { deploymentEnvironment, localHosts, localWorkflowsEnabled, productionProblems, stagingProblems } from "../lib/deployment.mjs";
 import { databaseRoles, postgresClientConfig, rewriteMigrationRoles } from "../lib/postgres-config.mjs";
 import { stagingEmailAllowed } from "../lib/staging-access.mjs";
 import { externalHealthAuthorized, externalHealthEnabled } from "../lib/external-health.mjs";
@@ -106,6 +106,33 @@ test("managed staging requires a secret-authenticated external health probe", ()
   });
   assert.ok(problems.some((problem) => problem.includes("PROTAXFILER_EXTERNAL_HEALTH_ENABLED")));
   assert.ok(problems.some((problem) => problem.includes("PROTAXFILER_EXTERNAL_HEALTH_TOKEN")));
+});
+
+test("production configuration disables demo paths and leaves the email worker blocked", () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "ptf-production-ca-"));
+  const ca = path.join(directory, "root.crt");
+  fs.writeFileSync(ca, "synthetic test CA");
+  const secret = "Zq3vT9xLm2Rk8WnB5pYd7HcJ4sFg6AeU1oNiXrPt0Kb";
+  const app = {
+    PROTAXFILER_ENV: "production", PROTAXFILER_DATABASE_MODE: "managed",
+    PROTAXFILER_DATABASE_HOSTS: "db.production.invalid", PGSSLROOTCERT: ca,
+    DATABASE_APP_ROLE: "web_app", DATABASE_URL: `postgresql://web_app:${secret}@db.production.invalid/app?sslmode=verify-full`,
+    ENABLE_DEMO_SEED: "false", ENABLE_LOCAL_WORKFLOWS: "false",
+    SESSION_SECRET: secret, MFA_ENCRYPTION_KEY: Buffer.alloc(32, 7).toString("base64url"),
+    DOCUMENT_STORAGE: "s3", S3_SECRET_ACCESS_KEY: secret, PROTAXFILER_CLAMD_ADDRESS: "scanner:3310",
+    APP_BASE_URL: "https://app.example.invalid",
+  };
+  try {
+    assert.deepEqual(productionProblems("app", app), []);
+    assert.ok(productionProblems("worker", {
+      ...app, DATABASE_WORKER_ROLE: "mail_worker",
+      WORKER_DATABASE_URL: `postgresql://mail_worker:${secret}@db.production.invalid/app?sslmode=verify-full`,
+    }).some((problem) => problem.includes("email worker remains disabled")));
+    assert.ok(productionProblems("app", { ...app, PROTAXFILER_FAULT_DIR: "/faults" })
+      .some((problem) => problem.includes("PROTAXFILER_FAULT_DIR")));
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
 });
 
 test("external health checks require an explicit staging token and reveal no values", () => {

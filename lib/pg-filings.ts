@@ -16,6 +16,14 @@ const optionalText = (max: number) => z.string().trim().max(max).optional().defa
 const actions = {
   "filing.submit": z.object({ filingId: id }),
   "filing.status": z.object({ filingId: id, status: shortText(40), reason: optionalText(1000) }),
+  "filing.external-milestone": z.object({
+    filingId: id,
+    milestone: z.enum(["authorization_recorded", "submitted", "accepted", "rejected", "completed"]),
+    occurredOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    authorizationSource: optionalText(40),
+    reference: optionalText(120),
+    note: optionalText(500),
+  }),
   "filing.customer-review": z.object({ filingId: id, documentId: id }),
   "filing.request-correction": z.object({ filingId: id, documentId: id, message: shortText(1000) }),
   "filing.reopen": z.object({ filingId: id, reason: shortText(1000) }),
@@ -63,6 +71,11 @@ export async function postPostgresFilingAction(actor: Actor, action: FilingActio
       case "filing.status":
         await run("SELECT app_transition_filing($1,$2,$3)", [data.filingId, data.status, data.reason]);
         return done("Filing status updated.");
+      case "filing.external-milestone":
+        await run("SELECT app_record_external_filing_milestone($1,$2,$3::date,$4,$5,$6)", [
+          data.filingId, data.milestone, data.occurredOn, data.authorizationSource, data.reference, data.note,
+        ]);
+        return done("External tax-software milestone recorded. No return was submitted by this application.");
       case "filing.customer-review":
         await run("SELECT app_customer_return_decision($1,$2,'acknowledged','')", [data.filingId, data.documentId]);
         return done("Review receipt acknowledged locally. This is not a signature or filing authorization.");

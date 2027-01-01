@@ -70,12 +70,16 @@ export async function getPostgresStaffWorkflow(actor: Actor, resource: string | 
         FROM application_household WHERE application_id=$1 ORDER BY member_type,created_at`, [applicationId.data]);
       const events = await client.query(`SELECT event_type,from_status,to_status,details_json::text AS details_json,created_at
         FROM application_events WHERE application_id=$1 ORDER BY created_at DESC LIMIT 100`, [applicationId.data]);
+      const externalMilestones = await client.query(`SELECT id,milestone,occurred_on,authorization_source,external_reference,
+          internal_note,recorded_at FROM external_filing_milestones
+        WHERE application_id=$1 ORDER BY occurred_on DESC,recorded_at DESC`, [applicationId.data]);
       const targets = await client.query<{ targets: string[] }>("SELECT app_transition_targets($1) AS targets", [applicationId.data]);
       // Free text and any sensitive keys are protected here, before anything leaves the server.
       return {
         application: { ...application.rows[0], questionnaire_json: protectJson(application.rows[0].questionnaire_json) },
         household: household.rows.map((member) => ({ ...member, details_json: protectJson(member.details_json) })),
         events: events.rows.map((event) => ({ ...event, details_json: protectJson(event.details_json) })),
+        externalMilestones: externalMilestones.rows,
         allowedTransitions: targets.rows[0].targets,
       };
     }) : null;
