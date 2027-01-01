@@ -4,6 +4,7 @@ import PortalPreview from "@/components/PortalPreview";
 import { demoPages, postgresOnlyPages } from "@/lib/demo-pages";
 import { getActor, type Actor } from "@/lib/auth";
 import { db } from "@/lib/db";
+import { publicPreviewEnabled } from "@/lib/deployment.mjs";
 import { isPostgresRuntime } from "@/lib/postgres";
 
 export const instant = false;
@@ -13,15 +14,15 @@ export function generateStaticParams() {
 }
 
 export default async function DemoPage({ params }: PageProps<"/[slug]">) {
+  await connection();
   const { slug } = await params;
   const page = demoPages[slug];
   let actor: Actor | null = null;
   if (page && page.group !== "public") {
-    await connection();
     actor = await getActor();
   }
 
-  if (!page || (!isPostgresRuntime && postgresOnlyPages.includes(slug))) notFound();
+  if (!page || (!publicPreviewEnabled() && page.group === "public") || (!isPostgresRuntime && postgresOnlyPages.includes(slug))) notFound();
   if (page.group !== "public") {
     if (!actor) redirect(`/login?next=${encodeURIComponent(`/${slug}`)}`);
     const allowed = slug === "notifications"

@@ -1,4 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
+import { clientAddress } from "@/lib/client-address.mjs";
 import { paginate, pageRequest, pagination } from "@/lib/pg-pagination";
 import { NextRequest, NextResponse } from "next/server";
 import type { PoolClient } from "pg";
@@ -302,7 +303,7 @@ export async function createPostgresLead(request: NextRequest, raw: Record<strin
   if (sensitive.test(`${parsed.data.name} ${parsed.data.message}`)) {
     return NextResponse.json({ error: "Remove Social Security, tax ID, bank or card numbers. Never send tax information through this form." }, { status: 400 });
   }
-  const client = sha256(request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown");
+  const client = sha256(clientAddress(request.headers));
   try {
     await pgQuery("SELECT app_submit_lead($1,$2,$3,$4,$5,$6)",
       [randomUUID(), parsed.data.name, parsed.data.email, parsed.data.phone, parsed.data.message, client]);

@@ -1,0 +1,19 @@
+{
+  "note": "Staging proposal only. Remote retention and expiry remain manual until the owner approves a policy.",
+  "intervalMinutes": 1440,
+  "graceMinutes": 120,
+  "reconcileIntervalMinutes": 60,
+  "retries": 3,
+  "retryDelaySeconds": 30,
+  "outputDirectory": "/var/ptf/backups",
+  "secondaryS3": {
+    "bucket": "ptf-staging-backups",
+    "prefix": "protaxfiler/staging"
+  },
+  "stateDirectory": "/var/ptf/state",
+  "keyring": "/var/ptf/keys/keyring.json",
+  "maxBackupBytes": 5368709120,
+  "maxRemoteBackupBytes": 4294967296,
+  "minFreeBytes": 1073741824,
+  "warnPercent": 75
+}

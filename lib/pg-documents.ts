@@ -7,6 +7,7 @@ import {
   documentStore, InfectedDocumentError, maximumDocumentBytes, quarantineAndStore, readStoredDocument,
   removeStoredDocument, ScannerUnavailableError, validateDocument,
 } from "@/lib/document-storage";
+import { documentStorageLimitBytes } from "@/lib/document-storage-limit.mjs";
 import { StorageUnavailableError } from "@/lib/object-store.mjs";
 import { pgRefusal } from "@/lib/pg-errors";
 import { pgQuery, withPgActor } from "@/lib/postgres";
@@ -26,6 +27,13 @@ function fail(status: number, error: string): NextResponse {
 /** Authorise, validate, scan, then record. A file is kept only if its database row exists. */
 export async function uploadPostgresDocument(actor: Actor, request: NextRequest, contentLength: number): Promise<NextResponse> {
   if (actor.role !== "customer" && actor.role !== "tax_preparer") return fail(403, "You are not authorized to perform this action.");
+  let storageLimitBytes: number | null;
+  try {
+    storageLimitBytes = documentStorageLimitBytes();
+  } catch (error) {
+    console.error("Document storage limit configuration is invalid", { errorName: error instanceof Error ? error.name : "UnknownError" });
+    return fail(503, "Document storage capacity is not configured correctly.");
+  }
   let form: FormData;
   try {
     form = await request.formData();
@@ -68,9 +76,9 @@ export async function uploadPostgresDocument(actor: Actor, request: NextRequest,
     }
     try {
       await withPgActor(actor.id, (client) =>
-        client.query("SELECT app_register_document($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)", [
+        client.query("SELECT app_register_document($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)", [
           stored.id, applicationId, category, replaces, requestId, upload.type, bytes.length, stored.sha256, stored.scanEngine,
-          documentStore().kind,
+          documentStore().kind, storageLimitBytes,
         ]));
     } catch (error) {
       if (isDefiniteRollback(error)) await discardUnrecorded(actor, stored.id);

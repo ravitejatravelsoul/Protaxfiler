@@ -2,6 +2,8 @@
 
 For whoever provisions the first hosted staging environment. Nothing here has been provisioned, no vendor is chosen and no price is assumed. "Tested" means tested in containers on one machine with synthetic data.
 
+For the OCI ARM64 staging proposal, the exact profile, commands, configuration names and cost assumptions are in the [low-cost cloud handoff](low-cost-cloud-handoff.md). This checklist remains the provider-neutral managed-service handoff.
+
 ## 1. Approvals before anything is created
 
 - [ ] Owner approves provider, region, budget ceiling and who pays.
@@ -81,17 +83,13 @@ Backups and keys need different custodians. Two people should be able to reach e
 
 ## 6. Email provider
 
-External delivery is not built. `lib/email/transport.mjs` accepts only the capture service. Before that changes:
+External delivery remains disabled until the owner approves a provider, sender and staging recipient list. The existing worker supports Resend only in explicitly approved staging; capture remains the default and production delivery remains blocked.
 
-- [ ] Owner approves the provider, sender address and data-processing terms.
+- [ ] Owner approves Resend (or leaves external delivery disabled), the sender address and data-processing terms.
 - [ ] SPF, DKIM and DMARC are set for the sending domain. Bounces and complaints are received and acted on.
-- [ ] Staging can send only to an approved list of recipients.
-- [ ] **Ambiguous outcomes can be settled.** A connection can drop after the provider accepted a message and before it said so. The provider must offer one of:
-  1. an idempotency key that covers at least the whole retry period, using the outbox message ID; or
-  2. a lookup by our Message-ID or a custom reference, consistent within the retry delay.
-
-  Plain SMTP offers neither. If the lookup itself fails, the message must wait and be retried, not be sent again. Without either feature the choice is between occasional duplicates and occasional lost messages, and the owner must make it.
-- [ ] Delivery events are matched to outbox rows, and rows with no final event are reported.
+- [ ] `PROTAXFILER_EXTERNAL_EMAIL_APPROVED=true`, `EMAIL_TRANSPORT=resend`, `RESEND_API_KEY`, `EMAIL_FROM` and exact `STAGING_ALLOWED_EMAILS` are injected into the worker only after approval. `RESEND_DAILY_LIMIT` defaults to 90 and cannot exceed 100; the provider's current free plan also has a monthly cap.
+- [ ] Resend requests use the outbox-derived idempotency key; provider message IDs and attempt outcomes are persisted so recovery confirms accepted delivery instead of sending a duplicate. The provider's idempotency window and account status must be checked before enabling.
+- [ ] Link tracking and rewriting are off: they would expose single-use sign-in links. Never send taxpayer documents or payment details by email.
 - [ ] Link tracking and rewriting are off: they would expose single-use sign-in links.
 
 ## 7. Name, TLS and access
@@ -149,9 +147,9 @@ Production remains blocked until the owner approves the remaining provider, lega
 1. Owner supplies the exact legal business name, address, support contacts, approved payment instructions, domain and privacy/legal text. Do not copy preview content or invent these values.
 2. Provision the managed services, roles, TLS CA, isolated restore target, private object buckets, external uptime check and independent alert route described above. Choose an email provider and complete its data-processing, domain-authentication and delivery-recovery review before enabling the worker.
 3. Confirm synthetic data restrictions and all production activation blocks remain enabled. Use `PROTAXFILER_ENV=production`, `PROTAXFILER_DATABASE_MODE=managed`, `ENABLE_DEMO_SEED=false` and `ENABLE_LOCAL_WORKFLOWS=false`. The running app, worker and operations processes must not receive migration, bootstrap or cross-service credentials.
-4. Run `npm run production:preflight -- app` and `npm run production:preflight -- operations` in their respective isolated task environments. The worker preflight intentionally fails until an email provider is owner-approved and implemented; do not bypass this guard.
-5. With the migration-only task, set `DATABASE_MIGRATION_URL` to the configured migration role and set the read-only audit task's `DATABASE_BACKUP_URL` to the backup role. Set `BOOTSTRAP_ADMIN_EMAIL`, `BOOTSTRAP_ADMIN_NAME` and a generated `BOOTSTRAP_ADMIN_PASSWORD` of at least 20 characters only in the one-shot initializer environment.
-6. Run `npm run production:init` once. It applies pending migrations, runs the read-only synthetic/demo-marker audit and creates one explicitly named super-administrator only if the users table is empty. The account must enroll MFA at first sign-in. The task writes a singleton initialization marker; a second run is refused.
+4. Run `npm run production:preflight -- app` and `npm run production:preflight -- operations` in their respective isolated task environments. Keep the worker blocked in production unless the owner has approved its transport and the separate production release gate has been deliberately reviewed.
+5. With the migration-only task, set `DATABASE_MIGRATION_URL` to the configured migration role. Give the one-shot audit task `DATABASE_BACKUP_URL` and separate read-only `S3_AUDIT_ACCESS_KEY_ID` / `S3_AUDIT_SECRET_ACCESS_KEY` credentials, plus the private object-storage endpoint and bucket configuration. Set `BOOTSTRAP_ADMIN_EMAIL`, `BOOTSTRAP_ADMIN_NAME` and a generated `BOOTSTRAP_ADMIN_PASSWORD` of at least 20 characters only in the one-shot initializer environment.
+6. Run `npm run production:init` once against a fresh, disposable production-like installation for rehearsal. It refuses populated or previously initialized databases before applying migrations, removes only the exact migration-seeded public preview content, requires all business tables and document buckets to be empty, prints sanitized table/object counts without object keys, and creates one explicitly named super-administrator. The account must enroll MFA at first sign-in. The task writes a singleton initialization marker; a second run is refused. The S3 inventory does not prove a bucket's public-access policy; verify private access in the provider console.
 7. Remove the bootstrap values and stop the initializer. Never expose the migration or backup URL to the web application. Review the audit result, enroll MFA, configure owner-approved company details and payment instructions in the administrator panel, and complete the independent release audit before accepting real information.
 
 The invoice workflow currently supports manually reported Zelle/ACH payments only when approved instructions are configured. Reports do not alter balances until an administrator verifies them with a session-bound authenticator step-up; reversals append compensating ledger entries. No payment gateway is connected. Invoice PDFs and receipts are private, authenticated downloads.

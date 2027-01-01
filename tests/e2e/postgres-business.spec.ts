@@ -411,8 +411,19 @@ test("E: notifications, preferences, reports, audit, directories and published c
   const expected = await sum("SELECT sum(amount_cents) AS total FROM invoice_entries", []);
   await expect(admin.page.getByRole("link", { name: "Accounts receivable" })).toContainText(`$${(expected / 100).toFixed(2)}`);
   await admin.page.getByLabel("Tax year").selectOption("2025");
-  await expect(admin.page.getByRole("link", { name: new RegExp(`${customer.email.split("-")[0]} Synthetic · 2025`) }).first()).toBeVisible();
-  await admin.page.screenshot({ path: screenshot("admin-reports"), fullPage: true });
+  const reportPager = admin.page.getByRole("navigation", { name: "Filing report pages" });
+  const customerFiling = admin.page.getByRole("link", { name: new RegExp(`${customer.email.split("-")[0]} Synthetic · 2025`) }).first();
+  await expect(reportPager).toBeVisible();
+  let reportPage = 1;
+  while (await customerFiling.count() === 0) {
+    const nextPage = reportPager.getByRole("button", { name: "Next" });
+    if (await nextPage.isDisabled()) break;
+    await nextPage.click();
+    reportPage += 1;
+    await expect(reportPager).toContainText(`page ${reportPage} of`);
+  }
+  await expect(customerFiling).toBeVisible();
+  await admin.page.screenshot({ path: screenshot("admin-reports") });
 
   await admin.page.goto("/audit");
   await admin.page.getByLabel("Event starts with").fill("invoice.");

@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 import { after, before, describe, test } from "node:test";
 import pg from "pg";
 import { deliverNext, maximumAttempts, messageId } from "../lib/email/delivery.mjs";
+import { createTransport } from "../lib/email/transport.mjs";
 import { createImportTarget } from "./support/import-target.mjs";
 
 let target;
@@ -91,6 +92,44 @@ describe("outbox", () => {
     await new Promise((resolve) => setTimeout(resolve, 1200));
     assert.equal(await deliver(), "confirmed");
     assert.equal(sent.length, 2);
+  });
+
+  test("Resend idempotency recovers a crash before its provider ID is recorded", async () => {
+    await notify(customer, "invoice:resend-recovery");
+    const [queued] = await rows(
+      "SELECT id FROM email_outbox WHERE recipient='casey@synthetic.protaxfiler.test' ORDER BY created_at DESC LIMIT 1",
+    );
+    const accepted = new Map();
+    let providerSends = 0;
+    const resend = createTransport({
+      PROTAXFILER_ENV: "staging",
+      PROTAXFILER_EXTERNAL_EMAIL_APPROVED: "true",
+      EMAIL_TRANSPORT: "resend",
+      RESEND_API_KEY: `re_${"k".repeat(32)}`,
+      EMAIL_FROM: "Protaxfiler <noreply@example.test>",
+      STAGING_ALLOWED_EMAILS: "casey@synthetic.protaxfiler.test",
+    }, async (_url, options) => {
+      const key = options.headers["Idempotency-Key"];
+      let id = accepted.get(key);
+      if (!id) {
+        providerSends += 1;
+        id = `em_${providerSends}`;
+        accepted.set(key, id);
+      }
+      return new Response(JSON.stringify({ id }), { status: 200, headers: { "Content-Type": "application/json" } });
+    });
+    await assert.rejects(deliver({
+      transport: resend,
+      leaseSeconds: 1,
+      afterSend: () => { throw new Error("synthetic worker crash after accepted delivery"); },
+    }), /crash after accepted delivery/);
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+    assert.equal(await deliver({ transport: resend, leaseSeconds: 1 }), "sent");
+    assert.equal(providerSends, 1);
+    assert.deepEqual(
+      (await rows("SELECT outcome FROM email_attempts WHERE outbox_id=$1 ORDER BY id", [queued.id])).map((row) => row.outcome),
+      ["uncertain", "sent"],
+    );
   });
 
   test("it gives up after the last attempt and can be found", async () => {

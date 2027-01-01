@@ -6,8 +6,8 @@ const manrope = localFont({ src: "../node_modules/@fontsource-variable/manrope/f
 const fraunces = localFont({ src: "../node_modules/@fontsource-variable/fraunces/files/fraunces-latin-wght-normal.woff2", variable: "--font-fraunces", weight: "100 900", display: "swap" });
 
 export const metadata: Metadata = {
-  title: "Protaxfiler | Local workflow preview",
-  description: "Explore fictional customer, staff, and administrator tax-preparation workflows in a local demo. Not for real taxpayer data.",
+  title: "Protaxfiler",
+  description: "Protaxfiler online services.",
   robots: {
     index: false,
     follow: false,

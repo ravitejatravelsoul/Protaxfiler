@@ -26,7 +26,7 @@ x-logging: &logging
 
 services:
   postgres:
-    image: postgres:17-alpine
+    image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
     restart: unless-stopped
     logging: *logging
     env_file: ${PTF_SECRETS:-./secrets}/postgres.env
@@ -39,7 +39,7 @@ services:
       retries: 30
 
   storage:
-    image: chrislusf/seaweedfs:4.59
+    image: chrislusf/seaweedfs:4.59@sha256:99e4fa17c0e5e449e75faa67957a6216b4c342f9c5ab868474c25d5f028c3aef
     restart: unless-stopped
     logging: *logging
     # The master, volume and filer ports check no credentials, so they stay inside this
@@ -59,7 +59,7 @@ services:
 
   # What the other services know as "storage": it passes on the S3 port and nothing else.
   storage-gateway:
-    image: caddy:2.10-alpine
+    image: caddy:2.10-alpine@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d
     restart: unless-stopped
     logging: *logging
     command: ["caddy", "reverse-proxy", "--from", ":8333", "--to", "storage-server:8333"]
@@ -75,16 +75,16 @@ services:
       retries: 40
 
   scanner:
-    image: clamav/clamav:stable
+    build:
+      context: ../..
+      dockerfile: infra/scanner/Dockerfile
+    image: protaxfiler/clamav:1.4.6
     restart: unless-stopped
     logging: *logging
-    # Updated signatures are picked up within a minute rather than the default ten.
-    environment:
-      CLAMD_CONF_SelfCheck: "60"
     volumes: [scanner-db:/var/lib/clamav]
     networks: [scanning, updates]
     healthcheck:
-      test: ["CMD", "clamdcheck.sh"]
+      test: ["CMD", "clamdscan", "--config-file=/etc/clamav/clamd.conf", "--ping=1"]
       interval: 10s
       timeout: 10s
       retries: 60
@@ -92,7 +92,7 @@ services:
 
   # Captures every message. It cannot relay: no upstream server is configured.
   mail:
-    image: axllent/mailpit:v1.27
+    image: axllent/mailpit:v1.27@sha256:e22dce5b36f93c77082e204a3942fb6b283b7896e057458400a4c88344c3df68
     restart: unless-stopped
     logging: *logging
     environment:

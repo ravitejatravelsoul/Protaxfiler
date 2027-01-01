@@ -100,7 +100,12 @@ export async function runDue(config, { force = false, flags = [] } = {}) {
     if (created && (config.secondaryDirectory || config.secondaryS3)) {
       try {
         const destination = config.secondaryS3
-          ? s3Destination({ bucket: config.secondaryS3.bucket, prefix: config.secondaryS3.prefix })
+          ? s3Destination({
+            bucket: config.secondaryS3.bucket,
+            prefix: config.secondaryS3.prefix,
+            maxBytes: config.maxRemoteBackupBytes,
+            warnPercent: config.warnPercent,
+          })
           : directoryDestination(config.secondaryDirectory);
         await destination.store(created.backup, config.keyring);
         secondary = "verified";

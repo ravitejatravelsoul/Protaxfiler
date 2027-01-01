@@ -82,8 +82,10 @@ function retry(operation, attempts, initialDelay) {
 }
 
 /** S3-compatible remote storage; encrypted artifacts are uploaded over verified HTTPS. */
-export function s3Destination({ bucket, prefix = "", env = process.env, client } = {}) {
+export function s3Destination({ bucket, prefix = "", env = process.env, client, maxBytes = null, warnPercent = 80 } = {}) {
   if (!bucket || !/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(bucket)) throw new RecoveryError("A valid remote backup bucket is required.");
+  if (maxBytes !== null && (!Number.isSafeInteger(maxBytes) || maxBytes < 1)) throw new RecoveryError("The remote backup storage limit is invalid.");
+  if (!Number.isInteger(warnPercent) || warnPercent < 1 || warnPercent > 80) throw new RecoveryError("The remote backup warning threshold is invalid.");
   const endpoint = env.BACKUP_S3_ENDPOINT;
   const accessKeyId = env.BACKUP_S3_ACCESS_KEY_ID;
   const secretAccessKey = env.BACKUP_S3_SECRET_ACCESS_KEY;
@@ -106,21 +108,34 @@ export function s3Destination({ bucket, prefix = "", env = process.env, client }
   const attempts = Math.max(1, Math.min(6, Number(env.BACKUP_S3_RETRIES) || 3));
   const retryDelayMs = Math.max(0, Math.min(10_000, Number(env.BACKUP_S3_RETRY_DELAY_MS) || 250));
 
-  async function listKeys(base) {
-    const keys = [];
+  async function listObjects(base) {
+    const objects = [];
     let ContinuationToken;
     do {
       const page = await retry(() => s3.send(new ListObjectsV2Command({
         Bucket: bucket, Prefix: base, ContinuationToken,
       })), attempts, retryDelayMs);
-      keys.push(...(page.Contents ?? []).map((item) => item.Key).filter(Boolean));
+      objects.push(...(page.Contents ?? []).filter((item) => item.Key).map((item) => ({ key: item.Key, bytes: Number(item.Size ?? 0) })));
       ContinuationToken = page.NextContinuationToken;
     } while (ContinuationToken);
-    return keys;
+    return objects;
+  }
+
+  async function prefixBytes(base) {
+    let total = 0;
+    let ContinuationToken;
+    do {
+      const page = await retry(() => s3.send(new ListObjectsV2Command({
+        Bucket: bucket, Prefix: base, ContinuationToken,
+      })), attempts, retryDelayMs);
+      total += (page.Contents ?? []).reduce((bytes, item) => bytes + Number(item.Size ?? 0), 0);
+      ContinuationToken = page.NextContinuationToken;
+    } while (ContinuationToken);
+    return total;
   }
 
   async function clearIncomplete(base) {
-    const keys = (await listKeys(base)).filter((key) => !key.endsWith("/_complete.json"));
+    const keys = (await listObjects(base)).map((item) => item.key).filter((key) => !key.endsWith("/_complete.json"));
     for (let index = 0; index < keys.length; index += 1000) {
       await retry(() => s3.send(new DeleteObjectsCommand({
         Bucket: bucket, Delete: { Objects: keys.slice(index, index + 1000).map((Key) => ({ Key })), Quiet: true },
@@ -128,8 +143,18 @@ export function s3Destination({ bucket, prefix = "", env = process.env, client }
     }
   }
 
+  async function getCapacity() {
+    if (maxBytes === null) return { usedBytes: null, blocked: [], warnings: [] };
+    const usedBytes = await prefixBytes(root ? `${root}/` : "");
+    const blocked = usedBytes >= maxBytes ? ["remote backup storage limit is reached"] : [];
+    const warnings = !blocked.length && usedBytes >= maxBytes * warnPercent / 100
+      ? ["remote backup storage is near its limit"] : [];
+    return { usedBytes, blocked, warnings };
+  }
+
   return {
     name: "private-s3",
+    capacity: getCapacity,
     async store(backupDirectory, keyring) {
       const name = path.basename(path.resolve(backupDirectory));
       if (!/^backup-[A-Za-z0-9-]+$/.test(name)) throw new RecoveryError("The backup directory name is invalid.");
@@ -159,6 +184,20 @@ export function s3Destination({ bucket, prefix = "", env = process.env, client }
       // Incomplete object sets from an interrupted run are removed before retrying. The
       // completion marker is written last, so restore never treats a partial upload as valid.
       await clearIncomplete(base);
+      const remoteCapacity = await getCapacity();
+      const incomingBytes = records.reduce((total, record) => total + record.bytes, Buffer.byteLength(markerText));
+      if (maxBytes !== null) {
+        if (remoteCapacity.usedBytes + incomingBytes > maxBytes) {
+          throw new RecoveryError("Remote backup storage limit reached; no new backup was uploaded.");
+        }
+        if (remoteCapacity.usedBytes + incomingBytes >= maxBytes * warnPercent / 100) {
+          console.warn("Remote backup storage is near its configured limit.", {
+            usedBytes: remoteCapacity.usedBytes,
+            incomingBytes,
+            limitBytes: maxBytes,
+          });
+        }
+      }
       for (const record of records) {
         const file = path.join(backupDirectory, ...record.path.split("/"));
         await retry(() => s3.send(new PutObjectCommand({
@@ -201,32 +240,38 @@ export function s3Destination({ bucket, prefix = "", env = process.env, client }
       const target = path.resolve(destination);
       if (fs.existsSync(target)) throw new RecoveryError("The restore destination already exists.");
       const partial = `${target}.partial`;
+      fs.rmSync(partial, { recursive: true, force: true });
       fs.mkdirSync(partial, { recursive: true, mode: 0o700 });
-      for (const record of marker.files) {
-        if (typeof record.path !== "string" || record.path.startsWith("/") || record.path.split("/").some((part) => !part || part === "." || part === "..")
-          || !Number.isSafeInteger(record.bytes) || record.bytes < 0 || !/^[a-f0-9]{64}$/.test(record.sha256)) {
-          throw new RecoveryError("The remote backup completion marker contains an invalid file record.");
+      try {
+        for (const record of marker.files) {
+          if (typeof record.path !== "string" || record.path.startsWith("/") || record.path.split("/").some((part) => !part || part === "." || part === "..")
+            || !Number.isSafeInteger(record.bytes) || record.bytes < 0 || !/^[a-f0-9]{64}$/.test(record.sha256)) {
+            throw new RecoveryError("The remote backup completion marker contains an invalid file record.");
+          }
+          const file = path.join(partial, ...record.path.split("/"));
+          fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+          const response = await retry(() => s3.send(new GetObjectCommand({ Bucket: bucket, Key: `${base}${record.path}` })), attempts, retryDelayMs);
+          if (!response.Body) throw new RecoveryError(`Remote backup verification failed for ${record.path}.`);
+          const hash = createHash("sha256");
+          let bytes = 0;
+          const transform = new Transform({
+            transform(chunk, _encoding, callback) {
+              hash.update(chunk);
+              bytes += chunk.length;
+              callback(null, chunk);
+            },
+          });
+          await pipeline(response.Body, transform, fs.createWriteStream(file, { mode: 0o600 }));
+          if (bytes !== record.bytes || hash.digest("hex") !== record.sha256) {
+            throw new RecoveryError(`Remote backup verification failed for ${record.path}.`);
+          }
         }
-        const file = path.join(partial, ...record.path.split("/"));
-        fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-        const response = await retry(() => s3.send(new GetObjectCommand({ Bucket: bucket, Key: `${base}${record.path}` })), attempts, retryDelayMs);
-        if (!response.Body) throw new RecoveryError(`Remote backup verification failed for ${record.path}.`);
-        const hash = createHash("sha256");
-        let bytes = 0;
-        const transform = new Transform({
-          transform(chunk, _encoding, callback) {
-            hash.update(chunk);
-            bytes += chunk.length;
-            callback(null, chunk);
-          },
-        });
-        await pipeline(response.Body, transform, fs.createWriteStream(file, { mode: 0o600 }));
-        if (bytes !== record.bytes || hash.digest("hex") !== record.sha256) {
-          throw new RecoveryError(`Remote backup verification failed for ${record.path}.`);
-        }
+        fs.renameSync(partial, target);
+        return target;
+      } catch (error) {
+        fs.rmSync(partial, { recursive: true, force: true });
+        throw error;
       }
-      fs.renameSync(partial, target);
-      return target;
     },
   };
 }

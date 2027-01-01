@@ -3,16 +3,19 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createDocumentStore, testStorageEnvironment } from "../../lib/object-store.mjs";
+import { documentStorageLimitBytes, documentStorageWarningPercent } from "../../lib/document-storage-limit.mjs";
 import { scannerStatus } from "../../lib/scanner.mjs";
 import { loadKeys } from "../recovery/keys.mjs";
 import { applicationMfaKey, connect, databaseRoleUrl } from "../recovery/lib.mjs";
 import { capacity } from "./capacity.mjs";
 import { recordHeartbeat } from "./heartbeat.mjs";
 import { readState, writeState } from "./journal.mjs";
+import { s3Destination } from "./destination.mjs";
 
 export const titles = {
   "database-unavailable": "PostgreSQL is unavailable",
   "storage-unavailable": "Private document storage is unavailable",
+  "document-storage-capacity": "Private document storage is nearing its configured limit",
   "scanner-unavailable": "Malware scanner is unavailable",
   "scanner-signatures-outdated": "Malware signatures are out of date",
   "backup-failed": "The last scheduled backup failed",
@@ -21,6 +24,7 @@ export const titles = {
   "reconciliation-failed": "Document reconciliation found problems",
   "configuration-missing": "Operational configuration is missing",
   "backup-storage-low": "Backup storage is running out",
+  "remote-backup-storage-low": "Remote backup storage is running out",
   "worker-stopped": "The background worker has stopped",
   "scheduler-stopped": "The backup scheduler has stopped",
   "application-stopped": "The application is not answering",
@@ -67,12 +71,41 @@ async function observe(env, config, client) {
   const found = {};
   const set = (key, failing, detail = "") => { found[key] = { failing, detail }; };
 
+  const storageRoot = path.resolve(env.PROTAXFILER_DATA_DIR ?? "unused", "private-documents-postgres");
+  let store;
   try {
-    const root = path.resolve(env.PROTAXFILER_DATA_DIR ?? "unused", "private-documents-postgres");
-    await createDocumentStore(env, root).check();
+    store = createDocumentStore(env, storageRoot);
+    await store.check();
     set("storage-unavailable", false);
   } catch {
     set("storage-unavailable", true, "Uploads and downloads are refused until it returns.");
+  }
+  try {
+    const limit = documentStorageLimitBytes(env);
+    if (limit !== null) {
+      const cached = readState(config.stateDirectory, "document-storage-inventory.json", null);
+      const cacheAge = cached?.checkedAt ? Date.now() - Date.parse(cached.checkedAt) : Infinity;
+      let usedBytes;
+      if (Number.isFinite(cacheAge) && cacheAge >= 0 && cacheAge < 15 * 60_000
+        && Number.isSafeInteger(cached.usedBytes)) {
+        usedBytes = cached.usedBytes;
+      } else {
+        if (!store) throw new Error("Private storage is unavailable.");
+        const inventory = await store.inventory();
+        usedBytes = Object.values(inventory).reduce((total, area) => total + area.bytes, 0);
+        if (!Number.isSafeInteger(usedBytes)) throw new Error("Private storage inventory is invalid.");
+        writeState(config.stateDirectory, "document-storage-inventory.json", {
+          checkedAt: new Date().toISOString(),
+          usedBytes,
+        });
+      }
+      const warningAt = limit * documentStorageWarningPercent(env) / 100;
+      const failing = usedBytes >= warningAt;
+      set("document-storage-capacity", failing,
+        failing ? `${usedBytes} of ${limit} configured bytes are in use.` : "");
+    }
+  } catch {
+    set("document-storage-capacity", true, "Private storage capacity could not be measured.");
   }
 
   // Without a daemon address there is nothing to ask; missing configuration reports that.
@@ -91,6 +124,37 @@ async function observe(env, config, client) {
   const room = [config.outputDirectory, config.secondaryDirectory].filter(Boolean).map((directory) => capacity(directory, config));
   const problems = [...new Set(room.flatMap((item) => [...item.blocked, ...item.warnings]))];
   set("backup-storage-low", problems.length > 0, `${problems.join("; ")}.`);
+  if (config.secondaryS3 && config.maxRemoteBackupBytes !== null) {
+    try {
+      const remote = s3Destination({
+        bucket: config.secondaryS3.bucket,
+        prefix: config.secondaryS3.prefix,
+        maxBytes: config.maxRemoteBackupBytes,
+        warnPercent: config.warnPercent,
+        env,
+      });
+      const cache = readState(config.stateDirectory, "remote-backup-capacity.json", null);
+      const cacheAge = cache?.checkedAt ? Date.now() - Date.parse(cache.checkedAt) : Infinity;
+      let status;
+      if (Number.isFinite(cacheAge) && cacheAge >= 0 && cacheAge < 15 * 60_000
+        && Number.isSafeInteger(cache.usedBytes) && Array.isArray(cache.blocked) && Array.isArray(cache.warnings)) {
+        status = cache;
+      } else {
+        status = await remote.capacity();
+        if (!Number.isSafeInteger(status.usedBytes)) throw new Error("Remote backup capacity is invalid.");
+        writeState(config.stateDirectory, "remote-backup-capacity.json", {
+          checkedAt: new Date().toISOString(),
+          usedBytes: status.usedBytes,
+          blocked: status.blocked,
+          warnings: status.warnings,
+        });
+      }
+      const issues = [...status.blocked, ...status.warnings];
+      set("remote-backup-storage-low", issues.length > 0, `${issues.join("; ")}.`);
+    } catch {
+      set("remote-backup-storage-low", true, "Remote backup capacity could not be measured.");
+    }
+  }
 
   if (!client) return found;
   // A service is only expected once it has reported, or when the deployment names it.

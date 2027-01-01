@@ -137,7 +137,10 @@ describe("scheduled backups", { timeout: 600_000 }, () => {
       "Run storage:configure, storage:up and storage:init to test the isolated remote backup bucket.");
     const remoteEnv = environment({ PROTAXFILER_ENV: "test" });
     const remotePrefix = "operations-test";
-    const remote = s3Destination({ bucket: env.S3_BACKUP_TEST_BUCKET, prefix: remotePrefix, env: remoteEnv });
+    const remote = s3Destination({
+      bucket: env.S3_BACKUP_TEST_BUCKET, prefix: remotePrefix, env: remoteEnv,
+      maxBytes: 10 * 1024 * 1024 * 1024,
+    });
     const s3 = new S3Client({
       endpoint: remoteEnv.BACKUP_S3_ENDPOINT, region: remoteEnv.BACKUP_S3_REGION, forcePathStyle: true,
       credentials: { accessKeyId: remoteEnv.BACKUP_S3_ACCESS_KEY_ID, secretAccessKey: remoteEnv.BACKUP_S3_SECRET_ACCESS_KEY },
@@ -147,7 +150,12 @@ describe("scheduled backups", { timeout: 600_000 }, () => {
       await s3.send(new PutObjectCommand({
         Bucket: env.S3_BACKUP_TEST_BUCKET, Key: `${remotePrefix}/${remoteName}/interrupted.partial`, Body: "synthetic partial upload",
       }));
+      const limited = s3Destination({
+        bucket: env.S3_BACKUP_TEST_BUCKET, prefix: remotePrefix, env: remoteEnv, maxBytes: 1,
+      });
+      await assert.rejects(limited.store(run.backup, keyring), /storage limit reached/);
       assert.equal(await remote.store(run.backup, keyring), `${env.S3_BACKUP_TEST_BUCKET}/${remoteName}`);
+      assert.ok((await remote.capacity()).usedBytes > 0);
       const downloaded = await remote.restore(remoteName, at("remote-restored-backup"));
       const verified = command("backup", ["verify", "--backup", downloaded, "--keyring", keyring]);
       assert.equal(verified.status, 0, verified.stderr);

@@ -31,6 +31,7 @@ export function readSchedule(file) {
     secondaryDirectory: config.secondaryDirectory || null,
     secondaryS3: config.secondaryS3 || null,
     maxBackupBytes: config.maxBackupBytes === undefined || config.maxBackupBytes === null ? null : number("maxBackupBytes", 1),
+    maxRemoteBackupBytes: config.maxRemoteBackupBytes === undefined || config.maxRemoteBackupBytes === null ? null : number("maxRemoteBackupBytes", 1),
     minFreeBytes: number("minFreeBytes", 0, 1_073_741_824),
     warnPercent: number("warnPercent", 1, 80),
     // Absent means reconciliation is run by hand.

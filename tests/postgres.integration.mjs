@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
 import pg from "pg";
 
 const url = process.env.DATABASE_TEST_URL;
@@ -165,7 +167,10 @@ test("PostgreSQL database is reachable with latest application migrations", { sk
   const pool = new pg.Pool({ connectionString: url });
   try {
     const result = await pool.query("SELECT version,current_user FROM schema_migrations ORDER BY version DESC LIMIT 1");
-    assert.equal(result.rows[0]?.version, 26);
+    const latestMigrationVersion = Math.max(...fs.readdirSync(path.join(process.cwd(), "postgres", "migrations"))
+      .filter((name) => /^\d{4}_[a-z0-9_]+\.sql$/i.test(name))
+      .map((name) => Number(name.slice(0, 4))));
+    assert.equal(result.rows[0]?.version, latestMigrationVersion);
     assert.equal(result.rows[0]?.current_user, "protaxfiler_app");
   } finally {
     await pool.end();

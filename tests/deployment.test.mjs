@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { deploymentEnvironment, localHosts, localWorkflowsEnabled, productionProblems, stagingProblems } from "../lib/deployment.mjs";
+import { deploymentEnvironment, localHosts, localWorkflowsEnabled, productionProblems, publicPreviewEnabled, stagingProblems } from "../lib/deployment.mjs";
 import { databaseRoles, postgresClientConfig, rewriteMigrationRoles } from "../lib/postgres-config.mjs";
 import { stagingEmailAllowed } from "../lib/staging-access.mjs";
 import { externalHealthAuthorized, externalHealthEnabled } from "../lib/external-health.mjs";
@@ -18,6 +18,9 @@ test("production stays closed, and only a named staging deployment opens workflo
   assert.equal(localWorkflowsEnabled({ NODE_ENV: "production", PROTAXFILER_ENV: "production", ENABLE_LOCAL_WORKFLOWS: "true" }), false);
   // A misspelt environment is treated as production.
   assert.equal(deploymentEnvironment({ NODE_ENV: "development", PROTAXFILER_ENV: "stagin" }), "production");
+  assert.equal(publicPreviewEnabled({ NODE_ENV: "production" }), false);
+  assert.equal(publicPreviewEnabled({ PROTAXFILER_ENV: "staging" }), true);
+  assert.equal(publicPreviewEnabled({ PROTAXFILER_ENV: "invalid" }), false);
   assert.equal(localWorkflowsEnabled({ NODE_ENV: "production", PROTAXFILER_ENV: "staging" }), true);
   assert.equal(localWorkflowsEnabled({ NODE_ENV: "development" }), true);
   assert.deepEqual(localHosts({ PROTAXFILER_STACK_HOSTS: "postgres" }).includes("postgres"), false);
@@ -39,7 +42,7 @@ test("staging refuses weak, missing and misplaced settings without printing valu
   });
   for (const name of ["SESSION_SECRET", "DATABASE_URL", "DATABASE_MIGRATION_URL", "ENABLE_DEMO_SEED", "APP_BASE_URL"]) assert.ok(bad.some((item) => item.includes(name)), name);
   assert.doesNotMatch(bad.join(" "), /hunter2|ci-only-secret/);
-  assert.ok(stagingProblems("worker", { ...app, EMAIL_TRANSPORT: "smtp" }).length >= 3);
+  assert.ok(stagingProblems("worker", { ...app, EMAIL_TRANSPORT: "smtp" }).some((problem) => problem.includes("EMAIL_TRANSPORT")));
 });
 
 test("managed PostgreSQL requires an explicitly allowed host and verified CA TLS", () => {
@@ -108,7 +111,7 @@ test("managed staging requires a secret-authenticated external health probe", ()
   assert.ok(problems.some((problem) => problem.includes("PROTAXFILER_EXTERNAL_HEALTH_TOKEN")));
 });
 
-test("production configuration disables demo paths and leaves the email worker blocked", () => {
+test("production configuration requires a release approval and leaves the email worker blocked", () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "ptf-production-ca-"));
   const ca = path.join(directory, "root.crt");
   fs.writeFileSync(ca, "synthetic test CA");
@@ -118,12 +121,16 @@ test("production configuration disables demo paths and leaves the email worker b
     PROTAXFILER_DATABASE_HOSTS: "db.production.invalid", PGSSLROOTCERT: ca,
     DATABASE_APP_ROLE: "web_app", DATABASE_URL: `postgresql://web_app:${secret}@db.production.invalid/app?sslmode=verify-full`,
     ENABLE_DEMO_SEED: "false", ENABLE_LOCAL_WORKFLOWS: "false",
+    PROTAXFILER_PRODUCTION_RELEASE_APPROVED: "true",
+    PROTAXFILER_DOCUMENT_STORAGE_LIMIT_BYTES: "1073741824",
     SESSION_SECRET: secret, MFA_ENCRYPTION_KEY: Buffer.alloc(32, 7).toString("base64url"),
     DOCUMENT_STORAGE: "s3", S3_SECRET_ACCESS_KEY: secret, PROTAXFILER_CLAMD_ADDRESS: "scanner:3310",
     APP_BASE_URL: "https://app.example.invalid",
   };
   try {
     assert.deepEqual(productionProblems("app", app), []);
+    assert.ok(productionProblems("app", { ...app, PROTAXFILER_PRODUCTION_RELEASE_APPROVED: undefined })
+      .some((problem) => problem.includes("PROTAXFILER_PRODUCTION_RELEASE_APPROVED")));
     assert.ok(productionProblems("worker", {
       ...app, DATABASE_WORKER_ROLE: "mail_worker",
       WORKER_DATABASE_URL: `postgresql://mail_worker:${secret}@db.production.invalid/app?sslmode=verify-full`,
@@ -147,9 +154,42 @@ test("external health checks require an explicit staging token and reveal no val
   assert.equal(externalHealthEnabled({ ...env, PROTAXFILER_ENV: "production" }), false);
 });
 
-test("only a capture service can receive email", () => {
+test("capture is the default and unsupported transports stay disabled", () => {
   assert.throws(() => createTransport({ EMAIL_TRANSPORT: "smtp" }), /external delivery is not enabled/);
   assert.throws(() => createTransport({ SMTP_HOST: "smtp.example.com" }), /capture service/);
+});
+
+test("Resend delivery is staging-only, allowlisted, idempotent and capped below the free-plan limit", async () => {
+  const env = {
+    PROTAXFILER_ENV: "staging",
+    PROTAXFILER_EXTERNAL_EMAIL_APPROVED: "true",
+    EMAIL_TRANSPORT: "resend",
+    RESEND_API_KEY: `re_${"k".repeat(32)}`,
+    EMAIL_FROM: "Protaxfiler <noreply@example.test>",
+    STAGING_ALLOWED_EMAILS: "owner@stage.invalid",
+  };
+  const requests = [];
+  const fetchImpl = async (url, options) => {
+    requests.push({ url, options });
+    return new Response(JSON.stringify({ id: "em_synthetic-1" }), { status: 200, headers: { "Content-Type": "application/json" } });
+  };
+  const transport = createTransport(env, fetchImpl);
+  const key = "outbox-1@protaxfiler.mail";
+  assert.equal(transport.dailyLimit, 90);
+  assert.equal(await transport.send({
+    to: "owner@stage.invalid", subject: "Synthetic notice", text: "Sign in", html: "<p>Sign in</p>", messageId: key,
+  }), "em_synthetic-1");
+  assert.equal(requests[0].url, "https://api.resend.com/emails");
+  assert.equal(requests[0].options.headers["Idempotency-Key"], key);
+  assert.equal(requests[0].options.headers.Authorization, `Bearer ${env.RESEND_API_KEY}`);
+  assert.equal(await transport.wasAccepted(key, "em_synthetic-1"), true);
+  assert.equal(requests[1].url, "https://api.resend.com/emails/em_synthetic-1");
+  await assert.rejects(transport.send({
+    to: "unauthorized@stage.invalid", subject: "Synthetic notice", text: "Sign in", html: "<p>Sign in</p>", messageId: key,
+  }), { code: "RESEND_RECIPIENT_NOT_ALLOWED" });
+  assert.throws(() => createTransport({ ...env, PROTAXFILER_EXTERNAL_EMAIL_APPROVED: "false" }), /must be true/);
+  assert.throws(() => createTransport({ ...env, RESEND_DAILY_LIMIT: "101" }), /from 1 to 100/);
+  assert.throws(() => createTransport({ ...env, PROTAXFILER_ENV: "production" }), /only in explicitly configured staging/);
 });
 
 test("emails link only to this deployment and escape what they show", () => {

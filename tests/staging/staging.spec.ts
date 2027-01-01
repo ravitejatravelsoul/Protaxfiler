@@ -153,7 +153,7 @@ test("staging: registration to reviewed return, then restarts and failures", asy
     await expect.poll(() => delivery()[0], { timeout: 120_000 }).toBe("sent");
     const [, attempts] = delivery();
     expect(Number(attempts)).toBe(2);
-    expect(sql(`SELECT outcome FROM email_attempts WHERE outbox_id='${id}'`)).toBe("confirmed");
+    expect(sql(`SELECT outcome FROM email_attempts WHERE outbox_id='${id}' ORDER BY id DESC LIMIT 1`)).toBe("confirmed");
     expect((await inbox(casey.email, "New invoice")).length).toBe(already + 1);
     const captured = ((await (await mailFetch(`${stack.mailApi}/messages?limit=1000`)).json()) as { messages: Array<{ MessageID: string }> }).messages;
     expect(captured.filter(({ MessageID }) => MessageID === `${id}@protaxfiler.mail`)).toHaveLength(1);

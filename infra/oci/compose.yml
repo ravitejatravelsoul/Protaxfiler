@@ -1,0 +1,223 @@
+name: protaxfiler-cloud-staging
+
+x-app: &app
+  image: ${PTF_APP_IMAGE:-protaxfiler:cloud-staging}
+  platform: ${PTF_PLATFORM:-linux/arm64}
+  restart: unless-stopped
+  init: true
+  security_opt: ["no-new-privileges:true"]
+  logging: &logging
+    driver: json-file
+    options: { max-size: "10m", max-file: "3" }
+
+x-operations: &operations
+  <<: *app
+  mem_limit: 384m
+  cpus: 0.12
+  pids_limit: 100
+
+services:
+  postgres:
+    image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+    platform: ${PTF_PLATFORM:-linux/arm64}
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    logging: *logging
+    env_file: ${PTF_SECRETS_DIR:-./secrets}/postgres.env
+    command:
+      - postgres
+      - -c
+      - shared_buffers=384MB
+      - -c
+      - effective_cache_size=1GB
+      - -c
+      - work_mem=4MB
+      - -c
+      - maintenance_work_mem=64MB
+      - -c
+      - max_connections=40
+    mem_limit: 1280m
+    cpus: 0.40
+    pids_limit: 160
+    networks: [database]
+    volumes: [postgres-data:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  scanner:
+    build:
+      context: ../..
+      dockerfile: infra/scanner/Dockerfile
+    image: protaxfiler/clamav:1.4.6
+    platform: ${PTF_PLATFORM:-linux/arm64}
+    restart: unless-stopped
+    init: true
+    security_opt: ["no-new-privileges:true"]
+    logging: *logging
+    mem_limit: 3g
+    cpus: 0.50
+    pids_limit: 100
+    networks: [scanning, updates]
+    volumes: [scanner-db:/var/lib/clamav]
+    healthcheck:
+      test: ["CMD", "clamdscan", "--config-file=/etc/clamav/clamd.conf", "--ping=1"]
+      interval: 10s
+      timeout: 10s
+      retries: 60
+      start_period: 120s
+
+  mail:
+    image: axllent/mailpit:v1.27@sha256:e22dce5b36f93c77082e204a3942fb6b283b7896e057458400a4c88344c3df68
+    platform: ${PTF_PLATFORM:-linux/arm64}
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    logging: *logging
+    environment: { MP_DATABASE: /data/mail.db }
+    mem_limit: 96m
+    cpus: 0.03
+    pids_limit: 50
+    networks: [mail]
+    volumes: [mail-data:/data]
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  init:
+    <<: *app
+    build:
+      context: ../..
+      dockerfile: infra/staging/Dockerfile
+    restart: "no"
+    command: ["node", "infra/staging/init.mjs"]
+    env_file: ${PTF_SECRETS_DIR:-./secrets}/init.env
+    mem_limit: 768m
+    cpus: 0.30
+    pids_limit: 120
+    networks: [database, egress]
+    volumes: [keys:/var/ptf/keys]
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  app:
+    <<: *app
+    build:
+      context: ../..
+      dockerfile: infra/staging/Dockerfile
+    command: ["node_modules/.bin/next", "start", "--hostname", "0.0.0.0", "--port", "3000"]
+    env_file: ${PTF_SECRETS_DIR:-./secrets}/app.env
+    mem_limit: 1536m
+    cpus: 0.45
+    pids_limit: 180
+    networks: [database, scanning, egress, front]
+    volumes: [app-data:/var/ptf/data]
+    depends_on:
+      init: { condition: service_completed_successfully }
+      scanner: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+
+  worker:
+    <<: *app
+    command: ["node", "scripts/supervise.mjs", "--heartbeat", "/var/ptf/run/heartbeat", "--stale-seconds", "60", "--", "scripts/worker.mjs", "run"]
+    env_file: ${PTF_SECRETS_DIR:-./secrets}/worker.env
+    mem_limit: 512m
+    cpus: 0.15
+    pids_limit: 100
+    networks: [database, mail, egress]
+    volumes: [faults:/var/ptf/faults]
+    depends_on:
+      init: { condition: service_completed_successfully }
+      mail: { condition: service_healthy }
+    healthcheck: &heartbeat
+      test: ["CMD", "node", "scripts/supervise.mjs", "check", "--heartbeat", "/var/ptf/run/heartbeat", "--stale-seconds", "60"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  scheduler:
+    <<: *operations
+    command: ["node", "scripts/supervise.mjs", "--heartbeat", "/var/ptf/run/heartbeat", "--stale-seconds", "60", "--",
+      "scripts/backup-scheduler.mjs", "run", "--config", "/app/infra/oci/schedule.json", "--tick-seconds", "60", "--no-monitor"]
+    env_file: ${PTF_SECRETS_DIR:-./secrets}/operations.env
+    networks: [database, egress]
+    volumes: &operations-volumes
+      - backups:/var/ptf/backups
+      - operations-state:/var/ptf/state
+      - keys:/var/ptf/keys
+    depends_on:
+      init: { condition: service_completed_successfully }
+    healthcheck: *heartbeat
+
+  monitor:
+    <<: *operations
+    command: ["node", "scripts/supervise.mjs", "--heartbeat", "/var/ptf/run/heartbeat", "--stale-seconds", "60", "--",
+      "scripts/monitor.mjs", "--config", "/app/infra/oci/schedule.json", "--tick-seconds", "10"]
+    env_file: ${PTF_SECRETS_DIR:-./secrets}/operations.env
+    environment:
+      PROTAXFILER_EXPECT_SERVICES: application,worker,scheduler
+      PROTAXFILER_APP_HEALTH_URL: http://app:3000/api/health
+    networks: [database, scanning, egress, front]
+    volumes: *operations-volumes
+    depends_on:
+      init: { condition: service_completed_successfully }
+    healthcheck: *heartbeat
+
+  tunnel:
+    image: cloudflare/cloudflared:2026.12.0@sha256:cfe98613e211b393c5dd7dfd7adc4d302a16d87d7601b5f193edf343cc1e0254
+    platform: ${PTF_PLATFORM:-linux/arm64}
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    logging: *logging
+    command: ["tunnel", "--no-autoupdate", "run", "--token-file", "/run/secrets/tunnel_token"]
+    mem_limit: 96m
+    cpus: 0.05
+    pids_limit: 50
+    networks: [front]
+    secrets: [tunnel_token]
+    depends_on:
+      app: { condition: service_healthy }
+
+  recovery:
+    <<: *operations
+    restart: "no"
+    profiles: [recovery]
+    env_file: ${PTF_SECRETS_DIR:-./secrets}/recovery.env
+    networks: [database, egress]
+    volumes:
+      - backups:/var/ptf/backups
+      - keys:/var/ptf/keys
+      - restore-data:/var/ptf/data
+    depends_on:
+      postgres: { condition: service_healthy }
+
+networks:
+  database: { internal: true }
+  scanning: { internal: true }
+  mail: { internal: true }
+  updates: {}
+  egress: {}
+  front: {}
+
+volumes:
+  postgres-data:
+  scanner-db:
+  mail-data:
+  app-data:
+  backups:
+  operations-state:
+  keys:
+  faults:
+  restore-data:
+
+secrets:
+  tunnel_token:
+    file: ${PTF_SECRETS_DIR:-./secrets}/cloudflare-tunnel-token

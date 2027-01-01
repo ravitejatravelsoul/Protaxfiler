@@ -75,7 +75,7 @@ if (command === "requeue") {
     }
     if (outcome) continue;
     if (command === "once") break;
-    await delay(1000);
+    await delay(transport.idleDelayMs ?? 1000);
   }
   await client?.end();
 }

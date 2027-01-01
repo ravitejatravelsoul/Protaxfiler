@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import pg from "pg";
 import { confirmFixtureInformation } from "./support/filing-information.mjs";
+import { minimumDocumentStorageLimitBytes } from "../lib/document-storage-limit.mjs";
 
 const url = process.env.DATABASE_TEST_URL;
 const adminUrl = process.env.DATABASE_TEST_MIGRATION_URL;
@@ -94,6 +95,36 @@ test("runtime role cannot write workflow tables or read storage keys", { skip },
   await assert.rejects(as(p.administrator, "UPDATE applications SET status='Completed'"), refused("42501"));
   await assert.rejects(as(p.administrator, "SELECT app_set_filing_status($1,'Draft','Completed','')", [uuid()]), refused("42501"));
   await assert.rejects(as(p.administrator, "SELECT app_record_filing_event($1,'x',NULL,NULL,NULL,'x')", [uuid()]), refused("42501"));
+}));
+
+test("document storage limit is enforced across customers", { skip }, () => scenario(async ({ as, admin, p, filing }) => {
+  const firstFiling = await filing(p.customer);
+  const secondFiling = await filing(p.otherCustomer);
+  const firstDocument = uuid();
+  const secondDocument = uuid();
+  const size = 6 * 1024 * 1024;
+  const before = await admin.query("SELECT count(*)::int AS documents,coalesce(sum(byte_size),0)::bigint AS bytes FROM documents");
+  const proposedLimit = BigInt(before.rows[0].bytes) + BigInt(size);
+  const limit = String(proposedLimit < BigInt(minimumDocumentStorageLimitBytes)
+    ? BigInt(minimumDocumentStorageLimitBytes)
+    : proposedLimit);
+  const register = (actor, documentId, applicationId) => as(actor, `
+    SELECT app_register_document($1,$2,'W-2',NULL,NULL,'application/pdf',$3,$4,'fixture','s3',$5)
+  `, [documentId, applicationId, size, sha(), limit]);
+  const concurrent = await Promise.allSettled([
+    register(p.customer, firstDocument, firstFiling),
+    register(p.otherCustomer, secondDocument, secondFiling),
+  ]);
+  assert.equal(concurrent.filter((result) => result.status === "fulfilled").length, 1,
+    JSON.stringify(concurrent.map((result) => result.status === "rejected"
+      ? { status: result.status, code: result.reason.code, message: result.reason.message }
+      : { status: result.status })));
+  assert.equal(concurrent.find((result) => result.status === "rejected").reason.code, "PT413");
+  const totals = await admin.query("SELECT count(*)::int AS documents,sum(byte_size)::bigint AS bytes FROM documents");
+  assert.equal(totals.rows[0].documents, before.rows[0].documents + 1);
+  assert.equal(BigInt(totals.rows[0].bytes), BigInt(before.rows[0].bytes) + BigInt(size));
+  const created = await admin.query("SELECT id FROM documents WHERE id=ANY($1::uuid[])", [[firstDocument, secondDocument]]);
+  assert.equal(created.rowCount, 1);
 }));
 
 test("documents and messages are isolated by customer, tax year, assignment and visibility", { skip }, () => scenario(async (ctx) => {

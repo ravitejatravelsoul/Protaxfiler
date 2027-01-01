@@ -1,5 +1,5 @@
 # Staging image shared by the application, worker, scheduler, monitor and one-off setup.
-FROM node:24-bookworm-slim AS base
+FROM node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS base
 WORKDIR /app
 ENV NEXT_TELEMETRY_DISABLED=1
 

@@ -2,7 +2,7 @@
 name: protaxfiler-storage
 services:
   object-storage:
-    image: chrislusf/seaweedfs:4.59
+    image: chrislusf/seaweedfs:4.59@sha256:99e4fa17c0e5e449e75faa67957a6216b4c342f9c5ab868474c25d5f028c3aef
     container_name: protaxfiler-object-storage
     restart: unless-stopped
     command: ["server", "-dir=/data", "-s3", "-s3.config=/etc/seaweedfs/s3.json", "-master.volumeSizeLimitMB=512", "-volume.max=40"]
@@ -20,7 +20,10 @@ services:
       retries: 30
       start_period: 5s
   clamav:
-    image: clamav/clamav:stable
+    build:
+      context: ../..
+      dockerfile: infra/scanner/Dockerfile
+    image: protaxfiler/clamav:1.4.6
     container_name: protaxfiler-clamav
     restart: unless-stopped
     ports:
@@ -29,7 +32,7 @@ services:
       # Signature databases persist and are updated by freshclam inside the container.
       - protaxfiler-clamav-db:/var/lib/clamav
     healthcheck:
-      test: ["CMD", "clamdcheck.sh"]
+      test: ["CMD", "clamdscan", "--config-file=/etc/clamav/clamd.conf", "--ping=1"]
       interval: 10s
       timeout: 10s
       retries: 30

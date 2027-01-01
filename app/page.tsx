@@ -1,5 +1,6 @@
 import Image from "next/image";
 import Link from "next/link";
+import { connection } from "next/server";
 import { ArrowRight, Bell, CalendarCheck, Check, ClipboardList, FileText, FolderLock, Info, MessageSquareText, ShieldCheck, UploadCloud, UsersRound } from "lucide-react";
 import Journey from "@/components/site/Journey";
 import RefundShowcase from "@/components/site/RefundShowcase";
@@ -11,6 +12,9 @@ import referral from "@/public/images/protaxfiler/referral-friends.webp";
 import business from "@/public/images/protaxfiler/service-business.webp";
 import individual from "@/public/images/protaxfiler/service-individual.webp";
 import international from "@/public/images/protaxfiler/service-international.webp";
+import { publicPreviewEnabled } from "@/lib/deployment.mjs";
+
+export const instant = false;
 
 const navigation = [
   { label: "About", href: "/about" },
@@ -52,7 +56,19 @@ const questions = [
   ["Can I enter real tax information?", "No. Use fictional data only. The preview is not approved for real taxpayer information or production use."],
 ];
 
-export default function Home() {
+export default async function Home() {
+  await connection();
+  if (!publicPreviewEnabled()) {
+    return (
+      <main className="grid min-h-screen place-items-center bg-ivory px-6 text-center text-navy">
+        <div>
+          <p className="text-sm font-semibold uppercase tracking-[0.2em] text-brand-700">Protaxfiler</p>
+          <h1 className="mt-4 text-3xl font-semibold">Online services are not currently available.</h1>
+        </div>
+      </main>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-white text-navy">
       <SiteHeader links={navigation} />

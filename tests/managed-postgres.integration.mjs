@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import pg from "pg";
 import { postgresClientConfig } from "../lib/postgres-config.mjs";
+import { freshDataFindings, publicTableCounts } from "../lib/production/zero-demo-audit.mjs";
 
 const project = `ptf-managed-db-test-${randomBytes(4).toString("hex")}`;
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), "ptf-managed-db-test-"));
@@ -82,7 +83,10 @@ try {
   await migrator.connect();
   try {
     const latest = await migrator.query("SELECT max(version)::int AS version FROM schema_migrations");
-    assert.equal(latest.rows[0]?.version, 26, migrated.stdout);
+    const latestMigrationVersion = Math.max(...fs.readdirSync(path.join(process.cwd(), "postgres", "migrations"))
+      .filter((name) => /^\d{4}_[a-z0-9_]+\.sql$/i.test(name))
+      .map((name) => Number(name.slice(0, 4))));
+    assert.equal(latest.rows[0]?.version, latestMigrationVersion, migrated.stdout);
     const flags = await migrator.query("SELECT rolname,rolsuper,rolbypassrls FROM pg_roles WHERE rolname=ANY($1)", [roles]);
     assert.equal(flags.rowCount, roles.length);
     assert.ok(flags.rows.every((role) => !role.rolsuper && !role.rolbypassrls));
@@ -96,6 +100,16 @@ try {
     assert.equal(dump.status, 0, `restricted backup-role pg_dump failed: ${dump.stderr}`);
   } finally {
     await migrator.end();
+  }
+  const backup = new pg.Client(postgresClientConfig(env.DATABASE_BACKUP_URL, "managed-zero-demo-count-test", env));
+  await backup.connect();
+  try {
+    const counts = await publicTableCounts(backup);
+    assert.ok(counts.some(({ table }) => table === "applications"));
+    assert.deepEqual(freshDataFindings(counts, { allowNonEmpty: ["content_items"] }), []);
+    assert.ok(counts.find(({ table }) => table === "content_items").count > 0, "migration-seeded preview content is identified for production cleanup");
+  } finally {
+    await backup.end();
   }
 
   const connectAs = async (connectionString, name, operation) => {
