@@ -7,7 +7,7 @@ ALTER TABLE email_attempts ADD CONSTRAINT email_attempts_outcome_check
   CHECK (outcome IN ('sending','uncertain','sent','confirmed','retry','failed'));
 
 DROP FUNCTION app_claim_email(integer);
-CREATE FUNCTION app_claim_email(p_lease_seconds integer,p_daily_limit integer DEFAULT 0)
+CREATE FUNCTION app_claim_email(p_lease_seconds integer,p_daily_limit integer)
 RETURNS TABLE(
   id uuid,recipient text,template text,title text,link text,attempts integer,reclaimed boolean,
   first_attempt_at timestamptz,provider_message_id text,attempt_id bigint

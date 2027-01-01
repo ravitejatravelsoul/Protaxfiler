@@ -40,6 +40,18 @@ before(async () => {
 after(async () => { await target?.drop(); });
 
 describe("outbox", () => {
+  test("legacy workers can claim mail with the one-argument function after an upgrade", async () => {
+    await database.query("BEGIN");
+    try {
+      await database.query("SET LOCAL ROLE protaxfiler_worker");
+      const result = await database.query("SELECT * FROM app_claim_email($1)", [1]);
+      assert.deepEqual(result.fields.map((field) => field.name),
+        ["id", "recipient", "template", "title", "link", "attempts", "reclaimed"]);
+    } finally {
+      await database.query("ROLLBACK");
+    }
+  });
+
   test("nothing is queued or restricted until the deployment turns it on", async () => {
     customer = await user("person@gmail.com");
     await notify(customer, "before");

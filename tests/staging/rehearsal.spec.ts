@@ -74,6 +74,9 @@ function snapshot() {
   return rows;
 }
 const version = () => count("SELECT max(version) FROM schema_migrations");
+const latestMigrationVersion = Math.max(...fs.readdirSync("postgres/migrations")
+  .filter((file) => /^\d{4}_[a-z0-9_]+\.sql$/i.test(file))
+  .map((file) => Number(file.slice(0, 4))));
 const release = () => compose(["ps", "-a", "--format", "{{.Service}} {{.Image}}"]).split("\n").filter(Boolean).map((line) => line.split(" "));
 const readiness = async () => (await (await fetch(`${stack.base}/api/health?readiness=1`)).json()) as { status: string; checks: Record<string, boolean> };
 const node = (service: string, code: string, ...args: string[]) => compose(["exec", "-T", service, "node", "-e", code, ...args]).trim();
@@ -228,7 +231,7 @@ test("a release, a rollback, a lost installation and HTTPS", async ({ browser })
   await test.step("upgrade to this release", async () => {
     prepareUpgradeSecrets();
     await switchRelease(browser, people, "local", "upgrade");
-    expect(version()).toBe(26);
+    expect(version()).toBe(latestMigrationVersion);
     expect((await readiness()).checks.migrationsCurrent).toBe(true);
     await everyoneWorksSoFar(people, "upgrade", true);
     await expect.poll(() => sql("SELECT service FROM service_heartbeats WHERE service='application'"), { timeout: 60_000 }).toBe("application");
@@ -237,7 +240,7 @@ test("a release, a rollback, a lost installation and HTTPS", async ({ browser })
   await test.step("roll back to the previous image on the newer schema", async () => {
     await switchRelease(browser, people, "previous", "rollback");
     // Migrations only go forward. The older release works on the newer schema and says it is not current.
-    expect(version()).toBe(26);
+    expect(version()).toBe(latestMigrationVersion);
     expect((await fetch(`${base}/api/health`)).status).toBe(200);
     expect((await readiness()).checks.migrationsCurrent).toBe(false);
     await everyoneWorksSoFar(people, "rollback", false);
@@ -296,7 +299,7 @@ test("a release, a rollback, a lost installation and HTTPS", async ({ browser })
       "--data-dir", dataDirectory, "--target-database", stack.database, ...extra]);
     const output = restore("/var/ptf/data/restored");
     const report = JSON.parse(output.slice(output.indexOf("{")));
-    expect(report).toMatchObject({ result: "restored", migrationVersion: 26, reconciliation: { differences: 0 } });
+    expect(report).toMatchObject({ result: "restored", migrationVersion: latestMigrationVersion, reconciliation: { differences: 0 } });
 
     const key = recovery(["node", "-e", "process.stdout.write(require('fs').readFileSync('/var/ptf/data/restored/mfa.encryption-key').toString('base64url'))"]).trim();
     expect(configure(["--activate"], key)).not.toContain(key);
