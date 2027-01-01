@@ -2,7 +2,6 @@
 // the visible screens only. The one command-line step is the first super-administrator, which
 // has no screen by design. The database is read only to confirm what the screens reported.
 import { execFileSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
 import { expectAccessible, expectNoSidewaysScroll } from "../support/accessibility";
 import {
@@ -399,7 +398,7 @@ test("customer, preparer, reviewer and administrator complete their work on scre
     await customerInvoice.getByLabel("Method").selectOption("zelle");
     await customerInvoice.getByLabel("Amount sent (USD)").fill("50.00");
     await customerInvoice.getByLabel("Date sent").fill(new Date().toISOString().slice(0, 10));
-    await customerInvoice.getByLabel("Non-sensitive transaction reference").fill(`SYNTHETIC-${randomUUID()}`);
+    await customerInvoice.getByLabel("Non-sensitive transaction reference").fill("SYNTHETIC-ACCEPTANCE-PAYMENT");
     await customerInvoice.getByRole("button", { name: "Report external payment" }).click();
     await shown(customer.page, "Payment report saved for staff verification. The invoice is not marked paid yet.");
     await expect(customerInvoice).toContainText("Balance $150.00");

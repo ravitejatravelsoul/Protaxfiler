@@ -170,8 +170,18 @@ async function everyoneWorks(people: People, label: string, financialStepUp: boo
   await expect(owner.page.getByRole("list", { name: "Delivery history" })).toBeVisible();
   const before = await invoiceMail(people);
   await owner.page.goto("/admin");
-  await invoice(people, `After ${label}`, 500, financialStepUp);
-  await expect.poll(() => invoiceMail(people), { timeout: 60_000 }).toBe(before + 1);
+  if (financialStepUp) {
+    await invoice(people, `After ${label}`, 500);
+    await expect.poll(() => invoiceMail(people), { timeout: 60_000 }).toBe(before + 1);
+  } else {
+    const invoicesBefore = count("SELECT count(*) FROM invoices");
+    const response = await workflow(owner, "invoice.create", {
+      requestId: randomUUID(), customerId: userId(robin.email), description: `Blocked invoice ${label}`, amountCents: 500,
+    });
+    expect(response.status).toBe(403);
+    expect(count("SELECT count(*) FROM invoices")).toBe(invoicesBefore);
+    expect(await invoiceMail(people)).toBe(before);
+  }
 }
 
 test("a release, a rollback, a lost installation and HTTPS", async ({ browser }) => {

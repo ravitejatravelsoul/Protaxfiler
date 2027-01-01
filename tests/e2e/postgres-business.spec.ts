@@ -228,7 +228,7 @@ test("B and D: referral reward, invoice credit, reported payment, cancellation a
   await paymentInvoice.getByLabel("Method").selectOption("ach");
   await paymentInvoice.getByLabel("Amount sent (USD)").fill("55.00");
   await paymentInvoice.getByLabel("Date sent").fill(new Date().toISOString().slice(0, 10));
-  await paymentInvoice.getByLabel("Non-sensitive transaction reference").fill(`SYNTHETIC-${randomUUID()}`);
+  await paymentInvoice.getByLabel("Non-sensitive transaction reference").fill("SYNTHETIC-BUSINESS-PAYMENT");
   await paymentInvoice.getByRole("button", { name: "Report external payment" }).click();
   await expect(customer.page.getByText("Payment report saved for staff verification. The invoice is not marked paid yet.")).toBeVisible();
   await expect(paymentInvoice).toContainText("Balance $155.00");
