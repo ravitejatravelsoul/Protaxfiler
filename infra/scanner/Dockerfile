@@ -4,8 +4,11 @@ ARG CLAMAV_PACKAGE_VERSION=1.4.6+dfsg-0+deb12u1
 
 RUN apt-get update \
   && apt-get install -y --no-install-recommends \
+    ca-certificates \
+    "clamav=${CLAMAV_PACKAGE_VERSION}" \
     "clamav-daemon=${CLAMAV_PACKAGE_VERSION}" \
     "clamav-freshclam=${CLAMAV_PACKAGE_VERSION}" \
+    "clamdscan=${CLAMAV_PACKAGE_VERSION}" \
   && rm -rf /var/lib/apt/lists/* \
   && mkdir -p /var/lib/clamav /run/clamav \
   && chown -R clamav:clamav /var/lib/clamav /run/clamav
