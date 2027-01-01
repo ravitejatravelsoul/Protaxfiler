@@ -249,10 +249,16 @@ describe("SQLite to PostgreSQL import", { concurrency: false }, () => {
   test("adjustments, cancellation and reward reversal work on imported records", async () => {
     const [{ id: operator }] = await rows("SELECT id FROM users WHERE email=$1", [target.operatorEmail]);
     await target.database.query("INSERT INTO mfa_credentials(user_id,secret_ciphertext,enabled_at) VALUES($1,'test-only',now())", [operator]);
+    const sessionHash = createHash("sha256").update(randomUUID()).digest("hex");
+    await target.database.query("INSERT INTO auth_sessions(token_hash,user_id,expires_at) VALUES($1,$2,$3)",
+      [sessionHash, operator, Math.floor(Date.now() / 1000) + 3600]);
+    await target.database.query("INSERT INTO financial_step_up_grants(session_hash,user_id,expires_at) VALUES($1,$2,now()+interval '5 minutes')",
+      [sessionHash, operator]);
     const invoice = id("invoices", "open");
     const balance = () => total("SELECT sum(amount_cents) AS total FROM invoice_entries WHERE invoice_id=$1", [invoice]);
     const credit = () => total("SELECT sum(amount_cents) AS total FROM referral_ledger WHERE user_id=$1", [id("users", "maria")]);
-    await asActor(operator, "SELECT app_adjust_invoice($1,$2,'discount',1500,'Synthetic discount')", [randomUUID(), invoice]);
+    await assert.rejects(asActor(operator, "SELECT app_adjust_invoice($1,$2,'discount',1500,'Synthetic discount')", [randomUUID(), invoice]), { code: "42501" });
+    await asActor(operator, "SELECT app_adjust_invoice_commercial($1,$2,'discount',1500,'Synthetic discount',$3)", [randomUUID(), invoice, sessionHash]);
     assert.equal(await balance(), 18500);
     const redeem = () => asActor(id("users", "maria"), "SELECT app_redeem_credit($1,$2,2500)", [randomUUID(), invoice]);
     // An imported customer holds no role until MFA is enrolled again.
@@ -262,7 +268,7 @@ describe("SQLite to PostgreSQL import", { concurrency: false }, () => {
     assert.equal(await balance(), 16000);
     const referral = id("referrals", "to-noah");
     await assert.rejects(asActor(operator, "SELECT app_reverse_referral($1,'too early')", [referral]), { code: "PT409" });
-    await asActor(operator, "SELECT app_cancel_invoice($1,'Synthetic cancellation')", [invoice]);
+    await asActor(operator, "SELECT app_cancel_invoice_commercial($1,'Synthetic cancellation',$2)", [invoice, sessionHash]);
     assert.equal(await balance(), 0);
     assert.equal(await credit(), 2500);
     await asActor(operator, "SELECT app_reverse_referral($1,'Synthetic reversal')", [referral]);
