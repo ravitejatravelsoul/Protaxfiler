@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { expect, test, type Page } from "@playwright/test";
 import { expectAccessible, expectNoSidewaysScroll } from "../support/accessibility";
 import {
-  accept, address, connectDatabase, database, enroll, invite, password, person, signIn, workflow, type Person,
+  accept, address, connectDatabase, database, enroll, invite, password, person, signIn, unlockFinancialActions, workflow, type Person,
 } from "./postgres-helpers";
 import { startApplication, stopApplication, type ApplicationServer } from "./postgres-server";
 
@@ -96,6 +96,7 @@ test("dashboards show each role its own records on every screen size", async ({ 
     await ok(preparer, "task.create", { filingId, title: "Synthetic reconciliation task", details: "" });
     await ok(preparer, "message.create", { filingId, message: "Synthetic hello from your preparer." });
     await ok(customer, "support.create", { subject: "Synthetic question", message: "Synthetic support body." });
+    await unlockFinancialActions(admin);
     await ok(admin, "invoice.create", { requestId: crypto.randomUUID(), customerId: (await userId(customer.email)).id, filingId, description: "Synthetic preparation", amountCents: 12500 });
   });
 

@@ -43,6 +43,32 @@ export async function totp(who: Person): Promise<string> {
   return String((digest.readUInt32BE(offset) & 0x7fffffff) % 1_000_000).padStart(6, "0");
 }
 
+export async function unlockFinancialActions(who: Person) {
+  const currentUrl = who.page.url();
+  const returnTo = /^https?:\/\//.test(currentUrl)
+    ? `${new URL(currentUrl).pathname}${new URL(currentUrl).search}${new URL(currentUrl).hash}` : null;
+  await who.page.goto("/billing");
+  await who.page.getByLabel("Administrator authenticator code").fill(await totp(who));
+  await who.page.getByRole("button", { name: "Verify financial action" }).click();
+  await expect(who.page.getByText("Financial actions unlocked for this session for five minutes.")).toBeVisible();
+  if (returnTo && returnTo !== "/billing") await who.page.goto(returnTo);
+}
+
+export async function configureSyntheticPaymentInstructions(who: Person, instructions: string) {
+  const currentUrl = who.page.url();
+  const returnTo = /^https?:\/\//.test(currentUrl)
+    ? `${new URL(currentUrl).pathname}${new URL(currentUrl).search}${new URL(currentUrl).hash}` : null;
+  await who.page.goto("/content");
+  await who.page.getByLabel("Administrator authenticator code").fill(await totp(who));
+  await who.page.getByRole("button", { name: "Verify financial action" }).click();
+  await expect(who.page.getByText("Company and payment settings unlocked for this session for five minutes.")).toBeVisible();
+  await who.page.getByLabel("Business display name").fill("Protaxfiler Synthetic Test");
+  await who.page.getByLabel("Approved Zelle/ACH payment instructions").fill(instructions);
+  await who.page.getByRole("button", { name: "Save company settings" }).click();
+  await expect(who.page.getByText("Company settings saved.")).toBeVisible();
+  if (returnTo && returnTo !== "/content") await who.page.goto(returnTo);
+}
+
 export async function api(who: Person, url: string, body?: unknown, method = body ? "POST" : "GET") {
   return who.page.evaluate(async (input) => {
     const response = await fetch(input.url, {

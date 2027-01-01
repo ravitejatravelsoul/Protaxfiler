@@ -2,10 +2,11 @@
 // the visible screens only. The one command-line step is the first super-administrator, which
 // has no screen by design. The database is read only to confirm what the screens reported.
 import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
 import { expectAccessible, expectNoSidewaysScroll } from "../support/accessibility";
 import {
-  accept, address, assign, confirmInformation, connectDatabase, database, enroll, invite, openTab, password, person, signIn, totp, type Person,
+  accept, address, assign, configureSyntheticPaymentInstructions, confirmInformation, connectDatabase, database, enroll, invite, openTab, password, person, signIn, totp, unlockFinancialActions, type Person,
 } from "./postgres-helpers";
 import { startApplication, stopApplication, type ApplicationServer } from "./postgres-server";
 
@@ -383,18 +384,30 @@ test("customer, preparer, reviewer and administrator complete their work on scre
     await capture(customer, "customer-support");
   });
 
-  await test.step("invoice: raised by the administrator, partly paid with a test record", async () => {
+  await test.step("invoice: customer reports a manual payment and an administrator verifies it", async () => {
+    await configureSyntheticPaymentInstructions(admin, "Synthetic acceptance-test instructions only. No transfer can be made.");
     const page = admin.page;
     await page.goto("/billing");
+    await unlockFinancialActions(admin);
     await page.getByRole("combobox", { name: /^Customer/ }).selectOption({ label: `Avery Acceptance · ${customer.email}` });
     await page.getByLabel("Service description").fill("Acceptance preparation service");
     await page.getByLabel("Service charge (USD)").fill("150.00");
     await page.getByRole("button", { name: "Create invoice" }).click();
     await shown(page, "Invoice saved.");
-    const invoice = page.getByRole("listitem", { name: "Invoice Acceptance preparation service" }).first();
-    await invoice.getByLabel("Test payment (USD)").fill("50.00");
-    await invoice.getByRole("button", { name: "Record test payment" }).click();
-    await expect(invoice).toContainText("Balance $100.00");
+    await customer.page.goto("/payments");
+    const customerInvoice = customer.page.getByRole("listitem", { name: "Invoice Acceptance preparation service" });
+    await customerInvoice.getByLabel("Method").selectOption("zelle");
+    await customerInvoice.getByLabel("Amount sent (USD)").fill("50.00");
+    await customerInvoice.getByLabel("Date sent").fill(new Date().toISOString().slice(0, 10));
+    await customerInvoice.getByLabel("Non-sensitive transaction reference").fill(`SYNTHETIC-${randomUUID()}`);
+    await customerInvoice.getByRole("button", { name: "Report external payment" }).click();
+    await shown(customer.page, "Payment report saved for staff verification. The invoice is not marked paid yet.");
+    await expect(customerInvoice).toContainText("Balance $150.00");
+    await page.goto("/billing");
+    await unlockFinancialActions(admin);
+    const pendingInvoice = page.getByRole("listitem", { name: "Invoice Acceptance preparation service" }).first();
+    await pendingInvoice.getByRole("button", { name: "Verify payment" }).click();
+    await expect(pendingInvoice).toContainText("Balance $100.00");
   });
 
   await test.step("referral: a friend registers from the shared link and the reward is approved and used", async () => {

@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import { expect, test, type Browser, type Page } from "@playwright/test";
-import { api, assign, confirmInformation, enroll, invite, openTab, password, person, signIn, totp, workflow, type Person } from "../e2e/postgres-helpers";
+import { api, assign, confirmInformation, enroll, invite, openTab, password, person, signIn, totp, unlockFinancialActions, workflow, type Person } from "../e2e/postgres-helpers";
 
 /** The installation under test. The rehearsal points this at its own, one after another. */
 export const stack = {
@@ -361,11 +361,4 @@ export async function journey(browser: Browser, options: { legacyRelease?: boole
   });
 
   return { owner, preparer, reviewer, casey, robin, filing, robinFiling, invoiceId };
-}
-
-export async function unlockFinancialActions(owner: Person) {
-  await owner.page.goto("/billing");
-  await owner.page.getByLabel("Administrator authenticator code").fill(await totp(owner));
-  await owner.page.getByRole("button", { name: "Verify financial action" }).click();
-  await expect(owner.page.getByText("Financial actions unlocked for this session for five minutes.")).toBeVisible();
 }

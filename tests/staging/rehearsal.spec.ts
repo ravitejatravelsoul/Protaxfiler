@@ -11,8 +11,8 @@ import path from "node:path";
 import tls from "node:tls";
 import { chromium, expect, test, type Browser } from "@playwright/test";
 import { directory, projects } from "../../infra/staging/rehearsal.mjs";
-import { api, password, signIn, workflow, type Person } from "../e2e/postgres-helpers";
-import { address, compose, count, emailLink, enrollCustomer, inbox, journey, latestDocument, mailFetch, openFiling, pdf, register, sql, stack, unlockFinancialActions, up, upload, userId } from "./support";
+import { api, password, signIn, unlockFinancialActions, workflow, type Person } from "../e2e/postgres-helpers";
+import { address, compose, count, emailLink, enrollCustomer, inbox, journey, latestDocument, mailFetch, openFiling, pdf, register, sql, stack, up, upload, userId } from "./support";
 
 const ports = { app: 3201, mail: 8226, https: 3444, http: 3481 };
 const base = `http://localhost:${ports.app}`;
@@ -103,8 +103,8 @@ async function documentsMatch(people: People) {
   return checked;
 }
 
-const invoice = async (people: People, description: string, amountCents = 500) => {
-  if (Number(count("SELECT max(version) FROM schema_migrations")) >= 22) await unlockFinancialActions(people.owner);
+const invoice = async (people: People, description: string, amountCents = 500, financialStepUp = true) => {
+  if (financialStepUp) await unlockFinancialActions(people.owner);
   expect((await workflow(people.owner, "invoice.create",
     { requestId: randomUUID(), customerId: userId(people.robin.email), description, amountCents })).status).toBeLessThan(300);
 };
@@ -117,7 +117,7 @@ async function switchRelease(browser: Browser, people: People, image: "local" | 
   compose(["stop", "worker"]);
   const already = await invoiceMail(people);
   await people.owner.page.goto("/admin");
-  await invoice(people, `Queued before ${label}`);
+  await invoice(people, `Queued before ${label}`, 500, image === "previous");
   const before = snapshot();
   await idle(browser);
   compose(["stop", "app", "worker", "scheduler", "monitor"]);
@@ -145,7 +145,7 @@ async function switchRelease(browser: Browser, people: People, image: "local" | 
 }
 
 /** One of everything each role does, on screen, against whatever installation is running. */
-async function everyoneWorks(people: People, label: string) {
+async function everyoneWorks(people: People, label: string, financialStepUp: boolean) {
   const { owner, preparer, reviewer, casey, robin, filing } = people;
   await casey.page.goto("/filing-review");
   await expect(casey.page.getByText("Version 1 · Review receipt recorded")).toBeVisible();
@@ -170,7 +170,7 @@ async function everyoneWorks(people: People, label: string) {
   await expect(owner.page.getByRole("list", { name: "Delivery history" })).toBeVisible();
   const before = await invoiceMail(people);
   await owner.page.goto("/admin");
-  await invoice(people, `After ${label}`);
+  await invoice(people, `After ${label}`, 500, financialStepUp);
   await expect.poll(() => invoiceMail(people), { timeout: 60_000 }).toBe(before + 1);
 }
 
@@ -208,7 +208,7 @@ test("a release, a rollback, a lost installation and HTTPS", async ({ browser })
     await switchRelease(browser, people, "local", "upgrade");
     expect(version()).toBe(26);
     expect((await readiness()).checks.migrationsCurrent).toBe(true);
-    await everyoneWorksSoFar(people, "upgrade");
+    await everyoneWorksSoFar(people, "upgrade", true);
     await expect.poll(() => sql("SELECT service FROM service_heartbeats WHERE service='application'"), { timeout: 60_000 }).toBe("application");
   });
 
@@ -218,7 +218,7 @@ test("a release, a rollback, a lost installation and HTTPS", async ({ browser })
     expect(version()).toBe(26);
     expect((await fetch(`${base}/api/health`)).status).toBe(200);
     expect((await readiness()).checks.migrationsCurrent).toBe(false);
-    await everyoneWorksSoFar(people, "rollback");
+    await everyoneWorksSoFar(people, "rollback", false);
     backup();
   });
 
@@ -305,7 +305,7 @@ test("a release, a rollback, a lost installation and HTTPS", async ({ browser })
       await expect(who.page).toHaveURL(home);
     }
     note("replacement", { documents: await documentsMatch(people) });
-    await everyoneWorks(people, "replacement");
+    await everyoneWorks(people, "replacement", true);
     await people.casey.page.goto("/dashboard");
     await people.casey.page.screenshot({ path: "docs/review/screenshots/rehearsal-restored-dashboard.png" });
     backup();
@@ -460,8 +460,8 @@ test("a release, a rollback, a lost installation and HTTPS", async ({ browser })
 });
 
 /** The part of the journey that must keep working on either release. */
-async function everyoneWorksSoFar(people: People, label: string) {
+async function everyoneWorksSoFar(people: People, label: string, financialStepUp: boolean) {
   await signIn(people.reviewer, "totp");
   await expect(people.reviewer.page).toHaveURL(/\/workspace$/);
-  await everyoneWorks(people, label);
+  await everyoneWorks(people, label, financialStepUp);
 }

@@ -4,8 +4,8 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import { expect, test, type Browser } from "@playwright/test";
 import {
-  accept, address, api, connectDatabase, database, enroll, invite, mail, password, person,
-  screenshot, signIn, workflow, type Person, openTab,
+  accept, address, api, configureSyntheticPaymentInstructions, connectDatabase, database, enroll, invite, mail, password, person,
+  screenshot, signIn, unlockFinancialActions, workflow, type Person, openTab,
 } from "./postgres-helpers";
 import { startApplication, stopApplication, testDataDirectory, type ApplicationServer } from "./postgres-server";
 
@@ -156,8 +156,9 @@ test("A: a mistaken request is cancelled and an acknowledged return is corrected
   await customer.page.screenshot({ path: screenshot("corrected-return-history"), fullPage: true });
 });
 
-test("B and D: referral reward, invoice credit, test payment, cancellation and reversal reconcile", async () => {
+test("B and D: referral reward, invoice credit, reported payment, cancellation and reversal reconcile", async () => {
   test.setTimeout(600_000);
+  await configureSyntheticPaymentInstructions(admin, "Synthetic business-test instructions only. No transfer can be made.");
   await admin.page.goto("/referral-admin");
   await admin.page.getByLabel("Campaign name").fill("Synthetic welcome");
   await admin.page.locator('input[name="rewardValue"]').fill("25.00");
@@ -185,6 +186,7 @@ test("B and D: referral reward, invoice credit, test payment, cancellation and r
 
   const invoice = async (who: Person, description: string, amountCents: number) => {
     const requestId = randomUUID();
+    await unlockFinancialActions(admin);
     await ok(admin, "invoice.create", { requestId, customerId: await userId(who), description, amountCents });
     return requestId;
   };
@@ -200,6 +202,7 @@ test("B and D: referral reward, invoice credit, test payment, cancellation and r
 
   // Admin creates an invoice and applies a discount in the UI.
   await admin.page.goto("/billing");
+  await unlockFinancialActions(admin);
   await admin.page.locator('select[name="customerId"]').selectOption(await userId(customer));
   await admin.page.locator('input[name="description"]').first().fill("Preparation service");
   await admin.page.locator('input[name="amount"]').first().fill("200.00");
@@ -220,11 +223,22 @@ test("B and D: referral reward, invoice credit, test payment, cancellation and r
   expect(await creditOf(customer)).toBe(0);
   await customer.page.screenshot({ path: screenshot("customer-invoices"), fullPage: true });
 
+  await customer.page.goto("/payments");
+  const paymentInvoice = customer.page.getByRole("listitem", { name: "Invoice Preparation service" });
+  await paymentInvoice.getByLabel("Method").selectOption("ach");
+  await paymentInvoice.getByLabel("Amount sent (USD)").fill("55.00");
+  await paymentInvoice.getByLabel("Date sent").fill(new Date().toISOString().slice(0, 10));
+  await paymentInvoice.getByLabel("Non-sensitive transaction reference").fill(`SYNTHETIC-${randomUUID()}`);
+  await paymentInvoice.getByRole("button", { name: "Report external payment" }).click();
+  await expect(customer.page.getByText("Payment report saved for staff verification. The invoice is not marked paid yet.")).toBeVisible();
+  await expect(paymentInvoice).toContainText("Balance $155.00");
+
   await admin.page.goto("/billing");
-  await adminInvoice.getByLabel("Test payment (USD)").fill("55.00");
-  await adminInvoice.getByRole("button", { name: "Record test payment" }).click();
-  await expect(adminInvoice).toContainText("Balance $100.00");
-  await expect(adminInvoice).toContainText("partially paid");
+  await unlockFinancialActions(admin);
+  const pendingPaymentInvoice = admin.page.getByRole("listitem", { name: "Invoice Preparation service" }).first();
+  await pendingPaymentInvoice.getByRole("button", { name: "Verify payment" }).click();
+  await expect(pendingPaymentInvoice).toContainText("Balance $100.00");
+  await expect(pendingPaymentInvoice).toContainText("partially paid");
   await admin.page.screenshot({ path: screenshot("billing-admin"), fullPage: true });
 
   const invoiceId = (await rows<{ id: string }>("SELECT id FROM invoices WHERE customer_id=$1 AND description='Preparation service'", [await userId(customer)]))[0].id;
@@ -238,9 +252,11 @@ test("B and D: referral reward, invoice credit, test payment, cancellation and r
   const balance = () => sum("SELECT sum(amount_cents) AS total FROM invoice_entries WHERE invoice_id=$1", [invoiceId]);
   expect(await balance()).toBe(9000);
 
-  await adminInvoice.getByLabel("Cancellation reason").fill("Synthetic correction of the invoice.");
-  await adminInvoice.getByRole("button", { name: "Cancel invoice" }).click();
-  await expect(adminInvoice).toContainText("Balance $0.00");
+  await unlockFinancialActions(admin);
+  const currentInvoice = admin.page.getByRole("listitem", { name: "Invoice Preparation service" }).first();
+  await currentInvoice.getByLabel("Cancellation reason").fill("Synthetic correction of the invoice.");
+  await currentInvoice.getByRole("button", { name: "Cancel invoice" }).click();
+  await expect(currentInvoice).toContainText("Balance $0.00");
   expect(await balance()).toBe(0);
   expect(await creditOf(customer)).toBe(2500);
 
@@ -250,7 +266,10 @@ test("B and D: referral reward, invoice credit, test payment, cancellation and r
   expect(results.map((item) => item.status).sort()).toEqual([200, 409]);
   expect(await creditOf(customer)).toBe(0);
   expect((await workflow(admin, "referral.reverse", { id: referralId, reason: "too early" })).status).toBe(409);
-  for (const id of targets) await ok(admin, "invoice.cancel", { invoiceId: id, reason: "Synthetic cleanup" });
+  for (const id of targets) {
+    await unlockFinancialActions(admin);
+    await ok(admin, "invoice.cancel", { invoiceId: id, reason: "Synthetic cleanup" });
+  }
   await ok(admin, "referral.reverse", { id: referralId, reason: "Synthetic reversal" });
   expect(await creditOf(customer)).toBe(0);
   expect(await sum("SELECT sum(e.amount_cents) AS total FROM invoice_entries e JOIN invoices i ON i.id=e.invoice_id WHERE i.customer_id=$1", [await userId(customer)])).toBe(0);
@@ -380,6 +399,7 @@ test("E: notifications, preferences, reports, audit, directories and published c
   await expect(customer.page.getByRole("checkbox", { name: "billing updates" })).not.toBeChecked();
   await expect(customer.page.getByText("Notification preference saved.")).toBeVisible();
   const requestId = randomUUID();
+  await unlockFinancialActions(admin);
   await ok(admin, "invoice.create", { requestId, customerId: await userId(customer), description: "Muted invoice", amountCents: 1500 });
   expect(await unread()).toBe(0);
   await ok(customer, "notification.preferences", { category: "billing", enabled: true });
@@ -419,7 +439,8 @@ test("E: notifications, preferences, reports, audit, directories and published c
   await expect(admin.page.getByText("Draft saved; it is not public.")).toBeVisible();
   const visitor = await newPerson(browser, "readerbiz");
   await visitor.page.goto("/faq");
-  await expect(visitor.page.getByText("Does this calculate my refund?")).toBeVisible();
+  await expect(visitor.page.getByRole("heading", { name: "Frequently asked questions" })).toBeVisible();
+  await expect(visitor.page.getByText("Does this calculate my refund?")).toHaveCount(0);
   await expect(visitor.page.getByText(question)).toHaveCount(0);
   const itemId = (await rows<{ id: string }>("SELECT id FROM content_items WHERE title=$1", [question]))[0].id;
   const publish = (published: boolean) => ok(admin, "content.save", { id: itemId, kind: "faq", title: question, body: "Synthetic published answer.", position: 900, published });
