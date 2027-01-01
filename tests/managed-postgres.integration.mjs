@@ -82,7 +82,7 @@ try {
   await migrator.connect();
   try {
     const latest = await migrator.query("SELECT max(version)::int AS version FROM schema_migrations");
-    assert.equal(latest.rows[0]?.version, 20, migrated.stdout);
+    assert.equal(latest.rows[0]?.version, 26, migrated.stdout);
     const flags = await migrator.query("SELECT rolname,rolsuper,rolbypassrls FROM pg_roles WHERE rolname=ANY($1)", [roles]);
     assert.equal(flags.rowCount, roles.length);
     assert.ok(flags.rows.every((role) => !role.rolsuper && !role.rolbypassrls));

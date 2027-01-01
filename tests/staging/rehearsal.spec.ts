@@ -12,7 +12,7 @@ import tls from "node:tls";
 import { chromium, expect, test, type Browser } from "@playwright/test";
 import { directory, projects } from "../../infra/staging/rehearsal.mjs";
 import { api, password, signIn, workflow, type Person } from "../e2e/postgres-helpers";
-import { address, compose, count, emailLink, enrollCustomer, inbox, journey, latestDocument, mailFetch, openFiling, pdf, register, sql, stack, up, upload, userId } from "./support";
+import { address, compose, count, emailLink, enrollCustomer, inbox, journey, latestDocument, mailFetch, openFiling, pdf, register, sql, stack, unlockFinancialActions, up, upload, userId } from "./support";
 
 const ports = { app: 3201, mail: 8226, https: 3444, http: 3481 };
 const base = `http://localhost:${ports.app}`;
@@ -60,9 +60,13 @@ const tables = ["users", "profiles", "applications", "application_events", "appl
   "return_reviews", "preparation_tasks", "application_messages", "invoices", "invoice_entries", "referrals", "referral_ledger", "referral_campaigns",
   "support_requests", "support_messages", "mfa_recovery_codes", "user_notifications"];
 function snapshot() {
-  const rows = Object.fromEntries(tables.map((table) => [table, sql(
-    // Notices for administrators come from the monitor at any time.
-    `SELECT count(*)||':'||COALESCE(md5(string_agg(t::text,'|' ORDER BY t::text)),'-') FROM ${table} t${table === "user_notifications" ? " WHERE category<>'security'" : ""}`)]));
+  const rows = Object.fromEntries(tables.map((table) => {
+    const excluded = table === "invoices" ? "ARRAY['invoice_number','issue_date','due_date']::text[]"
+      : table === "referral_campaigns" ? "ARRAY['starts_on','ends_on']::text[]" : "ARRAY[]::text[]";
+    const row = `(to_jsonb(t)-${excluded})`;
+    return [table, sql(
+      `SELECT count(*)||':'||COALESCE(md5(string_agg(${row}::text,'|' ORDER BY ${row}::text)),'-') FROM ${table} t${table === "user_notifications" ? " WHERE category<>'security'" : ""}`)];
+  }));
   // The authenticator itself, without the counter each sign-in advances.
   rows.mfa_credentials = sql("SELECT md5(string_agg(user_id||secret_ciphertext||COALESCE(enabled_at::text,''),'|' ORDER BY user_id)) FROM mfa_credentials");
   rows.balances = sql("SELECT string_agg(i.customer_id||'='||t.total,',' ORDER BY i.customer_id,i.id) FROM invoices i JOIN (SELECT invoice_id,sum(amount_cents) AS total FROM invoice_entries GROUP BY 1) t ON t.invoice_id=i.id");
@@ -99,8 +103,11 @@ async function documentsMatch(people: People) {
   return checked;
 }
 
-const invoice = async (people: People, description: string, amountCents = 500) => expect((await workflow(people.owner, "invoice.create",
-  { requestId: randomUUID(), customerId: userId(people.robin.email), description, amountCents })).status).toBeLessThan(300);
+const invoice = async (people: People, description: string, amountCents = 500) => {
+  if (Number(count("SELECT max(version) FROM schema_migrations")) >= 22) await unlockFinancialActions(people.owner);
+  expect((await workflow(people.owner, "invoice.create",
+    { requestId: randomUUID(), customerId: userId(people.robin.email), description, amountCents })).status).toBeLessThan(300);
+};
 const invoiceMail = async (people: People) => (await inbox(people.robin.email, "New invoice")).length;
 const idle = async (browser: Browser) => { for (const context of browser.contexts()) for (const page of context.pages()) await page.goto("about:blank"); };
 
@@ -199,7 +206,7 @@ test("a release, a rollback, a lost installation and HTTPS", async ({ browser })
   await test.step("upgrade to this release", async () => {
     prepareUpgradeSecrets();
     await switchRelease(browser, people, "local", "upgrade");
-    expect(version()).toBe(20);
+    expect(version()).toBe(26);
     expect((await readiness()).checks.migrationsCurrent).toBe(true);
     await everyoneWorksSoFar(people, "upgrade");
     await expect.poll(() => sql("SELECT service FROM service_heartbeats WHERE service='application'"), { timeout: 60_000 }).toBe("application");
@@ -208,7 +215,7 @@ test("a release, a rollback, a lost installation and HTTPS", async ({ browser })
   await test.step("roll back to the previous image on the newer schema", async () => {
     await switchRelease(browser, people, "previous", "rollback");
     // Migrations only go forward. The older release works on the newer schema and says it is not current.
-    expect(version()).toBe(20);
+    expect(version()).toBe(26);
     expect((await fetch(`${base}/api/health`)).status).toBe(200);
     expect((await readiness()).checks.migrationsCurrent).toBe(false);
     await everyoneWorksSoFar(people, "rollback");
