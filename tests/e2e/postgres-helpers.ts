@@ -1,4 +1,4 @@
-import { createHmac } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { expect, type Browser, type Page } from "@playwright/test";
 import pg from "pg";
@@ -7,6 +7,8 @@ export const password = "Synthetic-Postgres-Password-2026!";
 const run = `${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
 export const address = (name: string) => `${name}-${run}@synthetic.protaxfiler.test`;
 export const screenshot = (name: string) => `docs/review/screenshots/postgres-${name}.png`;
+export const syntheticPaymentReference = () => `SYNTHETIC-${randomUUID().replace(/-/g, "").replace(/[0-9a-f]/gi,
+  (digit) => String.fromCharCode(65 + Number.parseInt(digit, 16)))}`;
 
 export type Person = { email: string; password: string; page: Page; secret: string; recoveryCodes: string[]; lastStep: number };
 

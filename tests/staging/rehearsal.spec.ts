@@ -296,7 +296,7 @@ test("a release, a rollback, a lost installation and HTTPS", async ({ browser })
       "--data-dir", dataDirectory, "--target-database", stack.database, ...extra]);
     const output = restore("/var/ptf/data/restored");
     const report = JSON.parse(output.slice(output.indexOf("{")));
-    expect(report).toMatchObject({ result: "restored", migrationVersion: 20, reconciliation: { differences: 0 } });
+    expect(report).toMatchObject({ result: "restored", migrationVersion: 26, reconciliation: { differences: 0 } });
 
     const key = recovery(["node", "-e", "process.stdout.write(require('fs').readFileSync('/var/ptf/data/restored/mfa.encryption-key').toString('base64url'))"]).trim();
     expect(configure(["--activate"], key)).not.toContain(key);
