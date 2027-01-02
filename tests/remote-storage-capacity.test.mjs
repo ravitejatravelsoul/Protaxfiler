@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
 import { test } from "node:test";
 import { s3Destination } from "../scripts/operations/destination.mjs";
 
@@ -16,4 +17,48 @@ test("remote backup inventory reports near-limit and full conditions", async () 
   const full = s3Destination({ bucket: "synthetic-backups", prefix: "staging", env, client, maxBytes: 80, warnPercent: 75 });
   assert.deepEqual(await full.capacity(), { usedBytes: 80, blocked: ["remote backup storage limit is reached"], warnings: [] });
   assert.throws(() => s3Destination({ bucket: "synthetic-backups", env, client, maxBytes: 0 }), /storage limit is invalid/);
+});
+
+test("independent S3-compatible destinations use their own endpoint and credentials", async () => {
+  const listen = async () => {
+    const requests = [];
+    const server = createServer((request, response) => {
+      requests.push(request.headers.authorization ?? "");
+      response.writeHead(200, { "Content-Type": "application/xml" });
+      response.end('<?xml version="1.0"?><ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Name>backups</Name><Prefix></Prefix><KeyCount>0</KeyCount><MaxKeys>1000</MaxKeys><IsTruncated>false</IsTruncated></ListBucketResult>');
+    });
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    return {
+      endpoint: `http://127.0.0.1:${address.port}`,
+      requests,
+      close: () => new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve())),
+    };
+  };
+  const r2 = await listen();
+  const b2 = await listen();
+  try {
+    const r2Env = {
+      PROTAXFILER_ENV: "test",
+      BACKUP_S3_ENDPOINT: r2.endpoint,
+      BACKUP_S3_ACCESS_KEY_ID: "synthetic-r2-key",
+      BACKUP_S3_SECRET_ACCESS_KEY: "synthetic-r2-secret",
+    };
+    const b2Env = {
+      PROTAXFILER_ENV: "test",
+      BACKUP_B2_ENDPOINT: b2.endpoint,
+      BACKUP_B2_REGION: "us-east-004",
+      BACKUP_B2_ACCESS_KEY_ID: "synthetic-b2-key",
+      BACKUP_B2_SECRET_ACCESS_KEY: "synthetic-b2-secret",
+    };
+    const r2Destination = s3Destination({ bucket: "r2-backups", env: r2Env, maxBytes: 100 });
+    const b2Destination = s3Destination({ bucket: "b2-backups", env: b2Env, envPrefix: "BACKUP_B2", maxBytes: 100 });
+    await Promise.all([r2Destination.capacity(), b2Destination.capacity()]);
+    assert.equal(r2.requests.length, 1);
+    assert.equal(b2.requests.length, 1);
+    assert.match(r2.requests[0], /Credential=synthetic-r2-key\//);
+    assert.match(b2.requests[0], /Credential=synthetic-b2-key\//);
+  } finally {
+    await Promise.all([r2.close(), b2.close()]);
+  }
 });

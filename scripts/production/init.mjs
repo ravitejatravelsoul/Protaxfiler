@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { randomUUID, scryptSync, randomBytes } from "node:crypto";
 import pg from "pg";
 import { assertDatabaseLogin, databaseMode, postgresClientConfig } from "../../lib/postgres-config.mjs";
-import { freshDataFindings, publicTableCounts, seededPublicContent } from "../../lib/production/zero-demo-audit.mjs";
+import { bootstrapAdminProblems, freshDataFindings, publicTableCounts, seededPublicContent } from "../../lib/production/zero-demo-audit.mjs";
 
 async function assertOnlyMigrationContent(client, counts) {
   if (!counts.some(({ table }) => table === "content_items")) return;
@@ -48,11 +48,8 @@ if (env.STAGING_ALLOWED_EMAILS || env.PROTAXFILER_FAULT_DIR) {
 const email = env.BOOTSTRAP_ADMIN_EMAIL.trim().toLowerCase();
 const name = env.BOOTSTRAP_ADMIN_NAME.trim();
 const password = env.BOOTSTRAP_ADMIN_PASSWORD;
-if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) || /@(example\.(com|org|net)|protaxfiler\.test|test|invalid)$/i.test(email)) {
-  throw new Error("BOOTSTRAP_ADMIN_EMAIL must be a real, owner-authorized address, not a reserved test address.");
-}
-if (name.length < 2 || name.length > 160) throw new Error("BOOTSTRAP_ADMIN_NAME must be the authorized administrator's name.");
-if (password.length < 20) throw new Error("BOOTSTRAP_ADMIN_PASSWORD must contain at least 20 characters.");
+const identityProblems = bootstrapAdminProblems({ email, name, password });
+if (identityProblems.length) throw new Error(identityProblems.join(" "));
 assertDatabaseLogin(env.DATABASE_MIGRATION_URL, "migration", env);
 assertDatabaseLogin(env.DATABASE_BACKUP_URL, "backup", env);
 

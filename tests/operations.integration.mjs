@@ -182,13 +182,69 @@ describe("scheduled backups", { timeout: 600_000 }, () => {
     assert.equal(lines(once(file))[0].outcome, "not-due");
   });
 
+  test("an optional second S3-compatible copy is confirmed and restorable", async () => {
+    assert.ok(env.S3_BACKUP_TEST_BUCKET && env.BACKUP_S3_ACCESS_KEY_ID && env.BACKUP_S3_SECRET_ACCESS_KEY,
+      "Run storage:configure, storage:up and storage:init to test the isolated remote backup bucket.");
+    const prefix = `operations-b2-${target.run}`;
+    const file = schedule("additional-b2", {
+      additionalS3: { bucket: env.S3_BACKUP_TEST_BUCKET, prefix },
+    });
+    const b2Environment = {
+      PROTAXFILER_ENV: "test",
+      BACKUP_B2_BUCKET: env.S3_BACKUP_TEST_BUCKET,
+      BACKUP_B2_PREFIX: prefix,
+      BACKUP_B2_ENDPOINT: env.BACKUP_S3_ENDPOINT,
+      BACKUP_B2_REGION: env.BACKUP_S3_REGION,
+      BACKUP_B2_ACCESS_KEY_ID: env.BACKUP_S3_ACCESS_KEY_ID,
+      BACKUP_B2_SECRET_ACCESS_KEY: env.BACKUP_S3_SECRET_ACCESS_KEY,
+    };
+    const remoteEnv = environment(b2Environment);
+    const s3 = new S3Client({
+      endpoint: remoteEnv.BACKUP_B2_ENDPOINT, region: remoteEnv.BACKUP_B2_REGION, forcePathStyle: true,
+      credentials: { accessKeyId: remoteEnv.BACKUP_B2_ACCESS_KEY_ID, secretAccessKey: remoteEnv.BACKUP_B2_SECRET_ACCESS_KEY },
+    });
+    let name;
+    try {
+      const result = once(file, ["--force"], b2Environment);
+      assert.equal(result.status, 0, result.stderr + result.stdout);
+      const [run] = lines(result);
+      assert.equal(run.outcome, "succeeded");
+      assert.equal(run.secondary, "verified");
+      name = path.basename(run.backup);
+      const [job] = (await jobs()).slice(-1);
+      assert.equal(job.status, "succeeded");
+      assert.equal(job.secondary_status, "verified");
+
+      const remote = s3Destination({
+        bucket: env.S3_BACKUP_TEST_BUCKET, prefix, env: remoteEnv, envPrefix: "BACKUP_B2",
+      });
+      const downloaded = await remote.restore(name, at("b2-restored-backup"));
+      const verified = command("backup", ["verify", "--backup", downloaded, "--keyring", keyring]);
+      assert.equal(verified.status, 0, verified.stderr);
+    } finally {
+      if (name) {
+        const remaining = await s3.send(new ListObjectsV2Command({
+          Bucket: env.S3_BACKUP_TEST_BUCKET, Prefix: `${prefix}/${name}/`,
+        }));
+        if (remaining.Contents?.length) {
+          await s3.send(new DeleteObjectsCommand({
+            Bucket: env.S3_BACKUP_TEST_BUCKET,
+            Delete: { Objects: remaining.Contents.map((item) => ({ Key: item.Key })), Quiet: true },
+          }));
+        }
+      }
+      s3.destroy();
+    }
+  });
+
   test("two jobs never overlap", async () => {
     const holder = new pg.Client({ connectionString: target.env.DATABASE_TEST_MIGRATION_URL });
     await holder.connect();
     await holder.query("SELECT pg_advisory_lock(hashtext('protaxfiler-backup'))");
     try {
+      const before = (await jobs()).length;
       assert.equal(lines(once(schedule("main"), ["--force"]))[0].outcome, "already-running");
-      assert.equal((await jobs()).length, 1);
+      assert.equal((await jobs()).length, before, "a locked attempt must not create another job");
     } finally {
       await holder.end();
     }

@@ -12,7 +12,7 @@ import tls from "node:tls";
 import { chromium, expect, test, type Browser } from "@playwright/test";
 import { directory, projects } from "../../infra/staging/rehearsal.mjs";
 import { api, password, signIn, unlockFinancialActions, workflow, type Person } from "../e2e/postgres-helpers";
-import { address, compose, count, emailLink, enrollCustomer, inbox, journey, latestDocument, mailFetch, openFiling, pdf, register, sql, stack, up, upload, userId } from "./support";
+import { address, compose, count, emailLink, enrollCustomer, fetchHealth, inbox, journey, latestDocument, mailFetch, openFiling, pdf, register, sql, stack, up, upload, userId } from "./support";
 
 const ports = { app: 3201, mail: 8226, https: 3444, http: 3481 };
 const base = `http://localhost:${ports.app}`;
@@ -78,7 +78,7 @@ const latestMigrationVersion = Math.max(...fs.readdirSync("postgres/migrations")
   .filter((file) => /^\d{4}_[a-z0-9_]+\.sql$/i.test(file))
   .map((file) => Number(file.slice(0, 4))));
 const release = () => compose(["ps", "-a", "--format", "{{.Service}} {{.Image}}"]).split("\n").filter(Boolean).map((line) => line.split(" "));
-const readiness = async () => (await (await fetch(`${stack.base}/api/health?readiness=1`)).json()) as { status: string; checks: Record<string, boolean> };
+const readiness = async () => (await (await fetchHealth(base)).json()) as { status: string; checks: Record<string, boolean> };
 const node = (service: string, code: string, ...args: string[]) => compose(["exec", "-T", service, "node", "-e", code, ...args]).trim();
 const backup = () => {
   const lines = compose(["exec", "-T", "scheduler", "node", "scripts/backup-scheduler.mjs", "once", "--force", "--config", schedule]).trim().split("\n").map((line) => JSON.parse(line));
@@ -241,7 +241,7 @@ test("a release, a rollback, a lost installation and HTTPS", async ({ browser })
     await switchRelease(browser, people, "previous", "rollback");
     // Migrations only go forward. The older release works on the newer schema and says it is not current.
     expect(version()).toBe(latestMigrationVersion);
-    expect((await fetch(`${base}/api/health`)).status).toBe(200);
+    expect((await fetchHealth(base, false)).status).toBe(200);
     expect((await readiness()).checks.migrationsCurrent).toBe(false);
     await everyoneWorksSoFar(people, "rollback", false);
     backup();

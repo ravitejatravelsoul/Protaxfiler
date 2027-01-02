@@ -28,6 +28,13 @@ const store = createDocumentStore(storageEnv, "");
 const findings = [];
 const quote = (name) => `"${name.replaceAll('"', '""')}"`;
 const markers = [
+  "demo",
+  "synthetic",
+  "fixture",
+  "sample",
+  "test-customer",
+  "test-payment",
+  "test-transaction",
   "customer-demo",
   "preparer-demo",
   "reviewer-demo",
@@ -75,7 +82,7 @@ try {
     const result = await client.query(
       `SELECT count(*)::text AS count FROM public.${quote(table)}
        WHERE lower(${quote(column)}) ~ $1`,
-      ["@(example\\.(com|org|net)|protaxfiler\\.test|test|invalid)$"]
+      ["(^|[.+_-])(demo|test|testing|sample|synthetic|fixture|fake|dummy|example)([.+_-]|@)|@(example\\.(com|org|net)|protaxfiler\\.test|test|invalid|localhost)$"]
     );
     const count = Number(result.rows[0]?.count ?? 0);
     if (count) findings.push({ table, kind: "reserved test email address", count });

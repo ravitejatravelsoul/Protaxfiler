@@ -7,7 +7,7 @@
   "retryDelaySeconds": 30,
   "outputDirectory": "/var/ptf/backups",
   "secondaryS3": {
-    "bucket": "ptf-staging-backups",
+    "bucket": "protaxfiler-staging-backups",
     "prefix": "protaxfiler/staging"
   },
   "stateDirectory": "/var/ptf/state",

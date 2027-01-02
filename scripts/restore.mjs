@@ -3,6 +3,7 @@
 //   node --env-file=.env.local scripts/restore.mjs --backup <dir> --key-file <file>
 //     --key-bundle <file> --recovery-key-file <file> --data-dir <new directory>
 //     [--target-database protaxfiler_restore] [--reset-target] [--record-database <name>] [--test]
+//   node --env-file=recovery.env scripts/restore.mjs --remote-provider b2 --remote-backup <backup-name>
 //
 // The target database name must start with protaxfiler_restore, and documents go only to the
 // restore buckets, with an identity that cannot reach any other bucket. The whole backup is
@@ -30,8 +31,14 @@ function restoreStorage() {
   const env = process.env;
   const names = ["S3_RESTORE_ACCESS_KEY_ID", "S3_RESTORE_SECRET_ACCESS_KEY", "S3_RESTORE_QUARANTINE_BUCKET", "S3_RESTORE_DOCUMENT_BUCKET"];
   if (names.some((name) => !env[name])) throw new RecoveryError("Restore storage is not configured. Run storage:configure and storage:init.");
-  const others = [env.S3_QUARANTINE_BUCKET, env.S3_DOCUMENT_BUCKET, env.S3_TEST_QUARANTINE_BUCKET, env.S3_TEST_DOCUMENT_BUCKET];
-  if ([env.S3_RESTORE_QUARANTINE_BUCKET, env.S3_RESTORE_DOCUMENT_BUCKET].some((bucket) => others.includes(bucket))) {
+  const restoreBuckets = [env.S3_RESTORE_QUARANTINE_BUCKET, env.S3_RESTORE_DOCUMENT_BUCKET];
+  const otherBuckets = [
+    env.S3_QUARANTINE_BUCKET, env.S3_DOCUMENT_BUCKET, env.S3_TEST_QUARANTINE_BUCKET,
+    env.S3_TEST_DOCUMENT_BUCKET, env.S3_BACKUP_TEST_BUCKET, env.BACKUP_S3_BUCKET, env.BACKUP_B2_BUCKET,
+  ].filter(Boolean);
+  if (restoreBuckets.some((bucket) => !/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(bucket))
+    || new Set(restoreBuckets).size !== restoreBuckets.length
+    || restoreBuckets.some((bucket) => otherBuckets.includes(bucket))) {
     throw new RecoveryError("Restore buckets must be different from every other bucket.");
   }
   return createDocumentStore({
@@ -217,12 +224,16 @@ let temporaryBackupDirectory;
 try {
   let backupOverride;
   if (remoteBackup) {
-    const bucket = argument("remote-bucket") ?? process.env.BACKUP_S3_BUCKET;
-    if (!bucket) throw new RecoveryError("Set BACKUP_S3_BUCKET or pass --remote-bucket with --remote-backup.");
+    const provider = argument("remote-provider") ?? "s3";
+    if (!["s3", "b2"].includes(provider)) throw new RecoveryError("--remote-provider must be s3 or b2.");
+    const envPrefix = provider === "b2" ? "BACKUP_B2" : "BACKUP_S3";
+    const bucket = argument("remote-bucket") ?? process.env[`${envPrefix}_BUCKET`];
+    if (!bucket) throw new RecoveryError(`Set ${envPrefix}_BUCKET or pass --remote-bucket with --remote-backup.`);
     temporaryBackupDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "protaxfiler-remote-restore-"));
     backupOverride = await s3Destination({
       bucket,
-      prefix: argument("remote-prefix") ?? process.env.BACKUP_S3_PREFIX,
+      prefix: argument("remote-prefix") ?? process.env[`${envPrefix}_PREFIX`],
+      envPrefix,
     }).restore(remoteBackup, path.join(temporaryBackupDirectory, "backup"));
   }
   const report = await restore(backupOverride);

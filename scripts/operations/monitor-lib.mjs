@@ -45,11 +45,16 @@ function missingConfiguration(env, config) {
   try { applicationMfaKey(env); } catch { missing.push("MFA encryption key"); }
   try { loadKeys({ keyring: config.keyring }); } catch { missing.push("readable backup keyring"); }
   if (config.secondaryS3) {
-    for (const name of ["BACKUP_S3_ENDPOINT", "BACKUP_S3_ACCESS_KEY_ID", "BACKUP_S3_SECRET_ACCESS_KEY"]) {
+    for (const name of ["BACKUP_S3_BUCKET", "BACKUP_S3_ENDPOINT", "BACKUP_S3_ACCESS_KEY_ID", "BACKUP_S3_SECRET_ACCESS_KEY"]) {
       if (!env[name]) missing.push(name);
     }
-  } else if (!config.secondaryDirectory) {
+  } else if (!config.secondaryDirectory && !config.additionalS3) {
     missing.push("secondary backup destination");
+  }
+  if (config.additionalS3) {
+    for (const name of ["BACKUP_B2_BUCKET", "BACKUP_B2_ENDPOINT", "BACKUP_B2_ACCESS_KEY_ID", "BACKUP_B2_SECRET_ACCESS_KEY"]) {
+      if (!env[name]) missing.push(name);
+    }
   }
   return missing;
 }
@@ -124,36 +129,45 @@ async function observe(env, config, client) {
   const room = [config.outputDirectory, config.secondaryDirectory].filter(Boolean).map((directory) => capacity(directory, config));
   const problems = [...new Set(room.flatMap((item) => [...item.blocked, ...item.warnings]))];
   set("backup-storage-low", problems.length > 0, `${problems.join("; ")}.`);
-  if (config.secondaryS3 && config.maxRemoteBackupBytes !== null) {
-    try {
-      const remote = s3Destination({
-        bucket: config.secondaryS3.bucket,
-        prefix: config.secondaryS3.prefix,
-        maxBytes: config.maxRemoteBackupBytes,
-        warnPercent: config.warnPercent,
-        env,
-      });
-      const cache = readState(config.stateDirectory, "remote-backup-capacity.json", null);
-      const cacheAge = cache?.checkedAt ? Date.now() - Date.parse(cache.checkedAt) : Infinity;
-      let status;
-      if (Number.isFinite(cacheAge) && cacheAge >= 0 && cacheAge < 15 * 60_000
-        && Number.isSafeInteger(cache.usedBytes) && Array.isArray(cache.blocked) && Array.isArray(cache.warnings)) {
-        status = cache;
-      } else {
-        status = await remote.capacity();
-        if (!Number.isSafeInteger(status.usedBytes)) throw new Error("Remote backup capacity is invalid.");
-        writeState(config.stateDirectory, "remote-backup-capacity.json", {
-          checkedAt: new Date().toISOString(),
-          usedBytes: status.usedBytes,
-          blocked: status.blocked,
-          warnings: status.warnings,
+  const remoteBackups = [
+    ...(config.secondaryS3 ? [{ id: "s3", destination: config.secondaryS3, envPrefix: "BACKUP_S3" }] : []),
+    ...(config.additionalS3 ? [{ id: "b2", destination: config.additionalS3, envPrefix: "BACKUP_B2" }] : []),
+  ];
+  if (remoteBackups.length && config.maxRemoteBackupBytes !== null) {
+    const issues = [];
+    for (const remoteConfig of remoteBackups) {
+      try {
+        const remote = s3Destination({
+          bucket: remoteConfig.destination.bucket,
+          prefix: remoteConfig.destination.prefix,
+          maxBytes: config.maxRemoteBackupBytes,
+          warnPercent: config.warnPercent,
+          env,
+          envPrefix: remoteConfig.envPrefix,
         });
+        const cacheFile = remoteConfig.id === "s3" ? "remote-backup-capacity.json" : "remote-backup-capacity-b2.json";
+        const cache = readState(config.stateDirectory, cacheFile, null);
+        const cacheAge = cache?.checkedAt ? Date.now() - Date.parse(cache.checkedAt) : Infinity;
+        let status;
+        if (Number.isFinite(cacheAge) && cacheAge >= 0 && cacheAge < 15 * 60_000
+          && Number.isSafeInteger(cache.usedBytes) && Array.isArray(cache.blocked) && Array.isArray(cache.warnings)) {
+          status = cache;
+        } else {
+          status = await remote.capacity();
+          if (!Number.isSafeInteger(status.usedBytes)) throw new Error("Remote backup capacity is invalid.");
+          writeState(config.stateDirectory, cacheFile, {
+            checkedAt: new Date().toISOString(),
+            usedBytes: status.usedBytes,
+            blocked: status.blocked,
+            warnings: status.warnings,
+          });
+        }
+        issues.push(...status.blocked, ...status.warnings);
+      } catch {
+        issues.push("remote backup capacity could not be measured");
       }
-      const issues = [...status.blocked, ...status.warnings];
-      set("remote-backup-storage-low", issues.length > 0, `${issues.join("; ")}.`);
-    } catch {
-      set("remote-backup-storage-low", true, "Remote backup capacity could not be measured.");
     }
+    set("remote-backup-storage-low", issues.length > 0, `${[...new Set(issues)].join("; ")}.`);
   }
 
   if (!client) return found;

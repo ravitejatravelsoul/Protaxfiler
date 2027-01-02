@@ -94,7 +94,9 @@ services:
       dockerfile: infra/staging/Dockerfile
     restart: "no"
     command: ["node", "infra/staging/init.mjs"]
-    env_file: ${PTF_SECRETS_DIR:-./secrets}/init.env
+    env_file:
+      - ${PTF_SECRETS_DIR:-./secrets}/storage.env
+      - ${PTF_SECRETS_DIR:-./secrets}/init.env
     mem_limit: 768m
     cpus: 0.30
     pids_limit: 120
@@ -109,7 +111,9 @@ services:
       context: ../..
       dockerfile: infra/staging/Dockerfile
     command: ["node_modules/.bin/next", "start", "--hostname", "0.0.0.0", "--port", "3000"]
-    env_file: ${PTF_SECRETS_DIR:-./secrets}/app.env
+    env_file:
+      - ${PTF_SECRETS_DIR:-./secrets}/storage.env
+      - ${PTF_SECRETS_DIR:-./secrets}/app.env
     mem_limit: 1536m
     cpus: 0.45
     pids_limit: 180
@@ -147,7 +151,9 @@ services:
     <<: *operations
     command: ["node", "scripts/supervise.mjs", "--heartbeat", "/var/ptf/run/heartbeat", "--stale-seconds", "60", "--",
       "scripts/backup-scheduler.mjs", "run", "--config", "/app/infra/oci/schedule.json", "--tick-seconds", "60", "--no-monitor"]
-    env_file: ${PTF_SECRETS_DIR:-./secrets}/operations.env
+    env_file:
+      - ${PTF_SECRETS_DIR:-./secrets}/storage.env
+      - ${PTF_SECRETS_DIR:-./secrets}/operations.env
     networks: [database, egress]
     volumes: &operations-volumes
       - backups:/var/ptf/backups
@@ -161,7 +167,9 @@ services:
     <<: *operations
     command: ["node", "scripts/supervise.mjs", "--heartbeat", "/var/ptf/run/heartbeat", "--stale-seconds", "60", "--",
       "scripts/monitor.mjs", "--config", "/app/infra/oci/schedule.json", "--tick-seconds", "10"]
-    env_file: ${PTF_SECRETS_DIR:-./secrets}/operations.env
+    env_file:
+      - ${PTF_SECRETS_DIR:-./secrets}/storage.env
+      - ${PTF_SECRETS_DIR:-./secrets}/operations.env
     environment:
       PROTAXFILER_EXPECT_SERVICES: application,worker,scheduler
       PROTAXFILER_APP_HEALTH_URL: http://app:3000/api/health
@@ -190,7 +198,9 @@ services:
     <<: *operations
     restart: "no"
     profiles: [recovery]
-    env_file: ${PTF_SECRETS_DIR:-./secrets}/recovery.env
+    env_file:
+      - ${PTF_SECRETS_DIR:-./secrets}/storage.env
+      - ${PTF_SECRETS_DIR:-./secrets}/recovery.env
     networks: [database, egress]
     volumes:
       - backups:/var/ptf/backups

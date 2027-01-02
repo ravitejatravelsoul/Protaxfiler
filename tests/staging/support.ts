@@ -16,6 +16,9 @@ export const stack = {
   database: "protaxfiler",
   env: {} as Record<string, string>,
 };
+/** Health probes can follow long-running container operations; do not reuse a stale keep-alive socket. */
+export const fetchHealth = (base = stack.base, readiness = true) =>
+  fetch(`${base}/api/health${readiness ? "?readiness=1" : ""}`, { headers: { connection: "close" } });
 export const run = `${Date.now()}`.slice(-7);
 export const address = (name: string) => `${name}@synthetic.protaxfiler.test`;
 export const shot = (name: string) => `docs/review/screenshots/staging-${name}.png`;

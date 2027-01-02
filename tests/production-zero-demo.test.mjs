@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { freshDataFindings, publicTableCounts, seededPublicContent } from "../lib/production/zero-demo-audit.mjs";
+import { bootstrapAdminProblems, freshDataFindings, publicTableCounts, seededPublicContent } from "../lib/production/zero-demo-audit.mjs";
 
 test("fresh-production audit allows only migration and operational metadata rows", () => {
   assert.deepEqual(freshDataFindings([
@@ -18,7 +18,43 @@ test("fresh-production audit allows only migration and operational metadata rows
     { table: "support_requests", count: 1 },
     { table: "unrecognized_future_table", count: 2 },
   ]);
+  assert.deepEqual(freshDataFindings([
+    { table: "users", count: 1 },
+    { table: "documents", count: 1 },
+    { table: "invoice_entries", count: 1 },
+    { table: "referral_ledger", count: 1 },
+    { table: "messages", count: 1 },
+  ]), [
+    { table: "users", count: 1 },
+    { table: "documents", count: 1 },
+    { table: "invoice_entries", count: 1 },
+    { table: "referral_ledger", count: 1 },
+    { table: "messages", count: 1 },
+  ]);
   assert.equal(seededPublicContent.length, 9);
+});
+
+test("production bootstrap rejects demo identities and placeholder credentials", () => {
+  assert.deepEqual(bootstrapAdminProblems({
+    email: "authorized.person@practice.staging", name: "Authorized Person",
+    password: "independent-secure-phrase-987654321",
+  }), []);
+  assert.ok(bootstrapAdminProblems({
+    email: "demo.admin@practice.staging", name: "Authorized Person",
+    password: "independent-secure-phrase-987654321",
+  }).some((problem) => problem.includes("EMAIL")));
+  assert.ok(bootstrapAdminProblems({
+    email: "authorized.person@practice.staging", name: "Synthetic Administrator",
+    password: "independent-secure-phrase-987654321",
+  }).some((problem) => problem.includes("NAME")));
+  assert.ok(bootstrapAdminProblems({
+    email: "authorized.person@practice.staging", name: "Authorized Person",
+    password: "demo-credential-with-more-than-20-chars",
+  }).some((problem) => problem.includes("PASSWORD")));
+  assert.ok(bootstrapAdminProblems({
+    email: "authorized.person@practice.staging", name: "Authorized Person",
+    password: "short-password",
+  }).some((problem) => problem.includes("at least 20 characters")));
 });
 
 test("table-count evidence includes counts without selecting row contents", async () => {

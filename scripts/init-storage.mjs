@@ -17,6 +17,18 @@ if (env.S3_PROVIDER === "cloudflare-r2") {
     S3_SECRET_ACCESS_KEY: env.S3_SETUP_SECRET_ACCESS_KEY,
   });
   if (config.kind !== "s3") throw new Error("Cloudflare R2 object storage is not configured.");
+  const restoreBuckets = [env.S3_RESTORE_QUARANTINE_BUCKET, env.S3_RESTORE_DOCUMENT_BUCKET];
+  const configuredBuckets = [
+    ...Object.values(config.buckets), ...restoreBuckets, env.BACKUP_S3_BUCKET,
+    ...(env.BACKUP_B2_BUCKET ? [env.BACKUP_B2_BUCKET] : []),
+  ];
+  if (configuredBuckets.some((bucket) => !bucket)) {
+    throw new Error("Document, restore and remote backup bucket names must all be configured.");
+  }
+  if (configuredBuckets.some((bucket) => !/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(bucket))
+    || new Set(configuredBuckets).size !== configuredBuckets.length) {
+    throw new Error("Document, restore and remote backup buckets must be valid and distinct.");
+  }
   const client = new S3Client({
     endpoint: config.endpoint, region: config.region, forcePathStyle: config.forcePathStyle,
     credentials: { accessKeyId: config.accessKeyId, secretAccessKey: config.secretAccessKey },
@@ -26,6 +38,7 @@ if (env.S3_PROVIDER === "cloudflare-r2") {
     await client.send(new HeadBucketCommand({ Bucket: bucket }));
     console.log(`${bucket}: reachable; provisioned by owner. Verify public access remains disabled in Cloudflare.`);
   }
+  console.log("Restore and backup bucket names are distinct; verify their access with isolated restore and backup checks.");
   process.exit(0);
 }
 if (!endpoint || !env.S3_ADMIN_ACCESS_KEY_ID || !env.S3_ADMIN_SECRET_ACCESS_KEY) {

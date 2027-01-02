@@ -7,12 +7,12 @@ import path from "node:path";
 import { expect, test } from "@playwright/test";
 import { expectAccessible } from "../support/accessibility";
 import { api, password, workflow, type Person } from "../e2e/postgres-helpers";
-import { compose, count, emailLink, inbox, journey, latestDocument, mailFetch, pdf, run, secretsFile, shot, signalChild, sql, stack, up, upload, userId, waitForAlert } from "./support";
+import { compose, count, emailLink, fetchHealth, inbox, journey, latestDocument, mailFetch, pdf, run, secretsFile, shot, signalChild, sql, stack, up, upload, userId, waitForAlert } from "./support";
 
 test("staging: registration to reviewed return, then restarts and failures", async ({ browser }) => {
   await test.step("the stack is healthy and closed to production", async () => {
     expect(count("SELECT count(*) FROM users"), "run this against a fresh installation").toBe(1);
-    const health = await (await fetch(`${stack.base}/api/health?readiness=1`)).json();
+    const health = await (await fetchHealth()).json();
     expect(health.productionReady).toBe(false);
     expect(health.checks).toMatchObject({ databaseConnectivity: true, migrationsCurrent: true, documentStorage: true, malwareScanner: true });
   });
@@ -53,12 +53,12 @@ test("staging: registration to reviewed return, then restarts and failures", asy
   await test.step("operations screen shows alerts, delivery history and backups", async () => {
     // The reload is not immediate.
     compose(["exec", "-T", "scanner", "clamdscan", "--reload"]);
-    await expect.poll(async () => (await (await fetch(`${stack.base}/api/health?readiness=1`)).json()).checks.scannerSignaturesFresh, { timeout: 120_000 }).toBe(true);
+    await expect.poll(async () => (await (await fetchHealth()).json()).checks.scannerSignaturesFresh, { timeout: 120_000 }).toBe(true);
     await waitForAlert("scanner-signatures-outdated", false);
     // The schedule compared an empty installation at startup; compare again now there are files.
     expect(count("SELECT count(*) FROM operational_checks WHERE kind='document_reconciliation' AND status='passed'")).toBeGreaterThan(0);
     compose(["exec", "-T", "scheduler", "node", "scripts/reconcile-documents.mjs"]);
-    expect((await (await fetch(`${stack.base}/api/health?readiness=1`)).json()).status).toBe("ready");
+    expect((await (await fetchHealth()).json()).status).toBe("ready");
     await owner.page.goto("/operations");
     await expect(owner.page.getByRole("list", { name: "Delivery history" })).toBeVisible();
     await expect(owner.page.getByRole("list", { name: "Backup history" }).getByRole("listitem").first()).toContainText("Succeeded");
@@ -248,7 +248,7 @@ test("staging: registration to reviewed return, then restarts and failures", asy
     const secrets = ["app.env", "worker.env", "operations.env", "init.env", "storage.env", "postgres.env", "recovery.env"]
       .flatMap((name) => Object.entries(secretsFile(name)).filter(([key]) => /PASSWORD|SECRET|KEY|KEK/.test(key)).map(([, value]) => value));
     const logs = compose(["logs", "--no-color"]);
-    const health = await (await fetch(`${stack.base}/api/health?readiness=1`)).text();
+    const health = await (await fetchHealth()).text();
     const bundle = compose(["exec", "-T", "app", "sh", "-c", "cat $(find .next/static -type f -name '*.js')"]);
     for (const value of secrets) {
       expect(logs.includes(value), "a secret in the logs").toBe(false);

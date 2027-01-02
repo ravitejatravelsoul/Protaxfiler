@@ -82,31 +82,35 @@ function retry(operation, attempts, initialDelay) {
 }
 
 /** S3-compatible remote storage; encrypted artifacts are uploaded over verified HTTPS. */
-export function s3Destination({ bucket, prefix = "", env = process.env, client, maxBytes = null, warnPercent = 80 } = {}) {
+export function s3Destination({
+  bucket, prefix = "", env = process.env, client, maxBytes = null, warnPercent = 80, envPrefix = "BACKUP_S3",
+} = {}) {
   if (!bucket || !/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(bucket)) throw new RecoveryError("A valid remote backup bucket is required.");
   if (maxBytes !== null && (!Number.isSafeInteger(maxBytes) || maxBytes < 1)) throw new RecoveryError("The remote backup storage limit is invalid.");
   if (!Number.isInteger(warnPercent) || warnPercent < 1 || warnPercent > 80) throw new RecoveryError("The remote backup warning threshold is invalid.");
-  const endpoint = env.BACKUP_S3_ENDPOINT;
-  const accessKeyId = env.BACKUP_S3_ACCESS_KEY_ID;
-  const secretAccessKey = env.BACKUP_S3_SECRET_ACCESS_KEY;
+  if (!["BACKUP_S3", "BACKUP_B2"].includes(envPrefix)) throw new RecoveryError("The remote backup credential namespace is invalid.");
+  const setting = (name) => env[`${envPrefix}_${name}`];
+  const endpoint = setting("ENDPOINT");
+  const accessKeyId = setting("ACCESS_KEY_ID");
+  const secretAccessKey = setting("SECRET_ACCESS_KEY");
   if (!endpoint || !accessKeyId || !secretAccessKey) throw new RecoveryError("The remote backup endpoint and separate backup credentials are required.");
   const parsedEndpoint = new URL(endpoint);
   const localTestEndpoint = env.PROTAXFILER_ENV === "test" && ["localhost", "127.0.0.1", "[::1]"].includes(parsedEndpoint.hostname);
   if (parsedEndpoint.protocol !== "https:" && !(localTestEndpoint && parsedEndpoint.protocol === "http:")) {
     throw new RecoveryError("Remote backup transfers require an HTTPS endpoint with certificate verification.");
   }
-  const caFile = env.BACKUP_S3_CA_FILE;
+  const caFile = setting("CA_FILE");
   const httpsAgent = caFile ? new https.Agent({ ca: fs.readFileSync(caFile), rejectUnauthorized: true }) : undefined;
   const s3 = client ?? new S3Client({
     endpoint: parsedEndpoint.toString().replace(/\/$/, ""),
-    region: env.BACKUP_S3_REGION || "us-east-1",
+    region: setting("REGION") || "us-east-1",
     forcePathStyle: true,
     credentials: { accessKeyId, secretAccessKey },
     ...(httpsAgent ? { requestHandler: new NodeHttpHandler({ httpsAgent }) } : {}),
   });
   const root = normalizePrefix(prefix);
-  const attempts = Math.max(1, Math.min(6, Number(env.BACKUP_S3_RETRIES) || 3));
-  const retryDelayMs = Math.max(0, Math.min(10_000, Number(env.BACKUP_S3_RETRY_DELAY_MS) || 250));
+  const attempts = Math.max(1, Math.min(6, Number(setting("RETRIES")) || 3));
+  const retryDelayMs = Math.max(0, Math.min(10_000, Number(setting("RETRY_DELAY_MS")) || 250));
 
   async function listObjects(base) {
     const objects = [];
@@ -174,7 +178,11 @@ export function s3Destination({ bucket, prefix = "", env = process.env, client, 
       const markerKey = `${base}_complete.json`;
       const markerText = JSON.stringify({ format: 1, backup: name, files: records });
       try {
-        const existing = await s3.send(new GetObjectCommand({ Bucket: bucket, Key: markerKey }));
+        const existing = await retry(
+          () => s3.send(new GetObjectCommand({ Bucket: bucket, Key: markerKey })),
+          attempts,
+          retryDelayMs,
+        );
         if ((await readSmallBody(existing.Body)).toString("utf8") === markerText) return `${bucket}/${name}`;
         throw new RecoveryError("The remote destination already contains a different backup with that name.");
       } catch (error) {

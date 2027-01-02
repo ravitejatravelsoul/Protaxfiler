@@ -68,7 +68,8 @@ export async function runDue(config, { force = false, flags = [] } = {}) {
     await replayJournal(client, config);
     await client.query(`INSERT INTO backup_schedule(interval_minutes,grace_minutes,secondary_configured) VALUES($1,$2,$3)
       ON CONFLICT(singleton) DO UPDATE SET interval_minutes=EXCLUDED.interval_minutes,grace_minutes=EXCLUDED.grace_minutes,
-      secondary_configured=EXCLUDED.secondary_configured`, [config.intervalMinutes, config.graceMinutes, Boolean(config.secondaryDirectory || config.secondaryS3)]);
+      secondary_configured=EXCLUDED.secondary_configured`, [config.intervalMinutes, config.graceMinutes,
+      Boolean(config.secondaryDirectory || config.secondaryS3 || config.additionalS3)]);
     // Holding the lock, anything still marked running belongs to a process that stopped.
     await client.query("UPDATE backup_jobs SET status='abandoned',finished_at=clock_timestamp(),failure='The scheduler stopped during this backup.' WHERE status='running'");
     const last = (await client.query("SELECT extract(epoch FROM clock_timestamp()-max(started_at)) AS age FROM backup_jobs WHERE status<>'abandoned'")).rows[0].age;
@@ -96,24 +97,31 @@ export async function runDue(config, { force = false, flags = [] } = {}) {
         failure = (error instanceof RecoveryError ? error.message : `The backup failed (${error.code ?? error.name}).`).slice(0, 300);
       }
     }
+    const destinations = [
+      ...(config.secondaryDirectory ? [{ name: "secondary", create: () => directoryDestination(config.secondaryDirectory) }] : []),
+      ...(config.secondaryS3 ? [{ name: "secondary", create: () => s3Destination({
+        bucket: config.secondaryS3.bucket, prefix: config.secondaryS3.prefix, maxBytes: config.maxRemoteBackupBytes,
+        warnPercent: config.warnPercent,
+      }) }] : []),
+      ...(config.additionalS3 ? [{ name: "additional", create: () => s3Destination({
+        bucket: config.additionalS3.bucket, prefix: config.additionalS3.prefix, maxBytes: config.maxRemoteBackupBytes,
+        warnPercent: config.warnPercent, envPrefix: "BACKUP_B2",
+      }) }] : []),
+    ];
     let secondary = "not_configured";
-    if (created && (config.secondaryDirectory || config.secondaryS3)) {
-      try {
-        const destination = config.secondaryS3
-          ? s3Destination({
-            bucket: config.secondaryS3.bucket,
-            prefix: config.secondaryS3.prefix,
-            maxBytes: config.maxRemoteBackupBytes,
-            warnPercent: config.warnPercent,
-          })
-          : directoryDestination(config.secondaryDirectory);
-        await destination.store(created.backup, config.keyring);
-        secondary = "verified";
-      } catch (error) {
-        secondary = "failed";
-        failure = `The secondary copy failed (${error instanceof RecoveryError ? error.message : error.code ?? error.name}).`.slice(0, 300);
+    const copyFailures = [];
+    if (created && destinations.length) {
+      secondary = "verified";
+      for (const item of destinations) {
+        try {
+          await item.create().store(created.backup, config.keyring);
+        } catch (error) {
+          secondary = "failed";
+          copyFailures.push(`${item.name} backup copy failed (${error instanceof RecoveryError ? error.message : error.code ?? error.name})`);
+        }
       }
     }
+    if (copyFailures.length) failure = copyFailures.join("; ").slice(0, 300);
     // A backup whose second copy failed is not a success, though the primary is kept.
     const status = created && secondary !== "failed" ? "succeeded" : "failed";
     await client.query(`UPDATE backup_jobs SET finished_at=clock_timestamp(),status=$2,attempts=$3,backup_id=$4,bytes=$5,seconds=$6,
