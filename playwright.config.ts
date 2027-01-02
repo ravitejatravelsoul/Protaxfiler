@@ -6,6 +6,7 @@ import path from "node:path";
 const browser = ({ firefox: "Desktop Firefox", webkit: "Desktop Safari" } as Record<string, string>)[process.env.PLAYWRIGHT_BROWSER ?? ""] ?? "Desktop Chrome";
 const baseURL = "http://localhost:3100";
 const dataDirectory = path.join(os.tmpdir(), `protaxfiler-playwright-${process.pid}-${Date.now()}`);
+const reportFile = process.env.PLAYWRIGHT_REPORT_FILE ?? "test-results/e2e-results.json";
 
 export default defineConfig({
   testDir: "./tests/e2e",
@@ -14,11 +15,11 @@ export default defineConfig({
   workers: 1,
   timeout: 120_000,
   expect: { timeout: 10_000 },
-  reporter: [["list"], ["json", { outputFile: "test-results/e2e-results.json" }]],
+  reporter: [["list"], ["json", { outputFile: reportFile }]],
   use: {
     ...devices[browser],
     baseURL,
-    trace: "on",
+    trace: "retain-on-failure",
     screenshot: "only-on-failure",
   },
   webServer: {

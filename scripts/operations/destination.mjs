@@ -6,7 +6,7 @@ import { Transform } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
 import { pipeline } from "node:stream/promises";
 import {
-  DeleteObjectsCommand, GetObjectCommand, ListObjectsV2Command, PutObjectCommand, S3Client,
+  GetObjectCommand, ListObjectVersionsCommand, ListObjectsV2Command, PutObjectCommand, S3Client,
 } from "@aws-sdk/client-s3";
 import { NodeHttpHandler } from "@smithy/node-http-handler";
 import { loadKeys } from "../recovery/keys.mjs";
@@ -44,14 +44,59 @@ const normalizePrefix = (value) => {
   return parts.join("/");
 };
 
-async function digestFile(file) {
+async function digestBody(body) {
+  if (!body) throw new RecoveryError("The remote backup object has no content.");
   const hash = createHash("sha256");
   let bytes = 0;
-  for await (const chunk of fs.createReadStream(file)) {
+  for await (const chunk of body) {
     hash.update(chunk);
     bytes += chunk.length;
   }
   return { bytes, sha256: hash.digest("hex") };
+}
+
+const digestFile = (file) => digestBody(fs.createReadStream(file));
+const matchesRecord = (digest, record) => digest?.bytes === record.bytes && digest.sha256 === record.sha256;
+function sumObjectBytes(items) {
+  return items.reduce((total, item) => {
+    const size = Number(item.Size);
+    if (!Number.isSafeInteger(size) || size < 0 || !Number.isSafeInteger(total + size)) {
+      throw new RecoveryError("The remote backup provider returned an invalid object size.");
+    }
+    return total + size;
+  }, 0);
+}
+
+function validateBackupRecords(records) {
+  if (!Array.isArray(records) || records.length === 0) {
+    throw new RecoveryError("The remote backup completion marker is invalid.");
+  }
+  const paths = new Set();
+  for (const record of records) {
+    if (!record || typeof record !== "object" || Array.isArray(record)
+      || typeof record.path !== "string" || record.path.startsWith("/")
+      || record.path.includes("\\") || record.path.includes("\0") || /^[A-Za-z]:/.test(record.path)
+      || record.path.split("/").some((part) => !part || part === "." || part === "..")
+      || !Number.isSafeInteger(record.bytes) || record.bytes < 0 || !/^[a-f0-9]{64}$/.test(record.sha256)
+      || paths.has(record.path)) {
+      throw new RecoveryError("The remote backup completion marker contains an invalid file record.");
+    }
+    paths.add(record.path);
+  }
+  return records;
+}
+
+function validateBackupMarker(marker, name) {
+  if (!marker || typeof marker !== "object" || Array.isArray(marker) || marker.backup !== name) {
+    throw new RecoveryError("The remote backup completion marker is invalid.");
+  }
+  const records = validateBackupRecords(marker.files);
+  if (marker.format === 1) return { records, objectPrefix: "" };
+  if (marker.format === 2 && typeof marker.objectPrefix === "string"
+    && /^attempts\/[a-f0-9]{64}$/.test(marker.objectPrefix)) {
+    return { records, objectPrefix: `${marker.objectPrefix}/` };
+  }
+  throw new RecoveryError("The remote backup completion marker is invalid.");
 }
 
 async function readSmallBody(body) {
@@ -74,6 +119,7 @@ function retry(operation, attempts, initialDelay) {
         return await operation();
       } catch (error) {
         failure = error;
+        if (notFound(error)) throw error;
         if (attempt + 1 < attempts) await delay(initialDelay * 2 ** attempt);
       }
     }
@@ -105,6 +151,9 @@ export function s3Destination({
     endpoint: parsedEndpoint.toString().replace(/\/$/, ""),
     region: setting("REGION") || "us-east-1",
     forcePathStyle: true,
+    maxAttempts: 1,
+    requestChecksumCalculation: "WHEN_REQUIRED",
+    responseChecksumValidation: "WHEN_REQUIRED",
     credentials: { accessKeyId, secretAccessKey },
     ...(httpsAgent ? { requestHandler: new NodeHttpHandler({ httpsAgent }) } : {}),
   });
@@ -112,48 +161,83 @@ export function s3Destination({
   const attempts = Math.max(1, Math.min(6, Number(setting("RETRIES")) || 3));
   const retryDelayMs = Math.max(0, Math.min(10_000, Number(setting("RETRY_DELAY_MS")) || 250));
 
-  async function listObjects(base) {
-    const objects = [];
-    let ContinuationToken;
-    do {
-      const page = await retry(() => s3.send(new ListObjectsV2Command({
-        Bucket: bucket, Prefix: base, ContinuationToken,
-      })), attempts, retryDelayMs);
-      objects.push(...(page.Contents ?? []).filter((item) => item.Key).map((item) => ({ key: item.Key, bytes: Number(item.Size ?? 0) })));
-      ContinuationToken = page.NextContinuationToken;
-    } while (ContinuationToken);
-    return objects;
-  }
-
-  async function prefixBytes(base) {
+  async function currentPrefixBytes(base) {
     let total = 0;
     let ContinuationToken;
     do {
       const page = await retry(() => s3.send(new ListObjectsV2Command({
         Bucket: bucket, Prefix: base, ContinuationToken,
       })), attempts, retryDelayMs);
-      total += (page.Contents ?? []).reduce((bytes, item) => bytes + Number(item.Size ?? 0), 0);
+      total += sumObjectBytes(page.Contents ?? []);
+      if (!Number.isSafeInteger(total)) throw new RecoveryError("The remote backup provider returned an invalid total object size.");
       ContinuationToken = page.NextContinuationToken;
     } while (ContinuationToken);
     return total;
   }
 
-  async function clearIncomplete(base) {
-    const keys = (await listObjects(base)).map((item) => item.key).filter((key) => !key.endsWith("/_complete.json"));
-    for (let index = 0; index < keys.length; index += 1000) {
-      await retry(() => s3.send(new DeleteObjectsCommand({
-        Bucket: bucket, Delete: { Objects: keys.slice(index, index + 1000).map((Key) => ({ Key })), Quiet: true },
+  async function versionedPrefixBytes(base) {
+    let total = 0;
+    let KeyMarker;
+    let VersionIdMarker;
+    while (true) {
+      const page = await retry(() => s3.send(new ListObjectVersionsCommand({
+        Bucket: bucket, Prefix: base, KeyMarker, VersionIdMarker,
       })), attempts, retryDelayMs);
+      total += sumObjectBytes(page.Versions ?? []);
+      if (!Number.isSafeInteger(total)) throw new RecoveryError("The remote backup provider returned an invalid total object size.");
+      if (!page.IsTruncated) return total;
+      const nextKeyMarker = page.NextKeyMarker;
+      const nextVersionIdMarker = page.NextVersionIdMarker;
+      if ((nextKeyMarker === undefined && nextVersionIdMarker === undefined)
+        || (nextKeyMarker === KeyMarker && nextVersionIdMarker === VersionIdMarker)) {
+        throw new RecoveryError("The remote backup provider returned invalid version-list pagination.");
+      }
+      KeyMarker = nextKeyMarker;
+      VersionIdMarker = nextVersionIdMarker;
+    }
+  }
+
+  const prefixBytes = (base) => envPrefix === "BACKUP_B2"
+    ? versionedPrefixBytes(base)
+    : currentPrefixBytes(base);
+
+  async function remoteDigest(key) {
+    try {
+      const response = await retry(() => s3.send(new GetObjectCommand({ Bucket: bucket, Key: key })), attempts, retryDelayMs);
+      return await digestBody(response.Body);
+    } catch (error) {
+      if (notFound(error)) return null;
+      throw error;
+    }
+  }
+
+  async function readMarkerText(key) {
+    try {
+      const response = await retry(() => s3.send(new GetObjectCommand({ Bucket: bucket, Key: key })), attempts, retryDelayMs);
+      return (await readSmallBody(response.Body)).toString("utf8");
+    } catch (error) {
+      if (notFound(error)) return null;
+      throw error;
+    }
+  }
+
+  async function verifyRemoteRecords(base, objectPrefix, records) {
+    for (const record of records) {
+      const digest = await remoteDigest(`${base}${objectPrefix}${record.path}`);
+      if (!matchesRecord(digest, record)) {
+        throw new RecoveryError(`Remote backup verification failed for ${record.path}.`);
+      }
     }
   }
 
   async function getCapacity() {
-    if (maxBytes === null) return { usedBytes: null, blocked: [], warnings: [] };
+    const accounting = envPrefix === "BACKUP_B2" ? "all-versions" : "current-objects";
+    if (maxBytes === null) return { usedBytes: null, blocked: [], warnings: [], accounting };
     const usedBytes = await prefixBytes(root ? `${root}/` : "");
     const blocked = usedBytes >= maxBytes ? ["remote backup storage limit is reached"] : [];
     const warnings = !blocked.length && usedBytes >= maxBytes * warnPercent / 100
       ? ["remote backup storage is near its limit"] : [];
-    return { usedBytes, blocked, warnings };
+    return { usedBytes, blocked, warnings, accounting };
   }
 
   return {
@@ -176,24 +260,36 @@ export function s3Destination({
       }
       const base = `${[root, name].filter(Boolean).join("/")}/`;
       const markerKey = `${base}_complete.json`;
-      const markerText = JSON.stringify({ format: 1, backup: name, files: records });
-      try {
-        const existing = await retry(
-          () => s3.send(new GetObjectCommand({ Bucket: bucket, Key: markerKey })),
-          attempts,
-          retryDelayMs,
-        );
-        if ((await readSmallBody(existing.Body)).toString("utf8") === markerText) return `${bucket}/${name}`;
-        throw new RecoveryError("The remote destination already contains a different backup with that name.");
-      } catch (error) {
-        if (!notFound(error)) throw error;
+      const objectPrefix = `attempts/${createHash("sha256").update(JSON.stringify(records)).digest("hex")}`;
+      const markerText = JSON.stringify({ format: 2, backup: name, objectPrefix, files: records });
+      const existingText = await readMarkerText(markerKey);
+      if (existingText !== null) {
+        let existing;
+        try {
+          existing = validateBackupMarker(JSON.parse(existingText), name);
+        } catch (error) {
+          if (error instanceof SyntaxError) throw new RecoveryError("The remote backup completion marker is invalid.");
+          throw error;
+        }
+        if (JSON.stringify(existing.records) !== JSON.stringify(records)) {
+          throw new RecoveryError("The remote destination already contains a different backup with that name.");
+        }
+        await verifyRemoteRecords(base, existing.objectPrefix, existing.records);
+        return `${bucket}/${name}`;
       }
 
-      // Incomplete object sets from an interrupted run are removed before retrying. The
-      // completion marker is written last, so restore never treats a partial upload as valid.
-      await clearIncomplete(base);
+      const dataPrefix = `${base}${objectPrefix}/`;
+      const priorObjects = [];
+      for (const record of records) priorObjects.push(await remoteDigest(`${dataPrefix}${record.path}`));
+      const versioned = envPrefix === "BACKUP_B2";
+      let incomingBytes = Buffer.byteLength(markerText);
+      for (let index = 0; index < records.length; index += 1) {
+        if (matchesRecord(priorObjects[index], records[index])) continue;
+        incomingBytes += versioned
+          ? records[index].bytes
+          : Math.max(0, records[index].bytes - (priorObjects[index]?.bytes ?? 0));
+      }
       const remoteCapacity = await getCapacity();
-      const incomingBytes = records.reduce((total, record) => total + record.bytes, Buffer.byteLength(markerText));
       if (maxBytes !== null) {
         if (remoteCapacity.usedBytes + incomingBytes > maxBytes) {
           throw new RecoveryError("Remote backup storage limit reached; no new backup was uploaded.");
@@ -206,28 +302,57 @@ export function s3Destination({
           });
         }
       }
-      for (const record of records) {
+      for (let index = 0; index < records.length; index += 1) {
+        const record = records[index];
+        if (matchesRecord(priorObjects[index], record)) continue;
         const file = path.join(backupDirectory, ...record.path.split("/"));
-        await retry(() => s3.send(new PutObjectCommand({
-          Bucket: bucket, Key: `${base}${record.path}`, Body: fs.createReadStream(file), ContentLength: record.bytes,
-        })), attempts, retryDelayMs);
-      }
-      for (const record of records) {
-        const response = await retry(() => s3.send(new GetObjectCommand({ Bucket: bucket, Key: `${base}${record.path}` })), attempts, retryDelayMs);
-        if (!response.Body) throw new RecoveryError(`Remote backup verification failed for ${record.path}.`);
-        const hash = createHash("sha256");
-        let bytes = 0;
-        for await (const chunk of response.Body) {
-          hash.update(chunk);
-          bytes += chunk.length;
+        let failure;
+        for (let attempt = 0; attempt < attempts; attempt += 1) {
+          try {
+            await s3.send(new PutObjectCommand({
+              Bucket: bucket, Key: `${dataPrefix}${record.path}`,
+              Body: fs.createReadStream(file), ContentLength: record.bytes,
+            }));
+            failure = null;
+            break;
+          } catch (error) {
+            failure = error;
+            if (matchesRecord(await remoteDigest(`${dataPrefix}${record.path}`), record)) {
+              failure = null;
+              break;
+            }
+            if (attempt + 1 < attempts) await delay(retryDelayMs * 2 ** attempt);
+          }
         }
-        if (bytes !== record.bytes || hash.digest("hex") !== record.sha256) {
-          throw new RecoveryError(`Remote backup verification failed for ${record.path}.`);
+        if (failure) throw failure;
+      }
+      await verifyRemoteRecords(base, `${objectPrefix}/`, records);
+      let markerWritten = false;
+      let markerFailure;
+      for (let attempt = 0; attempt < attempts; attempt += 1) {
+        try {
+          await s3.send(new PutObjectCommand({
+            Bucket: bucket, Key: markerKey, Body: Buffer.from(markerText), ContentType: "application/json",
+          }));
+          markerWritten = true;
+          break;
+        } catch (error) {
+          markerFailure = error;
+          const currentMarker = await readMarkerText(markerKey);
+          if (currentMarker === markerText) {
+            markerWritten = true;
+            break;
+          }
+          if (currentMarker !== null) {
+            throw new RecoveryError("The remote destination already contains a different backup with that name.");
+          }
+          if (attempt + 1 < attempts) await delay(retryDelayMs * 2 ** attempt);
         }
       }
-      await retry(() => s3.send(new PutObjectCommand({
-        Bucket: bucket, Key: markerKey, Body: Buffer.from(markerText), ContentType: "application/json",
-      })), attempts, retryDelayMs);
+      if (!markerWritten) throw markerFailure ?? new RecoveryError("The remote backup completion marker could not be written.");
+      if (await readMarkerText(markerKey) !== markerText) {
+        throw new RecoveryError("The remote backup completion marker could not be verified.");
+      }
       return `${bucket}/${name}`;
     },
     async restore(name, destination) {
@@ -242,23 +367,19 @@ export function s3Destination({
         if (error instanceof SyntaxError) throw new RecoveryError("The remote backup completion marker is invalid.");
         throw error;
       }
-      if (marker.format !== 1 || marker.backup !== name || !Array.isArray(marker.files)) {
-        throw new RecoveryError("The remote backup completion marker is invalid.");
-      }
+      const validated = validateBackupMarker(marker, name);
       const target = path.resolve(destination);
       if (fs.existsSync(target)) throw new RecoveryError("The restore destination already exists.");
       const partial = `${target}.partial`;
       fs.rmSync(partial, { recursive: true, force: true });
       fs.mkdirSync(partial, { recursive: true, mode: 0o700 });
       try {
-        for (const record of marker.files) {
-          if (typeof record.path !== "string" || record.path.startsWith("/") || record.path.split("/").some((part) => !part || part === "." || part === "..")
-            || !Number.isSafeInteger(record.bytes) || record.bytes < 0 || !/^[a-f0-9]{64}$/.test(record.sha256)) {
-            throw new RecoveryError("The remote backup completion marker contains an invalid file record.");
-          }
+        for (const record of validated.records) {
           const file = path.join(partial, ...record.path.split("/"));
           fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-          const response = await retry(() => s3.send(new GetObjectCommand({ Bucket: bucket, Key: `${base}${record.path}` })), attempts, retryDelayMs);
+          const response = await retry(() => s3.send(new GetObjectCommand({
+            Bucket: bucket, Key: `${base}${validated.objectPrefix}${record.path}`,
+          })), attempts, retryDelayMs);
           if (!response.Body) throw new RecoveryError(`Remote backup verification failed for ${record.path}.`);
           const hash = createHash("sha256");
           let bytes = 0;

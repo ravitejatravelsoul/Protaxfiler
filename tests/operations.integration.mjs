@@ -7,7 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { after, before, describe, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { DeleteObjectsCommand, ListObjectsV2Command, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { DeleteObjectsCommand, GetObjectCommand, ListObjectsV2Command, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import pg from "pg";
 import { createDocumentStore, testStorageEnvironment } from "../lib/object-store.mjs";
 import { sha256 } from "../scripts/recovery/lib.mjs";
@@ -141,43 +141,100 @@ describe("scheduled backups", { timeout: 600_000 }, () => {
       bucket: env.S3_BACKUP_TEST_BUCKET, prefix: remotePrefix, env: remoteEnv,
       maxBytes: 10 * 1024 * 1024 * 1024,
     });
-    const s3 = new S3Client({
+    const backupS3 = new S3Client({
       endpoint: remoteEnv.BACKUP_S3_ENDPOINT, region: remoteEnv.BACKUP_S3_REGION, forcePathStyle: true,
       credentials: { accessKeyId: remoteEnv.BACKUP_S3_ACCESS_KEY_ID, secretAccessKey: remoteEnv.BACKUP_S3_SECRET_ACCESS_KEY },
+      maxAttempts: 1, requestChecksumCalculation: "WHEN_REQUIRED", responseChecksumValidation: "WHEN_REQUIRED",
+    });
+    const adminS3 = new S3Client({
+      endpoint: remoteEnv.BACKUP_S3_ENDPOINT, region: remoteEnv.BACKUP_S3_REGION, forcePathStyle: true,
+      credentials: { accessKeyId: remoteEnv.S3_ADMIN_ACCESS_KEY_ID, secretAccessKey: remoteEnv.S3_ADMIN_SECRET_ACCESS_KEY },
+      requestChecksumCalculation: "WHEN_REQUIRED", responseChecksumValidation: "WHEN_REQUIRED",
     });
     const remoteName = path.basename(run.backup);
+    let deleteAttempts = 0;
+    let putAttempts = 0;
+    let interruptSecondPut = true;
+    const noDeleteClient = {
+      async send(request, options) {
+        if (request instanceof DeleteObjectsCommand) {
+          deleteAttempts += 1;
+          throw new Error("The backup identity cannot delete objects.");
+        }
+        if (request instanceof PutObjectCommand) {
+          putAttempts += 1;
+          if (interruptSecondPut && putAttempts === 2) {
+            interruptSecondPut = false;
+            throw new Error("Synthetic interrupted object upload.");
+          }
+        }
+        return backupS3.send(request, options);
+      },
+    };
+    const restrictedRemote = s3Destination({
+      bucket: env.S3_BACKUP_TEST_BUCKET, prefix: remotePrefix, env: remoteEnv, client: noDeleteClient,
+      maxBytes: 10 * 1024 * 1024 * 1024,
+    });
+    const backupPrefix = `${remotePrefix}/${remoteName}/`;
+    const orphanKey = `${backupPrefix}attempts/${"a".repeat(64)}/interrupted.partial`;
     try {
-      await s3.send(new PutObjectCommand({
-        Bucket: env.S3_BACKUP_TEST_BUCKET, Key: `${remotePrefix}/${remoteName}/interrupted.partial`, Body: "synthetic partial upload",
+      await adminS3.send(new PutObjectCommand({
+        Bucket: env.S3_BACKUP_TEST_BUCKET, Key: orphanKey, Body: "synthetic partial upload",
       }));
       const limited = s3Destination({
-        bucket: env.S3_BACKUP_TEST_BUCKET, prefix: remotePrefix, env: remoteEnv, maxBytes: 1,
+        bucket: env.S3_BACKUP_TEST_BUCKET, prefix: remotePrefix, env: remoteEnv, client: noDeleteClient, maxBytes: 1,
       });
       await assert.rejects(limited.store(run.backup, keyring), /storage limit reached/);
-      assert.equal(await remote.store(run.backup, keyring), `${env.S3_BACKUP_TEST_BUCKET}/${remoteName}`);
+      await assert.rejects(restrictedRemote.restore(remoteName, at("incomplete-remote-backup")), /incomplete or does not exist/);
+
+      const interrupted = s3Destination({
+        bucket: env.S3_BACKUP_TEST_BUCKET,
+        prefix: remotePrefix,
+        env: { ...remoteEnv, BACKUP_S3_RETRIES: "1" },
+        client: noDeleteClient,
+        maxBytes: 10 * 1024 * 1024 * 1024,
+      });
+      await assert.rejects(interrupted.store(run.backup, keyring), /Synthetic interrupted object upload/);
+      await assert.rejects(restrictedRemote.restore(remoteName, at("partial-remote-backup")), /incomplete or does not exist/);
+
+      assert.equal(await restrictedRemote.store(run.backup, keyring), `${env.S3_BACKUP_TEST_BUCKET}/${remoteName}`);
+      assert.equal(deleteAttempts, 0, "the backup identity must not need object-delete permissions");
       assert.ok((await remote.capacity()).usedBytes > 0);
-      const downloaded = await remote.restore(remoteName, at("remote-restored-backup"));
+      const putsAfterCompletion = putAttempts;
+      assert.equal(await restrictedRemote.store(run.backup, keyring), `${env.S3_BACKUP_TEST_BUCKET}/${remoteName}`);
+      assert.equal(putAttempts, putsAfterCompletion, "a duplicate backup must not upload new object versions");
+
+      const downloaded = await restrictedRemote.restore(remoteName, at("remote-restored-backup"));
       const verified = command("backup", ["verify", "--backup", downloaded, "--keyring", keyring]);
       assert.equal(verified.status, 0, verified.stderr);
-      await s3.send(new PutObjectCommand({
-        Bucket: env.S3_BACKUP_TEST_BUCKET, Key: `${remotePrefix}/${remoteName}/header.json`, Body: "corrupted",
+      const markerResult = await adminS3.send(new GetObjectCommand({
+        Bucket: env.S3_BACKUP_TEST_BUCKET, Key: `${backupPrefix}_complete.json`,
       }));
-      await assert.rejects(remote.restore(remoteName, at("corrupt-remote-backup")), /verification failed/);
-      const stale = await s3.send(new ListObjectsV2Command({
-        Bucket: env.S3_BACKUP_TEST_BUCKET, Prefix: `${remotePrefix}/${remoteName}/`,
+      const marker = JSON.parse(await markerResult.Body.transformToString());
+      await adminS3.send(new PutObjectCommand({
+        Bucket: env.S3_BACKUP_TEST_BUCKET,
+        Key: `${backupPrefix}${marker.objectPrefix}/${marker.files[0].path}`,
+        Body: "corrupted",
       }));
-      assert.ok(!(stale.Contents ?? []).some((item) => item.Key?.endsWith("interrupted.partial")));
+      await assert.rejects(restrictedRemote.restore(remoteName, at("corrupt-remote-backup")), /verification failed/);
+      await assert.rejects(restrictedRemote.store(run.backup, keyring), /verification failed/);
+      const remaining = await adminS3.send(new ListObjectsV2Command({
+        Bucket: env.S3_BACKUP_TEST_BUCKET, Prefix: backupPrefix,
+      }));
+      assert.ok((remaining.Contents ?? []).some((item) => item.Key === orphanKey),
+        "the incomplete orphan remains inaccessible to restore instead of requiring delete permission");
     } finally {
-      const remaining = await s3.send(new ListObjectsV2Command({
-        Bucket: env.S3_BACKUP_TEST_BUCKET, Prefix: `${remotePrefix}/${remoteName}/`,
+      const remaining = await adminS3.send(new ListObjectsV2Command({
+        Bucket: env.S3_BACKUP_TEST_BUCKET, Prefix: backupPrefix,
       }));
       if (remaining.Contents?.length) {
-        await s3.send(new DeleteObjectsCommand({
+        await adminS3.send(new DeleteObjectsCommand({
           Bucket: env.S3_BACKUP_TEST_BUCKET,
           Delete: { Objects: remaining.Contents.map((item) => ({ Key: item.Key })), Quiet: true },
         }));
       }
-      s3.destroy();
+      backupS3.destroy();
+      adminS3.destroy();
     }
     assert.equal(lines(once(file))[0].outcome, "not-due");
   });

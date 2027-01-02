@@ -8,8 +8,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.event.pull_request.head.ref || github.ref }}
-  cancel-in-progress: true
+  group: ${{ (github.ref_name == 'feature/protaxfiler-postgres' || github.ref_name == 'main' || github.ref_name == 'master' || github.event.pull_request.base.ref == 'feature/protaxfiler-postgres' || github.event.pull_request.base.ref == 'main' || github.event.pull_request.base.ref == 'master') && format('protected-ci-{0}', github.run_id) || format('ci-{0}-{1}', github.event.pull_request.head.repo.full_name || github.repository, github.event.pull_request.head.ref || github.ref) }}
+  cancel-in-progress: ${{ github.ref_name != 'feature/protaxfiler-postgres' && github.ref_name != 'main' && github.ref_name != 'master' && github.event.pull_request.base.ref != 'feature/protaxfiler-postgres' && github.event.pull_request.base.ref != 'main' && github.event.pull_request.base.ref != 'master' }}
 
 jobs:
   architecture:
@@ -63,20 +63,27 @@ jobs:
           chmod +x "$RUNNER_TEMP/clamscan"
           echo "PROTAXFILER_CLAMSCAN_PATH=$RUNNER_TEMP/clamscan" >> "$GITHUB_ENV"
       - run: npx playwright install --with-deps chromium
-      - run: npm run test:e2e
+      - run: PLAYWRIGHT_REPORT_FILE=test-results/e2e-chromium.json npm run test:e2e
       # The same public, sign-in, profile and layout journeys in the other two engines.
       - run: npx playwright install --with-deps firefox webkit
-      - run: PLAYWRIGHT_BROWSER=firefox npx playwright test ui.spec profile.spec --output=test-results/firefox
-      - run: PLAYWRIGHT_BROWSER=webkit npx playwright test ui.spec profile.spec --output=test-results/webkit
-      - name: Upload browser evidence
-        if: always()
+      - run: PLAYWRIGHT_BROWSER=firefox PLAYWRIGHT_REPORT_FILE=test-results/e2e-firefox.json npx playwright test ui.spec profile.spec --output=test-results/firefox
+      - run: PLAYWRIGHT_BROWSER=webkit PLAYWRIGHT_REPORT_FILE=test-results/e2e-webkit.json npx playwright test ui.spec profile.spec --output=test-results/webkit
+      - name: Upload lightweight browser summaries
+        if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: playwright-evidence-${{ github.run_id }}
-          path: |
-            test-results/
-            docs/review/screenshots/
+          name: playwright-summaries-${{ github.run_id }}
+          path: test-results/e2e-*.json
           if-no-files-found: ignore
+          retention-days: 1
+      - name: Upload browser diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-diagnostics-${{ github.run_id }}
+          path: test-results/
+          if-no-files-found: ignore
+          retention-days: 3
       - run: npm run build
       - run: npm audit
 
@@ -154,20 +161,29 @@ jobs:
           PROTAXFILER_PG_CONTAINER: ${{ job.services.postgres.id }}
         run: npm run test:operations
       - run: npx playwright install --with-deps chromium
-      - run: npm run test:e2e:postgres
+      - run: PLAYWRIGHT_REPORT_FILE=test-results/postgres-chromium.json npm run test:e2e:postgres
       # The portals, the acceptance journey and filing information again in the other two engines.
       - run: npx playwright install --with-deps firefox webkit
-      - run: PLAYWRIGHT_BROWSER=firefox npm run test:e2e:postgres -- postgres-portal postgres-acceptance postgres-filing-information --output=test-results/postgres-firefox
-      - run: PLAYWRIGHT_BROWSER=webkit npm run test:e2e:postgres -- postgres-portal postgres-acceptance postgres-filing-information --output=test-results/postgres-webkit
-      - run: 'PLAYWRIGHT_BROWSER=firefox npm run test:e2e:postgres -- postgres-business.spec.ts --grep "C: website inquiry to customer, and a support case from opening to reopening" --output=test-results/postgres-support-firefox'
-      - run: 'PLAYWRIGHT_BROWSER=webkit npm run test:e2e:postgres -- postgres-business.spec.ts --grep "C: website inquiry to customer, and a support case from opening to reopening" --output=test-results/postgres-support-webkit'
-      - name: Upload PostgreSQL browser evidence
-        if: always()
+      - run: PLAYWRIGHT_BROWSER=firefox PLAYWRIGHT_REPORT_FILE=test-results/postgres-firefox-portals.json npm run test:e2e:postgres -- postgres-portal postgres-acceptance postgres-filing-information --output=test-results/postgres-firefox
+      - run: PLAYWRIGHT_BROWSER=webkit PLAYWRIGHT_REPORT_FILE=test-results/postgres-webkit-portals.json npm run test:e2e:postgres -- postgres-portal postgres-acceptance postgres-filing-information --output=test-results/postgres-webkit
+      - run: 'PLAYWRIGHT_BROWSER=firefox PLAYWRIGHT_REPORT_FILE=test-results/postgres-firefox-support.json npm run test:e2e:postgres -- postgres-business.spec.ts --grep "C: website inquiry to customer, and a support case from opening to reopening" --output=test-results/postgres-support-firefox'
+      - run: 'PLAYWRIGHT_BROWSER=webkit PLAYWRIGHT_REPORT_FILE=test-results/postgres-webkit-support.json npm run test:e2e:postgres -- postgres-business.spec.ts --grep "C: website inquiry to customer, and a support case from opening to reopening" --output=test-results/postgres-support-webkit'
+      - name: Upload lightweight PostgreSQL browser summaries
+        if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: postgres-evidence-${{ github.run_id }}
+          name: postgres-browser-summaries-${{ github.run_id }}
+          path: test-results/postgres-*.json
+          if-no-files-found: ignore
+          retention-days: 1
+      - name: Upload PostgreSQL browser diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: postgres-browser-diagnostics-${{ github.run_id }}
           path: test-results/
           if-no-files-found: ignore
+          retention-days: 3
 
   # Installs the previous release, upgrades it, rolls back, destroys it, restores a
   # replacement from its backup and serves that over HTTPS with a test certificate.
@@ -195,15 +211,22 @@ jobs:
           for id in $(docker ps -aq --filter name=protaxfiler-re); do
             docker inspect -f '== {{.Name}} {{.State.Status}}' "$id"; docker logs --tail 100 "$id" 2>&1
           done
-      - name: Upload rehearsal evidence
-        if: always()
+      - name: Upload rehearsal summary
+        if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: rehearsal-evidence-${{ github.run_id }}
-          path: |
-            test-results/
-            docs/review/screenshots/rehearsal-*.png
+          name: rehearsal-summary-${{ github.run_id }}
+          path: test-results/rehearsal-results.json
           if-no-files-found: ignore
+          retention-days: 1
+      - name: Upload rehearsal diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rehearsal-diagnostics-${{ github.run_id }}
+          path: test-results/
+          if-no-files-found: ignore
+          retention-days: 3
 
   # The whole container stack from empty volumes, driven through the browser, including
   # restart, failure and restore cases. Secrets are generated for this run only.
@@ -226,12 +249,19 @@ jobs:
       - name: Show service logs
         if: failure()
         run: docker compose -f infra/staging/compose.yml logs --no-color --tail 200
-      - name: Upload staging evidence
-        if: always()
+      - name: Upload staging summary
+        if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: staging-evidence-${{ github.run_id }}
-          path: |
-            test-results/
-            docs/review/screenshots/staging-*.png
+          name: staging-summary-${{ github.run_id }}
+          path: test-results/staging-results.json
           if-no-files-found: ignore
+          retention-days: 1
+      - name: Upload staging diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: staging-diagnostics-${{ github.run_id }}
+          path: test-results/
+          if-no-files-found: ignore
+          retention-days: 3
